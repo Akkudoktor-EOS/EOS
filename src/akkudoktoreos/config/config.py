@@ -2200,7 +2200,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         # List indices can not be expressed by the settings dictionary - remember the whole list.
         keys = []
         for key in path.strip("/").split("/"):
-            if key.isdigit():
+            # An index can have another form, too, e.g. -1 for the last item.
+            if key.isdigit() or (
+                keys and isinstance(super().get_nested_value("/".join(keys)), list)
+            ):
                 break
             keys.append(key)
         # A member of a group that was set as a whole is a model, see _merge_settings(). Below it,

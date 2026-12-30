@@ -15,7 +15,7 @@ from loguru import logger
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems
 from akkudoktoreos.core.cache import CacheFileStore
-from akkudoktoreos.core.coreabc import get_ems, get_prediction
+from akkudoktoreos.core.coreabc import get_ems, get_measurement, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.pydantic import (
     PydanticDateTimeDataFrame,
@@ -1189,6 +1189,59 @@ class TestConfigGetKey:
 
         assert response.status_code == 200
         assert response.json() == 52.52
+
+
+class TestRemovedReading:
+    """A reading removed with null is no sample, see docs/akkudoktoreos/measurement.md."""
+
+    @pytest.mark.asyncio
+    async def test_energy_uses_the_remaining_readings(self, client: TestClient) -> None:
+        def put(data: dict[str, Any]) -> None:
+            body = {"data": data, "dtype": "float64", "tz": "UTC"}
+            response = client.put("/v1/measurement/series", params={"key": KEY}, json=body)
+            assert response.status_code == 200, response.text
+
+        start, end = "2026-07-01T06:00:00Z", "2026-07-01T07:00:00Z"
+        put({start: 1.0, "2026-07-01T06:30:00Z": 99.0, end: 3.0})
+        put({"2026-07-01T06:30:00Z": None})
+
+        params: dict[str, str | int] = {
+            "key": KEY,
+            "start": start,
+            "end": end,
+            "interval_seconds": 3600,
+        }
+        response = client.get("/v1/measurement/energy", params=params)
+        assert [(i["energy_wh"], i["flags"]) for i in response.json()] == [(2000.0, [])]
+
+        window = (to_datetime(start), to_datetime(end), 3600)
+        [meters] = await get_measurement().cumulative_meter_intervals([KEY], [window])
+        assert not isinstance(meters, ValueError)
+        assert [interval.energy_wh for interval in meters[KEY]] == [2000.0]
+
+
+class TestInfiniteMeasurement:
+    @pytest.mark.parametrize("path", ["value", "series", "dataframe", "data"])
+    def test_is_not_stored(self, client: TestClient, path: str) -> None:
+        """JSON knows no infinity, but 1e999 is read as one. Other values are stored."""
+        first, second = "2026-07-01T06:00:00Z", "2026-07-01T07:00:00Z"
+        bodies = {
+            "value": "",
+            "series": f'{{"data": {{"{first}": 1e999, "{second}": 2.0}}}}',
+            "dataframe": f'{{"data": {{"{first}": {{"{KEY}": 1e999}}, "{second}": {{"{KEY}": 2.0}}}}}}',
+            "data": f'{{"start_datetime": "{first}", "{KEY}": [1e999, 2.0]}}',
+        }
+        params = {"key": KEY, "datetime": first, "value": "inf"}
+        headers = {"Content-Type": "application/json"}
+        used = {"value": params, "series": {"key": KEY}}.get(path, {})
+        response = client.put(f"/v1/measurement/{path}", params=used, content=bodies[path], headers=headers)
+        assert response.status_code == (400 if path == "value" else 200), response.text
+
+        span = {"key": KEY, "start": first, "end": "2026-07-01T08:00:00Z"}
+        samples = client.get("/v1/measurement/samples", params=span)
+        assert samples.status_code == 200, samples.text
+        expected = [] if path == "value" else [2.0]
+        assert [sample["value"] for sample in samples.json()] == expected
 
 
 class TestClientErrorsWithoutTraceback:

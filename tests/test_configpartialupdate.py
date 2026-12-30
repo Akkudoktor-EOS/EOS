@@ -325,6 +325,17 @@ def test_a_value_of_a_new_member(path: str, value: Any, file: Path) -> None:
     assert config.get_nested_value(path) == value
 
 
+def test_the_last_item_of_a_list(file: Path) -> None:
+    """An index of -1 is remembered as the whole list, like other indices."""
+    config = get_config(init=True)
+    config.merge_settings_from_dict(
+        {"devices": {"batteries": {"dev": {**BATTERY, "charge_rates": [0.0, 0.5, 1.0]}}}}
+    )
+    config.set_nested_value("devices/batteries/dev/charge_rates/-1", 0.7)
+    config.merge_settings_from_dict({"prediction": {"hours": 40}})
+    assert config.get_nested_value("devices/batteries/dev/charge_rates") == [0.0, 0.5, 0.7]
+
+
 @pytest.mark.parametrize(
     "path, value",
     [

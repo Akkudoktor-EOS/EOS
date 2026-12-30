@@ -267,7 +267,11 @@ class MeasurementCommonSettings(SettingsBaseModel):
         return sorted(set(key_list))
 
 
-def _text_to_number(text: str) -> Optional[float]:
+def _is_infinite(value: Any) -> bool:
+    return isinstance(value, (float, np.floating)) and math.isinf(value)
+
+
+def _text_to_number(text: str | float) -> Optional[float]:
     try:
         number = float(text)
     except ValueError:
@@ -299,6 +303,17 @@ class MeasurementDataRecord(DataRecord):
         super().__setattr__(key, value)
         if key not in type(self).model_fields:
             self.sample_quality.pop(key, None)
+
+    def has_sample(self, key: str) -> bool:
+        """Tell if the record holds a sample of the channel.
+
+        A series removes a reading by setting it to NaN. An explicit null sample has a quality.
+        """
+        if key not in self.configured_data:
+            return False
+        value = self.configured_data[key]
+        removed = isinstance(value, float) and math.isnan(value)
+        return not removed or key in self.sample_quality
 
     def set_sample(self, key: str, value: Any, quality: SampleQuality) -> None:
         """Set a channel value together with the quality of this reading.
@@ -452,6 +467,8 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
     ) -> dict[str, Sequence[Any] | np.ndarray]:
         """Convert numbers sent as text. Other text becomes None, so the other values are kept.
 
+        An infinite number is no usable value either, and handled like the text "inf".
+
         Raises:
             ValueError: If there is text and not a single usable value.
         """
@@ -459,13 +476,14 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         ignored: dict[str, str] = {}
         for key, values in values_by_key.items():
             converted[key] = values
-            texts = {value for value in values if isinstance(value, str)}
+            texts = {value for value in values if isinstance(value, str) or _is_infinite(value)}
             if texts:
                 numbers = {text: _text_to_number(text) for text in texts}
                 converted[key] = [
-                    numbers[value] if isinstance(value, str) else value for value in values
+                    numbers[value] if isinstance(value, str) or _is_infinite(value) else value
+                    for value in values
                 ]
-                invalid = sorted(text for text, number in numbers.items() if number is None)
+                invalid = sorted(str(text) for text, number in numbers.items() if number is None)
                 if invalid:
                     ignored[key] = invalid[0][:50]
 
@@ -478,6 +496,20 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             else:
                 self._clear_warning(topic)
         return converted
+
+    async def _update_value(self, date: DateTime, *args: Any, **kwargs: Any) -> None:
+        """Update values, see `DataSequence._update_value`. An infinite number is refused."""
+        values: dict[str, Any] = {}
+        if len(args) == 1 and isinstance(args[0], dict):
+            values |= args[0]
+        elif len(args) == 2:
+            values[args[0]] = args[1]
+        # A keyword argument replaces the same key of the other arguments, also when stored.
+        values |= kwargs
+        for key, value in values.items():
+            if _is_infinite(value):
+                raise ValueError(f"Measurement '{key}': {value} is not a finite number.")
+        await super()._update_value(date, *args, **kwargs)
 
     async def _key_from_series(self, key: str, series: pd.Series) -> None:
         """Store a series, see `DataSequence._key_from_series`. Text is no value."""
@@ -548,22 +580,14 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             DatabaseTimestamp.from_datetime(to_datetime(start)),
             DatabaseTimestamp.from_datetime(to_datetime(end)),
         ):
-            if key in record.configured_data and record.date_time is not None:
-                value = record.configured_data[key]
-                # A series clears a reading with NaN. Explicit null samples keep their quality.
-                if (
-                    isinstance(value, float)
-                    and math.isnan(value)
-                    and key not in record.sample_quality
-                ):
-                    continue
+            if record.has_sample(key) and record.date_time is not None:
                 if len(result) >= max_samples:
                     raise ValueError(f"More than {max_samples} samples; request a shorter range.")
                 result.append(
                     MeasurementSample(
                         date_time=record.date_time,
                         key=key,
-                        value=value,
+                        value=record.configured_data[key],
                         quality=record.sample_quality.get(key, SampleQuality()).model_copy(
                             deep=True
                         ),
@@ -709,7 +733,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 continue
             stamp = record.date_time.timestamp()
             for key in channels:
-                if key in record.configured_data:
+                if record.has_sample(key):
                     points[key].append((stamp, record.configured_data[key]))
                 if key in record.sample_quality:
                     quality[key][stamp] = record.sample_quality[key]
@@ -798,7 +822,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         ]
         overlapping = {
             key: overlapping_readings(
-                [stamp.timestamp() for stamp, record in loaded if key in record.configured_data],
+                [stamp.timestamp() for stamp, record in loaded if record.has_sample(key)],
                 channel,
             )
             for key, channel in channels.items()
@@ -807,7 +831,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             key: [
                 (record.date_time, record.configured_data[key])
                 for record in records
-                if key in record.configured_data and record.date_time is not None
+                if record.has_sample(key) and record.date_time is not None
             ]
             for key in keys
         }
@@ -1215,7 +1239,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 to_datetime(request.end) + timedelta(seconds=context, microseconds=1)
             ),
         ):
-            if record.date_time is not None and settings.power_key in record.configured_data:
+            if record.date_time is not None and record.has_sample(settings.power_key):
                 samples.append(
                     (
                         record.date_time,
