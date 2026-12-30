@@ -1,7 +1,8 @@
 name: Cross-platform check
 
 # Installs EOS on Linux, macOS and Windows and runs it once (scripts/smoke_install.py), and
-# runs the tests on macOS and Windows; the pytest workflow covers Linux. It runs every week,
+# runs the tests on macOS and Windows; the pytest workflow covers Linux. macOS runs both checks
+# in one job to use one runner. The workflow runs every week,
 # on pull requests that change the dependencies or the version (release pull requests), and
 # on demand:
 #   gh workflow run cross-platform.yml --ref <branch>
@@ -36,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout code
@@ -70,7 +71,7 @@ jobs:
   tests:
     name: Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 130 || 90 }}
     env:
       UV_PYTHON: "3.13.18"
     strategy:
@@ -83,6 +84,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
+        id: setup-uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.15"
@@ -96,3 +98,16 @@ jobs:
       - name: Tests with a server
         if: ${{ !cancelled() }}
         run: uv run pytest --finalize --check-config-side-effect -m "eos_server and not docs and not docker" -q --durations=15
+
+      - name: Build, install, and smoke-test the wheel on macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.setup-uv.outcome == 'success' }}
+        timeout-minutes: 40
+        env:
+          UV_PYTHON: "3.13.5"
+        shell: bash
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/eos-wheel"
+          uv venv "$RUNNER_TEMP/eos-venv"
+          EOS_PYTHON="$RUNNER_TEMP/eos-venv/bin/python"
+          uv pip install --python "$EOS_PYTHON" "$RUNNER_TEMP"/eos-wheel/*.whl
+          "$EOS_PYTHON" scripts/smoke_install.py --python "$EOS_PYTHON"
