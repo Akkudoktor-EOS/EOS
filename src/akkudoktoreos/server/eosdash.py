@@ -271,6 +271,18 @@ hdrs = (
         hljs.highlightAll = () => { ready = true; highlightShown(); };
         // The event does not bubble
         document.addEventListener('toggle', highlightShown, true);
+        // htmx saves a page as text for **Back**. The text has the copy buttons, but not their click
+        // handlers. So remove the buttons and highlight the blocks that show again.
+        document.addEventListener('htmx:historyRestore', event => {
+            if (event.detail.cacheMiss) return;
+            document.querySelectorAll('pre code[data-highlighted]').forEach(block => {
+                block.parentElement.querySelectorAll('.hljs-copy-container, .hljs-copy-alert')
+                    .forEach(element => element.remove());
+                block.textContent = block.textContent;
+                block.removeAttribute('data-highlighted');
+            });
+            highlightShown();
+        });
     })();
     """),
     # Highlight.js creates its own copy controls after the server renders the wizard.

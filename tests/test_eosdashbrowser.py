@@ -97,6 +97,7 @@ ARM_ANSWER = """() => {
         'htmx:afterOnLoad', () => { window.eosdashAnswered = true }, { once: true })
 }"""
 ANSWERED = "() => window.eosdashAnswered === true"
+CLIPBOARD = "() => navigator.clipboard.readText()"
 
 
 class DashPage:
@@ -644,6 +645,47 @@ class TestEOSdashInBrowser:
         assert len(dash.errors) == 2
         assert any("status of 500" in error for error in dash.errors)
         assert any("Response Status Error Code 500" in error for error in dash.errors)
+
+    def test_copy_button_copies_after_back(self, dash: DashPage) -> None:
+        """**Back** to a page that htmx saved brings copy buttons that copy (#2031).
+
+        One section is open when htmx saves the page. The other one was open before, and opens
+        again after **Back**. The case needs about 2 seconds. It loads the Config page and
+        searches once.
+        """
+        dash.page.context.grant_permissions(
+            ["clipboard-read", "clipboard-write"], origin=dash.base_url
+        )
+        sections = dash.page.locator(
+            "#config-sections > details", has=dash.page.locator("summary code.language-json")
+        )
+
+        def copy_value(number: int) -> tuple[str, str]:
+            """Open a section and click its first copy button. Return the clipboard and the value."""
+            section = sections.nth(number)
+            section.evaluate("section => { section.open = true }")
+            block = section.locator("pre:has(.hljs-copy-button)").first
+            block.wait_for(state="attached")
+            dash.page.evaluate("() => navigator.clipboard.writeText('before')")
+            block.locator(".hljs-copy-button").evaluate("button => button.click()")
+            block.locator(".hljs-copy-button[data-copied=true]").wait_for(state="attached")
+            copied = dash.page.evaluate(CLIPBOARD).replace("\r\n", "\n")  # Windows
+            return copied, block.locator("code").text_content() or ""
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        values = [copy_value(number) for number in range(2)]
+        assert all(copied == value != "" for copied, value in values)
+        sections.nth(1).evaluate("section => { section.open = false }")
+
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.latitude"))
+        assert dash.go_back() is False, "htmx no longer had the page"
+        assert dash.page.locator(".hljs-copy-alert").count() == 0
+        highlighted = dash.page.locator("#config-sections pre:has(code[data-highlighted])")
+        assert highlighted.count() > 0
+        assert highlighted.locator(".hljs-copy-button").count() == highlighted.count()
+        assert [copy_value(number) for number in range(2)] == values
+        assert dash.errors == []
 
     def test_config_search_back_without_a_cached_page_shows_the_whole_page(
         self, dash: DashPage
