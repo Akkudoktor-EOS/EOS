@@ -61,13 +61,9 @@ For a complete reference of all available configuration options, see the [config
 
 ## Quick Start Example
 
-% At the first stable release after 0.4.2, remove this note and restore :latest below.
-Until the first stable release after 0.4.2, use `0.4.2` instead of `latest` for a new
-installation, see the [note in the install guide](#docker-latest-note).
-
 ```bash
 # Pull the stable Docker image
-docker pull akkudoktor/eos:0.4.2
+docker pull akkudoktor/eos:latest
 
 # Run the application
 docker run -d \
@@ -87,7 +83,7 @@ docker run -d \
   --ulimit nproc=65535:65535 \
   --ulimit nofile=65535:65535 \
   --security-opt seccomp=unconfined \
-  akkudoktor/eos:0.4.2
+  akkudoktor/eos:latest
 
 # Access the dashboard
 open http://localhost:8504
