@@ -1,6 +1,6 @@
 """Wire models for the retained optimization compatibility endpoints."""
 
-from typing import Annotated, Any, Optional, Union
+from typing import Annotated, Any, Optional, Self, Union
 
 from pydantic import (
     AliasChoices,
@@ -10,7 +10,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from typing_extensions import Self
 
 from akkudoktoreos.config.configabc import CycleTimeWindowSequence, TimeWindowSequence
 from akkudoktoreos.core.pydantic import PydanticBaseModel

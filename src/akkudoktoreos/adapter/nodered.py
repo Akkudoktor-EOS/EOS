@@ -1,7 +1,7 @@
 """Node-RED adapter."""
 
 import asyncio
-from typing import Optional, Union
+from typing import Optional, Union, override
 
 import requests
 from loguru import logger
@@ -62,10 +62,12 @@ class NodeREDAdapterCommonSettings(SettingsBaseModel):
 
 
 class NodeREDAdapter(AdapterProvider):
+    @override
     def provider_id(self) -> str:
         """Return the unique identifier for the adapter provider."""
         return "NodeRED"
 
+    @override
     async def _update_data(self) -> None:
         """Custom adapter data update logic.
 

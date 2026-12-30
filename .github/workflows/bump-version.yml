@@ -36,7 +36,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.13.18"
 
       # --- Step 3: Calculate version dynamically ---
       - name: Calculate version
