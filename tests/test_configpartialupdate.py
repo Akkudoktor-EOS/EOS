@@ -410,12 +410,18 @@ def test_a_new_time_window_without_its_start_is_refused(item: str, file: Path) -
     value = {"value": 40, "duration": "2 hours", "start_time": "10:00"}[item.split("/")[1]]
 
     answer = client.put(f"{path}/{item}", json=value)
+    config.to_config_file()
+    config.reset_settings()
 
+    assert "dev" in config.get_nested_value("devices/batteries")
     assert answer.status_code == 400
     assert "set the whole list" in answer.json()["detail"]
     assert client.put(path, json=[{"start_time": "10:00", "value": 40}]).status_code == 200
     assert client.put(f"{path}/0/duration", json="2 hours").status_code == 200
-    config.update()
+    config.to_config_file()
+    config.reset_settings()
+    [window] = config.get_nested_value(path.removeprefix("/v1/config/"))
+    assert (window.value, window.duration.total_hours()) == (40, 2)
 
 
 @pytest.mark.parametrize("whole", [True, False])
@@ -433,7 +439,10 @@ def test_a_negative_duration_of_a_time_window_is_refused(whole: bool, file: Path
             config.set_nested_value(path, [{**window, "duration": -1}])
         else:
             config.set_nested_value(f"{path}/0/duration", -1)
-    config.update()
+    config.to_config_file()
+    config.reset_settings()
+    [saved] = config.get_nested_value(path)
+    assert saved.duration.total_hours() == 2
 
 
 def test_a_new_group_without_its_required_settings_is_refused(file: Path) -> None:

@@ -327,7 +327,7 @@ class TimeWindow(SettingsBaseModel):
 
     @field_serializer("duration")
     def serialize_duration(self, value: Duration) -> str:
-        """Serialize duration to string."""
+        """Serialize duration to string, in whole seconds from one second on."""
         if value.years or value.months:
             # to_duration() does not read the words "year" and "month".
             days = value.weeks * 7 + value.remaining_days
