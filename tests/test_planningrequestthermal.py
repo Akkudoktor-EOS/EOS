@@ -283,16 +283,39 @@ async def test_delivered_heat_in_kilowatts_is_checked_in_watts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("just_stopped", [False, True])
 async def test_delivered_heat_in_watts_on_a_channel_in_kilowatts_is_reported(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    config_eos: ConfigEOS, thermal_world: dict[str, Any], just_stopped: bool
 ) -> None:
     """3200 (W) on a channel in kW are 3.2 MW: they must not heat the room of the start state."""
-    watts = dict(thermal_world["series"])
-    extra = in_kilowatts(thermal_world["series"])
-    thermal_world["series"].update(watts)
+    series = thermal_world["series"]
+    heat = series["hp-heat"]
+    extra = in_kilowatts(series)
+    series["hp-heat"] = heat
+    if just_stopped:  # The heat before the stop counts since the last room reading.
+        for key in ("hp-heat", "hp-power"):
+            series[key][-1] = (series[key][-1][0], 0.0)
+        series["living-temp"] = series["living-temp"][:-4]
     task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
     assert task.thermal == ()
-    assert "'hp-heat' are stored in the unit of its measurement channel" in task.warnings[0].message
+    assert "stored in the unit of its measurement channel" in task.warnings[0].message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("heat_key", ["hp-heat", None], ids=["measured", "inferred"])
+async def test_an_electric_power_in_watts_on_a_channel_in_kilowatts_is_reported(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any], heat_key: str | None
+) -> None:
+    """Without a measurement of the delivered heat, EOS infers it from the electric power."""
+    power = thermal_world["series"]["hp-power"]
+    extra = in_kilowatts(thermal_world["series"])
+    thermal_world["series"]["hp-power"] = power
+    source = {**SOURCE, "thermal_power_measurement_key": heat_key}
+    devices = {**DEVICES, "heat_sources": {"hp1": source}}
+    task = await resolve_task(config_eos, devices, {"bat1": 50}, extra=extra)
+    assert task.thermal == ()
+    message = task.warnings[0].message
+    assert "'hp-power' are stored in the unit of its measurement channel" in message
 
 
 @pytest.mark.asyncio

@@ -541,7 +541,10 @@ class _Window:
         return series if not series.empty else None
 
     async def measurement(self, key: Optional[str]) -> Optional[pd.Series]:
-        """Measurement of ``key`` in the window, a power in W; None if not stored or empty."""
+        """Measurement of ``key`` in the window; None if it is not stored or empty.
+
+        Values of a channel in kW are converted to W, all others are returned as stored.
+        """
         if not key or key not in self.measurement_keys:
             return None
         if key not in self.measured_cache:

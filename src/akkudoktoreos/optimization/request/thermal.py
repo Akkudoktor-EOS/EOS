@@ -71,9 +71,9 @@ from akkudoktoreos.utils.datetimeutil import (
 # Rated power above which a heat source counts as running: its standby power plus the larger of
 # half its configured minimum electric power and this floor [W].
 RUNNING_THRESHOLD_FLOOR_W = 50.0
-# Delivered heat above this multiple of the size of the heat pump is not a measurement of it but
-# a wrong unit, e.g. W stored under a channel in kW. Moderate excess of the map stays allowed.
-IMPLAUSIBLE_HEAT_FACTOR = 10.0
+# A power above this multiple of the size of the heat pump is not a measurement of it but a wrong
+# unit, e.g. W stored under a channel in kW. Moderate excess of the map stays allowed.
+IMPLAUSIBLE_POWER_FACTOR = 10.0
 
 # Highest room target of the user that moves the comfort band [degC].
 MAX_ROOM_TARGET_C = 24.0
@@ -125,6 +125,16 @@ def max_heat_w(profile: HeatPumpProfile) -> float:
         [point.thermal_power_w for point in profile.thermal_max_points]
         + [point.thermal_power_w for point in profile.operating_points]
     )
+
+
+def _check_unit(what: str, power_w: float, heat_pump_size_w: float, key: Optional[str]) -> None:
+    """Raise an error for a power so far above the size of the heat pump that its unit is wrong."""
+    if power_w > IMPLAUSIBLE_POWER_FACTOR * heat_pump_size_w:
+        raise ValueError(
+            f"{what} {power_w:.0f} W is far above the size of the heat pump "
+            f"({heat_pump_size_w:.0f} W). Check that the values of {key!r} are stored in the unit "
+            "of its measurement channel (measurement.channels, W without an entry)."
+        )
 
 
 def _latest(
@@ -305,7 +315,10 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
     async def _history(
         self, key: Optional[str], what: str, hours: int, until: datetime
     ) -> list[MeasurementSample]:
-        """Read the samples of a measurement channel up to a moment, powers in W."""
+        """Read the samples of a measurement channel up to a moment.
+
+        Values of a channel in kW are converted to W, all others are returned as stored.
+        """
         if key is None:
             raise ValueError(f"A measurement key for {what} is required.")
         try:
@@ -576,6 +589,12 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         profile = hp.resolve_profile()
         heat_pump_size_w = max_heat_w(profile)
         current_power = _latest(power, now, age, f"the electric power of {source.device_id}")
+        _check_unit(
+            "Electric power",
+            current_power.value or 0.0,
+            heat_pump_size_w,
+            source.electric_power_measurement_key,
+        )
         current_outside = _latest(outside, now, age, f"the outdoor temperature of {zone.zone_id}")
         heat_history: Optional[list[MeasurementSample]] = None
         if source.thermal_power_measurement_key is not None:
@@ -613,13 +632,9 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                     f"Delivered heat input {heat:.0f} W is below the plausible minimum "
                     f"{-heat_pump_size_w:.0f} W (the size of the heat pump, sensor error)."
                 )
-            if heat > IMPLAUSIBLE_HEAT_FACTOR * heat_pump_size_w:
-                raise ValueError(
-                    f"Delivered heat input {heat:.0f} W is far above the size of the heat pump "
-                    f"({heat_pump_size_w:.0f} W). Check that the values of "
-                    f"{source.thermal_power_measurement_key!r} are stored in the unit of its "
-                    "measurement channel (measurement.channels, W without an entry)."
-                )
+            _check_unit(
+                "Delivered heat input", heat, heat_pump_size_w, source.thermal_power_measurement_key
+            )
             input_override = heat
         else:
             record = WeatherDataRecord(weather_temp_air=current_outside.value)
@@ -636,7 +651,9 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             except ValueError as exc:
                 raise ValueError(
                     f"The delivered heat of {source.device_id} cannot be inferred from its "
-                    f"electric power ({exc}); bind a delivered heat measurement in "
+                    f"electric power ({exc}). Check that the values of "
+                    f"{source.electric_power_measurement_key!r} are stored in the unit of its "
+                    "measurement channel, or bind a delivered heat measurement in "
                     "devices.heat_sources.<source>.thermal_power_measurement_key."
                 ) from exc
             input_override = estimate.thermal_power_w
@@ -658,6 +675,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                 model_input_history=heat_history,
                 room_observation_window_seconds=zone.state_room_observation_window_seconds,
                 min_model_input_w=-heat_pump_size_w,
+                max_model_input_w=IMPLAUSIBLE_POWER_FACTOR * heat_pump_size_w,
             )
         except ValueError as exc:
             raise ValueError(
