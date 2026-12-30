@@ -22,7 +22,7 @@ dependencies = [
     "scikit-learn==1.10.0",
     "joblib==1.6.0",
     "numpydantic==2.0.1",
-    "fastapi[standard-no-fastapi-cloud-cli]==0.168.5",
+    "fastapi[standard-no-fastapi-cloud-cli]==0.169.0",
     "fastapi_cli==0.0.35",
     "rich-toolkit==0.20.6",
     "python-fasthtml==0.15.15",
