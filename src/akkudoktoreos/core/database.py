@@ -268,7 +268,10 @@ class LMDBDatabase(DatabaseBackendABC):
         if name is None:
             dbi = None
         else:
-            dbi = self.env.open_db(name.encode("utf-8"), create=True)
+            # One write transaction at a time: open_db() waits for a running one without releasing
+            # the GIL, and that one needs the GIL to end. EOS would stop completely.
+            with self.lock:
+                dbi = self.env.open_db(name.encode("utf-8"), create=True)
 
         self._dbis[name] = dbi
         return dbi
@@ -291,7 +294,7 @@ class LMDBDatabase(DatabaseBackendABC):
 
         dbi = self._ensure_dbi(namespace=namespace)
 
-        with self.env.begin(write=True) as txn:
+        with self.lock, self.env.begin(write=True) as txn:
             if metadata is None:
                 txn.delete(DATABASE_METADATA_KEY, db=dbi)
             else:
