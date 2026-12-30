@@ -560,6 +560,16 @@ class TestClients:
         assert client.put(f"{path}/max_charge_power_w", json=11000).status_code == 200
         assert client.get(f"{path}/max_charge_power_w").json() == 11000
 
+    @pytest.mark.parametrize("profile, status", [("generic-ev", 200), ("generic-lfp", 400)])
+    def test_own_profile_of_a_vehicle(
+        self, profile: str, status: int, client: TestClient, config: ConfigEOS
+    ) -> None:
+        """The default profile of a vehicle is generic-ev, that of a home battery generic-lfp."""
+        path = "/v1/config/devices/electric_vehicles"
+        assert client.put(path, json={"car": {"battery_profile": profile}}).status_code == 200
+        assert client.put(f"{path}/car/max_charge_power_w", json=7000).status_code == status
+        assert client.get(f"{path}/car/battery_profile").json() == profile
+
     def test_lock(self, client: TestClient, config: ConfigEOS) -> None:
         unlocked = {"inverter1": {"max_power_w": 10000, "max_ac_charge_power_w": 4000}}
         for path, value in (

@@ -722,6 +722,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             vehicle.model_fields_set.discard("battery_profile")
         return vehicle
 
+    @property
+    def default_battery_profile(self) -> str:
+        """Profile used if none is named: the one of a home battery or of a vehicle."""
+        return self._fallback_profile
+
     # Without a return type: one would replace the JSON schema of the model.
     @model_serializer(mode="wrap")
     def _serialize_vehicle_profile(  # type: ignore[no-untyped-def]
