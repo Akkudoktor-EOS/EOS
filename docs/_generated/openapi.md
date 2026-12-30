@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.3.dev2612300892778280`
+**Version**: `v0.4.3.dev2612301028328812`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -346,6 +346,60 @@ Save the current cache management data.
 
 Returns:
     data (dict): The management data that was saved.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## POST /v1/admin/database/pause
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_admin_database_pause_post_v1_admin_database_pause_post), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_admin_database_pause_post_v1_admin_database_pause_post)
+<!-- pyml enable line-length -->
+
+Fastapi Admin Database Pause Post
+
+<!-- pyml disable line-length -->
+```python
+"""
+Pause the writes to the database, so that its files can be copied for a backup.
+
+EOS goes on planning and answering. It keeps changes in memory and saves them after the end of
+the pause: `POST /v1/admin/database/resume`, or by itself after one hour.
+
+Returns:
+    data (dict): `paused` is true. All running writes have ended.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## POST /v1/admin/database/resume
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_admin_database_resume_post_v1_admin_database_resume_post), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_admin_database_resume_post_v1_admin_database_resume_post)
+<!-- pyml enable line-length -->
+
+Fastapi Admin Database Resume Post
+
+<!-- pyml disable line-length -->
+```python
+"""
+End the pause of the writes to the database.
+
+Returns:
+    data (dict): `paused` is false. `resumed` is false if there was no pause, e.g. because it
+        ended after one hour. A backup that ran at that time can contain a damaged database.
 """
 ```
 <!-- pyml enable line-length -->

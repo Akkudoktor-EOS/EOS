@@ -170,17 +170,32 @@ class PVForecastAdaptiveAkkudoktor(
     def _settings(self) -> PVForecastAdaptiveAkkudoktorCommonSettings:
         return self.config.pvforecast.adaptive
 
-    def store(self) -> PVLearningStore:
-        """Reuse the EOS-backed archive, importing a legacy file only once."""
+    def _configured_store(self) -> tuple[str, str | None]:
+        """Output folder and database the learning store has to belong to."""
         output = (
             Path(self.config.general.data_folder_path) / self.config.general.data_output_subpath
         )
-        identity = (str(output), self.config.database.provider)
+        return str(output), self.config.database.provider
+
+    def store(self) -> PVLearningStore:
+        """Reuse the EOS-backed archive, importing a legacy file only once."""
+        identity = self._configured_store()
         with self._store_lock:
             if self._learning_store is None or self._store_identity != identity:
-                self._learning_store = PVLearningStore(output / "adaptive-pv" / "learning.sqlite3")
+                self._learning_store = PVLearningStore(
+                    Path(identity[0]) / "adaptive-pv" / "learning.sqlite3"
+                )
                 self._store_identity = identity
             return self._learning_store
+
+    async def save(self) -> bool:
+        """Save the forecast, and the learning data that a backup kept from being saved."""
+        saved = await super().save()
+        store = self._learning_store
+        # After a change of the database, the changes of the old one do not belong into the new one.
+        if store is not None and self._store_identity == self._configured_store():
+            await asyncio.to_thread(store.flush)
+        return saved
 
     def _signature(self) -> str:
         settings = {

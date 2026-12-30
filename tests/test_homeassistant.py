@@ -1,3 +1,4 @@
+import importlib.util
 import subprocess
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -46,6 +47,14 @@ class TestHomeAssistantAddon:
         # Additional validation
         assert isinstance(cfg["arch"], list), "arch must be a list"
         assert len(cfg["arch"]) > 0, "arch list cannot be empty"
+
+        # A database that EOS writes to during the copy can be damaged in the backup. The
+        # Supervisor runs the commands in the add-on; a cold backup would ignore them.
+        assert cfg.get("backup", "hot") == "hot"
+        for key, action in (("backup_pre", "pause"), ("backup_post", "resume")):
+            python, option, module, argument = cfg[key].split()
+            assert (python, option, argument) == ("python", "-m", action)
+            assert importlib.util.find_spec(module) is not None
 
         # The Supervisor matches the end of the host path, e.g. .../addons/data/<slug>/cache.
         # EOS can create only the cache again. The output can hold the only PV learning archive.

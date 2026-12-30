@@ -34,6 +34,7 @@ from akkudoktoreos.core.databaseabc import (
     DATABASE_METADATA_KEY,
     DatabaseBackendABC,
 )
+from akkudoktoreos.core.databasepause import DatabasePausedError, DatabaseWritePause
 
 # Valid database providers
 database_providers: List[str] = ["LMDB", "SQLite", "NoDB"]
@@ -247,6 +248,16 @@ class LMDBDatabase(DatabaseBackendABC):
     def _normalize_namespace(self, namespace: Optional[str]) -> Optional[str]:
         """Return explicit namespace or default if None."""
         return namespace if namespace is not None else self.default_namespace
+
+    def namespace_exists(self, namespace: str) -> bool:
+        """Return whether the namespace can be opened without a write."""
+        if namespace in self._dbis:
+            return True
+        if not isinstance(self.env, lmdb.Environment):
+            return False
+        # The unnamed database holds the names of the others as keys.
+        with self.env.begin() as txn, txn.cursor() as cursor:
+            return cursor.set_key(namespace.encode("utf-8"))
 
     def _ensure_dbi(self, *, namespace: Optional[str]) -> Optional[Any]:
         """Open and cache a DBI for the given namespace.
@@ -712,6 +723,10 @@ class SQLiteDatabase(DatabaseBackendABC):
             """
         )
 
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS metadata (namespace TEXT PRIMARY KEY, value BLOB)"
+        )
+
         # Index to accelerate range queries per namespace
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_namespace_key ON records(namespace, key)")
 
@@ -752,14 +767,6 @@ class SQLiteDatabase(DatabaseBackendABC):
         ns = self._ns(namespace)
 
         with self.lock, self.conn:
-            # Ensure metadata table exists
-            self.conn.execute("""
-                CREATE TABLE IF NOT EXISTS metadata (
-                    namespace TEXT PRIMARY KEY,
-                    value BLOB
-                )
-            """)
-
             if metadata is None:
                 # Delete metadata for the namespace
                 self.conn.execute("DELETE FROM metadata WHERE namespace=?", (ns,))
@@ -790,17 +797,7 @@ class SQLiteDatabase(DatabaseBackendABC):
 
         ns = self._ns(namespace)
 
-        # Ensure metadata table exists
-        with self.conn:
-            self.conn.execute("""
-                CREATE TABLE IF NOT EXISTS metadata (
-                    namespace TEXT PRIMARY KEY,
-                    value BLOB
-                )
-            """)
-            row = self.conn.execute(
-                "SELECT value FROM metadata WHERE namespace=?", (ns,)
-            ).fetchone()
+        row = self.conn.execute("SELECT value FROM metadata WHERE namespace=?", (ns,)).fetchone()
         return row[0] if row else None
 
     def save_records(
@@ -1217,6 +1214,13 @@ class Database(ConfigMixin, SingletonMixin):
 
     _db: DatabaseBackendABC = NoDB()
 
+    # Backend methods that a pause for a backup refuses
+    _write_methods = frozenset({"save_records", "delete_records", "set_metadata"})
+
+    # Results of the other methods for a namespace that does not exist yet. A pause does not let
+    # them create it.
+    _empty_results: dict[str, Any] = {"count_records": 0, "get_key_range": (None, None)}
+
     @classmethod
     def reset_instance(cls) -> None:
         """Close the database and return the singleton instance to its initial state.
@@ -1228,12 +1232,43 @@ class Database(ConfigMixin, SingletonMixin):
             if database is not None:
                 database._db.close()
                 database._db = NoDB()
+                database._write_pause = DatabaseWritePause()
+                database._open_refused = False
                 logger.debug(f"{cls.__name__} singleton instance has been reset.")
 
     def __init__(self) -> None:
         """Initialize database."""
         super().__init__()
         self._db = NoDB()
+        self._write_pause = DatabaseWritePause()
+        self._open_refused = False
+
+    # Pause for a backup
+
+    async def pause_writes(self) -> None:
+        """Refuse writes until `resume_writes`, after the running ones have ended.
+
+        Reading stays possible. Writers get a `DatabasePausedError` and keep their changes.
+
+        Raises:
+            TimeoutError: If the running writes do not end in time.
+        """
+        self._write_pause.begin()
+        await asyncio.to_thread(self._write_pause.wait_for_writes)
+
+    def resume_writes(self) -> bool:
+        """Allow writes again. Returns whether a pause ended."""
+        return self._write_pause.resume()
+
+    @property
+    def writes_paused(self) -> bool:
+        """Return whether writes are refused."""
+        return self._write_pause.active
+
+    @property
+    def open_refused(self) -> bool:
+        """Return whether a pause kept the database closed, e.g. after a change of the provider."""
+        return self._open_refused
 
     # Database helpers
 
@@ -1304,13 +1339,28 @@ class Database(ConfigMixin, SingletonMixin):
 
             self._db = database
 
-        if not self._db.is_open:
-            await asyncio.to_thread(self._db.open, namespace=namespace)
-        elif namespace is not None:
-            # Allow backend to lazily prepare namespace resources
-            await asyncio.to_thread(self._db.open, namespace=namespace)
+        db = self._db
 
-        return self._db
+        def prepare() -> None:
+            ready = db.is_open and (namespace is None or db.namespace_exists(namespace))
+            if ready or isinstance(db, NoDB):
+                db.open(namespace=namespace)
+                return
+            # Creates the database or the namespace
+            with self._write_pause.writing():
+                db.open(namespace=namespace)
+
+        try:
+            await asyncio.to_thread(prepare)
+        except DatabasePausedError:
+            self._open_refused = not db.is_open
+            raise
+        except Exception:
+            self._open_refused = False
+            raise
+        self._open_refused = False
+
+        return db
 
     async def _run_db(
         self,
@@ -1355,12 +1405,26 @@ class Database(ConfigMixin, SingletonMixin):
         namespace = kwargs.get("namespace")
 
         async with self._database_lock:
-            db = await self._ensure_open(namespace=namespace)
+            try:
+                db = await self._ensure_open(namespace=namespace)
+            except DatabasePausedError:
+                if method_name in self._write_methods or not self._db.is_open:
+                    raise
+                if method_name == "iterate_records":
+                    return []
+                if method_name == "get_backend_stats":
+                    return {}
+                return self._empty_results.get(method_name)
 
             # Get actual method. _ensure_open may have changed the backend
             method = getattr(db, method_name)
 
             def backend_call() -> Any:
+                if method_name in self._write_methods:
+                    # In the worker thread: it goes on writing if the caller is cancelled.
+                    with self._write_pause.writing():
+                        return method(*args, **kwargs)
+
                 result = method(
                     *args,
                     **kwargs,

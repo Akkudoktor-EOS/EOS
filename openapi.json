@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.3.dev2612300892778280"
+    "version": "v0.4.3.dev2612301028328812"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1170,6 +1170,54 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Fastapi Admin Database Stats Get V1 Admin Database Stats Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/database/pause": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Fastapi Admin Database Pause Post",
+        "description": "Pause the writes to the database, so that its files can be copied for a backup.\n\nEOS goes on planning and answering. It keeps changes in memory and saves them after the end of\nthe pause: `POST /v1/admin/database/resume`, or by itself after one hour.\n\nReturns:\n    data (dict): `paused` is true. All running writes have ended.",
+        "operationId": "fastapi_admin_database_pause_post_v1_admin_database_pause_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Fastapi Admin Database Pause Post V1 Admin Database Pause Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/database/resume": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Fastapi Admin Database Resume Post",
+        "description": "End the pause of the writes to the database.\n\nReturns:\n    data (dict): `paused` is false. `resumed` is false if there was no pause, e.g. because it\n        ended after one hour. A backup that ran at that time can contain a damaged database.",
+        "operationId": "fastapi_admin_database_resume_post_v1_admin_database_resume_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Fastapi Admin Database Resume Post V1 Admin Database Resume Post"
                 }
               }
             }
