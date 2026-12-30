@@ -8,7 +8,7 @@ import threading
 from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any, Iterator
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from urllib.error import URLError
 
 import pandas as pd
@@ -19,6 +19,7 @@ from test_database import SampleDataRecord, SampleDataSequence, _reset_sequence_
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import databasepause
 from akkudoktoreos.core.coreabc import get_database, get_measurement, get_prediction
+from akkudoktoreos.core.database import SQLiteDatabase
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
 from akkudoktoreos.core.databasepause import DatabasePausedError, DatabaseWritePause
 from akkudoktoreos.measurement.measurement import MeasurementDataRecord
@@ -405,9 +406,14 @@ class TestWritersDuringBackup:
         get_database().resume_writes()
         await get_prediction().save()
 
+    @pytest.mark.parametrize(
+        "backend, open_fails",
+        [("LMDB", False), ("SQLite", False), ("LMDB", True)],
+        indirect=["backend"],
+    )
     @pytest.mark.asyncio
     async def test_a_database_chosen_during_a_backup_opens_with_the_next_save(
-        self, backend: str, config_eos: ConfigEOS
+        self, backend: str, config_eos: ConfigEOS, open_fails: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         config_eos.measurement.load_emr_keys = ["meter"]
         measurement = get_measurement()
@@ -415,11 +421,20 @@ class TestWritersDuringBackup:
         await get_database().open()
         await get_database().pause_writes()
         config_eos.database.provider = "SQLite" if backend == "LMDB" else "LMDB"
-        await measurement.update_value(to_datetime("2026-08-01T11:00:00Z"), "meter", 1.0)
+        start = to_datetime("2026-08-01T11:00:00Z")
+        await measurement.update_value(start, "meter", 1.0)
         await eos.save_measurements()
         assert not get_database().is_open
 
         get_database().resume_writes()
+        if open_fails:
+            open_backend = Mock(side_effect=OSError("disk full"))
+            monkeypatch.setattr(SQLiteDatabase, "open", open_backend)
+            for minute in (1, 2):
+                await measurement.update_value(start.add(minutes=minute), "meter", 2.0)
+            open_backend.assert_called_once()
+            return
+
         await eos.save_measurements()
         assert get_database().is_open
         namespace = measurement.db_namespace()

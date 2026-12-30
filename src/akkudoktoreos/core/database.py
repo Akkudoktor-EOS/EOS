@@ -1352,6 +1352,9 @@ class Database(ConfigMixin, SingletonMixin):
         except DatabasePausedError:
             self._open_refused = not db.is_open
             raise
+        except Exception:
+            self._open_refused = False
+            raise
         self._open_refused = False
 
         return db
