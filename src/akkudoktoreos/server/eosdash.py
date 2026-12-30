@@ -3,7 +3,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TypeVar, Union
 from uuid import UUID
 
 import psutil
@@ -328,6 +328,30 @@ hdrs = (
     # Home Assistant answers with "Referrer-Policy: no-referrer". The browser would then send the
     # language form with the origin "null" instead of the own address.
     Meta(name="referrer", content="same-origin"),
+    # htmx saves the whole page into the session storage before each search on the Config page.
+    # That page has up to about 1.3 million characters, and the storage holds about 5 million.
+    # So the default of 10 pages does not fit, and htmx reports `htmx:historyCacheError`.
+    # 2 pages need about 2.5 million characters.
+    Meta(name="htmx-config", content='{"historyCacheSize": 2}'),
+    # The session storage outlives a page load, e.g. the one after the language form. htmx would
+    # then save the new page under the address of the page before, and **Back** would show the
+    # wrong cards or the language before. So each page load starts with its own address and no
+    # saved page. **Back** to an older page loads that page from EOSdash. The browser can also
+    # bring back a page from its back/forward cache without a page load. That page loads again.
+    Script("""
+    try {
+        sessionStorage.removeItem("htmx-history-cache");
+        sessionStorage.setItem(
+            "htmx-current-path-for-history", location.pathname + location.search);
+    } catch (error) {
+        // The browser refuses the storage. Then htmx saves no page.
+    }
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            location.reload();
+        }
+    });
+    """),
     # htmx shows no error answers. Without a message, all buttons would just do nothing.
     Script("""
     document.addEventListener("htmx:responseError", (evt) => {
@@ -406,6 +430,11 @@ def eos_server() -> tuple[str, int]:
     return config_eosdash["eos_host"], config_eosdash["eos_port"]
 
 
+# The whole page of EOSdash: the base for relative links, a script and the dashboard.
+DashboardPage = tuple[Optional[Base], Script, Div]
+PageContent = TypeVar("PageContent")
+
+
 # -------------------------------------------------------------------
 # Routes
 # -------------------------------------------------------------------
@@ -425,14 +454,38 @@ def get_eosdash_favicon(request: Request):  # type: ignore
 
 
 @app.get("/")
-def get_eosdash(request: Request):  # type: ignore
+def get_eosdash(request: Request) -> DashboardPage:
     """Serve the main EOSdash page with navigation links.
 
     Args:
         request (Request): The incoming FastHTML request.
 
     Returns:
-        Page: The main dashboard page with navigation links and footer.
+        DashboardPage: The whole page with navigation links and footer.
+    """
+    return dashboard(request, About())
+
+
+def is_htmx_swap(request: Request) -> bool:
+    """Tell whether htmx asks for the content of a tab for a swap in the page.
+
+    htmx sends the header HX-Request with each of its requests. That includes the request for
+    a page that is missing in its history cache. That request also has the header
+    HX-History-Restore-Request.
+    """
+    restore = "hx-history-restore-request" in request.headers
+    return "hx-request" in request.headers and not restore
+
+
+def dashboard(request: Request, content: Union[Div, str]) -> DashboardPage:
+    """Build the whole page of EOSdash with the content in its content area.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        content (Union[Div, str]): The content of a tab.
+
+    Returns:
+        DashboardPage: The whole page with navigation links and footer.
     """
     root_path: str = request.scope.get("root_path", "")
 
@@ -450,7 +503,7 @@ def get_eosdash(request: Request):  # type: ignore
                 tr("Admin"): "/eosdash/admin",
                 tr("About"): "/eosdash/about",
             },
-            About(),
+            content,
             Footer(*eos_server(), request.url.hostname or "localhost", api_link=not root_path),
             "/eosdash/footer",
             controls=Form(
@@ -475,6 +528,18 @@ def get_eosdash(request: Request):  # type: ignore
             ),
         ),
     )
+
+
+def tab_page(request: Request, content: PageContent) -> Union[PageContent, DashboardPage]:
+    """Answer a route of a menu tab with the content for a swap of htmx, else the whole page.
+
+    A reload, a new browser tab and a bookmark ask for the path of a menu tab. htmx asks for it
+    too when a page is missing in its history cache. Each request needs the menu and the
+    footer around the content.
+    """
+    if is_htmx_swap(request):
+        return content
+    return dashboard(request, content)
 
 
 @app.post("/eosdash/language")
@@ -522,29 +587,29 @@ def get_eosdash_footer(request: Request):  # type: ignore
 
 
 @app.get("/eosdash/about")
-def get_eosdash_about(request: Request):  # type: ignore
+def get_eosdash_about(request: Request) -> Union[Div, DashboardPage]:
     """Serve the EOSdash About page.
 
     Args:
         request (Request): The incoming FastHTML request.
 
     Returns:
-        About: The About page component.
+        The About page for a swap of htmx, and the whole page for each other request.
     """
-    return About()
+    return tab_page(request, About())
 
 
 @app.get("/eosdash/admin")
-def get_eosdash_admin(request: Request):  # type: ignore
+def get_eosdash_admin(request: Request) -> Union[Div, DashboardPage]:
     """Serve the EOSdash Admin page.
 
     Args:
         request (Request): The incoming FastHTML request.
 
     Returns:
-        Admin: The Admin page component.
+        The Admin page for a swap of htmx, and the whole page for each other request.
     """
-    return Admin(*eos_server())
+    return tab_page(request, Admin(*eos_server()))
 
 
 @app.get("/eosdash/admin/reports/{report_id}")
@@ -666,7 +731,9 @@ def get_eosdash_configuration_options(  # type: ignore
 
 
 @app.get("/eosdash/configuration")
-def get_eosdash_configuration(request: Request, search: str = "", dark: str = "") -> Div:
+def get_eosdash_configuration(
+    request: Request, search: str = "", dark: str = ""
+) -> Union[Div, DashboardPage]:
     """Serve the EOSdash Config page.
 
     The route gives only the search text and the dark mode to the page.
@@ -678,9 +745,9 @@ def get_eosdash_configuration(request: Request, search: str = "", dark: str = ""
         dark (str): "true" when the browser is in dark mode.
 
     Returns:
-        Div: The Config page component.
+        The Config page for a swap of htmx, and the whole page for each other request.
     """
-    return Configuration(*eos_server(), {"search": search, "dark": dark})
+    return tab_page(request, Configuration(*eos_server(), {"search": search, "dark": dark}))
 
 
 @app.put("/eosdash/configuration")
@@ -715,7 +782,7 @@ def post_eosdash_configuration(request: Request, data: dict):  # type: ignore
 
 
 @app.get("/eosdash/profile")
-def get_eosdash_profile(request: Request, data: dict):  # type: ignore
+def get_eosdash_profile(request: Request, data: dict) -> Union[Div, DashboardPage]:
     """Serve the EOSdash battery profile page.
 
     Args:
@@ -723,9 +790,11 @@ def get_eosdash_profile(request: Request, data: dict):  # type: ignore
         data (dict): Optional query data (e.g. dark mode). Actions are left out.
 
     Returns:
-        Profile: The battery profile page component.
+        The profile page for a swap of htmx, and the whole page for each other request.
     """
-    return Profile(*eos_server(), display_parameters(data, "kind", "profile_name", "dark"))
+    return tab_page(
+        request, Profile(*eos_server(), display_parameters(data, "kind", "profile_name", "dark"))
+    )
 
 
 @app.post("/eosdash/profile")
@@ -743,7 +812,7 @@ def post_eosdash_profile(request: Request, data: dict):  # type: ignore
 
 
 @app.get("/eosdash/wizard")
-def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
+def get_eosdash_wizard(request: Request, data: dict) -> Union[Div, DashboardPage]:
     """Serve the EOSdash setup wizard.
 
     Args:
@@ -751,10 +820,10 @@ def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
         data (dict): Optional query data, the step to show in 'wizard_step'. Actions are left out.
 
     Returns:
-        Wizard: The setup wizard page component.
+        The setup wizard for a swap of htmx, and the whole page for each other request.
     """
     parameters = display_parameters(data, "wizard_step", "wizard_language")
-    return Wizard(*eos_server(), parameters)
+    return tab_page(request, Wizard(*eos_server(), parameters))
 
 
 @app.post("/eosdash/wizard")
@@ -772,7 +841,7 @@ def post_eosdash_wizard(request: Request, data: dict):  # type: ignore
 
 
 @app.get("/eosdash/plan")
-def get_eosdash_plan(request: Request, data: dict):  # type: ignore
+def get_eosdash_plan(request: Request, data: dict) -> Union[Div, DashboardPage]:
     """Serve the EOSdash Plan page.
 
     Args:
@@ -780,9 +849,9 @@ def get_eosdash_plan(request: Request, data: dict):  # type: ignore
         data (dict): Optional query data. Actions are left out.
 
     Returns:
-        Plan: The Plan page component.
+        The Plan page for a swap of htmx, and the whole page for each other request.
     """
-    return Plan(*eos_server(), display_parameters(data, "dark", "open", "close"))
+    return tab_page(request, Plan(*eos_server(), display_parameters(data, "dark", "open", "close")))
 
 
 @app.post("/eosdash/plan")
@@ -800,7 +869,7 @@ def post_eosdash_plan(request: Request, data: dict):  # type: ignore
 
 
 @app.get("/eosdash/prediction")
-def get_eosdash_prediction(request: Request, data: dict) -> str:
+def get_eosdash_prediction(request: Request, data: dict) -> Union[str, DashboardPage]:
     """Serve the EOSdash Prediction page.
 
     Args:
@@ -809,9 +878,9 @@ def get_eosdash_prediction(request: Request, data: dict) -> str:
             The route gives the page only the dark mode.
 
     Returns:
-        Prediction: The Prediction page component.
+        The Prediction page for a swap of htmx, and the whole page for each other request.
     """
-    return Prediction(*eos_server(), display_parameters(data, "dark"))
+    return tab_page(request, Prediction(*eos_server(), display_parameters(data, "dark")))
 
 
 @app.get("/eosdash/health")
