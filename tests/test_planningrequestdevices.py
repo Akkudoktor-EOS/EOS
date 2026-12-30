@@ -392,6 +392,7 @@ class TestApplianceThatDoesNotFit:
         {"start_time": "06:00", "duration": "6 hours", "value": 0},
         {"start_time": "16:00", "duration": "1 hour", "value": 1},
     ]
+    NO_VALUE = {"start_time": "12:00", "duration": "5 hours"}
 
     @staticmethod
     def devices(**washer: Any) -> dict[str, Any]:
@@ -452,6 +453,42 @@ class TestApplianceThatDoesNotFit:
         assert start in task.space.appliances[1].allowed_starts[0]
 
     @pytest.mark.asyncio
+    async def test_window_without_value_is_only_logged_if_another_has_one(
+        self, config_eos: ConfigEOS, fake_measurement: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        windows = [{**self.NO_VALUE, "value": 0}, self.NO_VALUE]
+        devices = self.devices(cycle_time_windows={"windows": windows})
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert task.warnings == ()
+        assert len(task.appliance_inputs[1].runs) == 1
+        message = "1 of 2 cycle windows of home appliance washer have no value"
+        assert {r.levelname for r in caplog.records if message in r.getMessage()} == {"WARNING"}
+
+        devices = self.devices(cycle_time_windows={"windows": [self.NO_VALUE]})
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert [w.code for w in task.warnings] == ["appliance_not_planned"]
+        assert task.warnings[0].message in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("count", "codes"),
+        [
+            # Any run is above the 0 cycles: the second warning names the cause.
+            (1, ["appliance_count_invalid", "appliance_not_planned"]),
+            ("two", ["appliance_count_invalid"]),
+        ],
+    )
+    async def test_window_without_value_and_an_invalid_count(
+        self, config_eos: ConfigEOS, fake_measurement: Any, count: Any, codes: list[str]
+    ) -> None:
+        devices = self.devices(cycle_time_windows={"windows": [self.NO_VALUE]})
+        await resolve_task(config_eos, devices, SOC_BATTERIES)  # sets the run start
+        reported = ems_eos.observation_datetime.subtract(seconds=60)
+        fake_measurement.histories["washer.cycles_completed"] = [(reported, count)]
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert [w.code for w in task.warnings] == codes
+
+    @pytest.mark.asyncio
     async def test_gap_that_prevents_a_cycle_is_reported(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
@@ -476,8 +513,9 @@ class TestApplianceThatDoesNotFit:
                 "schedule_mode": "DAILY",
                 "time_windows": {"windows": [{"start_time": "00:00", "duration": "1 hour"}]},
             },
+            {"cycle_time_windows": {"windows": [NO_VALUE]}},
         ],
-        ids=["once", "daily"],
+        ids=["once", "daily", "no-value"],
     )
     async def test_run_in_progress_is_kept(
         self, config_eos: ConfigEOS, fake_measurement: Any, extra: dict[str, Any]
@@ -491,7 +529,10 @@ class TestApplianceThatDoesNotFit:
         assert task.appliance_ids == ("dishwasher", "washer")
         assert task.appliance_pinned_end_slots[1] > 0
         assert sum(task.problem.appliances[1].pinned_load_wh or ()) > 0.0
-        assert [w.devices for w in task.warnings] == [["washer"]]
+        assert [(w.code, w.devices) for w in task.warnings] == [
+            ("appliance_cycles_reduced", ["washer"])
+        ]
+        assert task.warnings[0].message.startswith("Only the run in progress")
         assert run_planning(task).solution.appliance_ids == ["dishwasher", "washer"]
 
     @pytest.mark.asyncio
@@ -503,10 +544,22 @@ class TestApplianceThatDoesNotFit:
                 "devices/home_appliances/washer.",
             ),
             (PAST_DEADLINE, "devices/home_appliances/washer/deadline_datetime."),
+            (
+                {"cycle_time_windows": {"windows": [NO_VALUE]}},
+                "devices/home_appliances/washer/cycle_time_windows.",
+            ),
+            ({"cycle_time_windows": {"windows": []}}, None),
             ({"earliest_start_datetime": "2100-01-01T00:00:00Z"}, None),
             ({}, None),
         ],
-        ids=["short-window", "past-strict-deadline", "not-open-yet", "fits"],
+        ids=[
+            "short-window",
+            "past-strict-deadline",
+            "no-value",
+            "no-window",
+            "not-open-yet",
+            "fits",
+        ],
     )
     async def test_daily_without_room_is_reported_but_not_a_closed_window(
         self,
@@ -551,6 +604,7 @@ class TestApplianceThatDoesNotFit:
             ({"cycle_time_windows": {"windows": WINDOWS}}, "1 of 2 cycles"),
             ({"num_cycles": 2, "min_cycle_gap_h": 23}, "minimum gap"),
             ({"schedule_mode": "DAILY", **PAST_DEADLINE}, None),
+            ({"cycle_time_windows": {"windows": [NO_VALUE]}}, None),
             ({}, None),
         ],
     )
