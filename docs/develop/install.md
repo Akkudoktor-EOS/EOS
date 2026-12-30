@@ -39,9 +39,10 @@ the virtual CPU model must expose it. ARM64 is not affected. See
 
 To use Debian's system Python with the uv commands below, run
 `export UV_PYTHON=/usr/bin/python3` in the same shell before installing or starting EOS. The export
-only lasts for that shell; if you start EOS from a new shell, a service, or a scheduled job, set
-`UV_PYTHON` there as well, for example `Environment=UV_PYTHON=/usr/bin/python3` in the systemd
-service unit.
+only lasts for that shell. If you start EOS with `uv run` from a new shell, a service, or a
+scheduled job, set `UV_PYTHON` there as well, for example `Environment=UV_PYTHON=/usr/bin/python3`
+in the systemd service unit; if the service runs the virtual environment's Python directly, use
+that interpreter's path instead.
 
 ### For Docker Installation (M3/M4)
 
