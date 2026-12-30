@@ -246,6 +246,42 @@ async def test_a_heat_pump_with_a_zone_becomes_a_thermal_device(
     assert simulate(task.problem, Plan.idle(task.problem)).thermal is not None
 
 
+def in_kilowatts(series: dict[str, Any]) -> dict[str, Any]:
+    """Store the powers of the heat source in kW; return the configuration of their channels."""
+    channels = dict(THERMAL["measurement"]["channels"])
+    for key in ("hp-power", "hp-heat"):
+        series[key] = [(stamp, value / 1000) for stamp, value in series[key]]
+        channels[key] = {
+            "quantity": "power",
+            "unit": "kW",
+            "integration_method": "linear",
+            "max_gap_seconds": 600,
+        }
+    return {**THERMAL, "measurement": {"channels": channels}}
+
+
+@pytest.mark.asyncio
+async def test_a_running_heat_pump_is_recognized_with_a_power_sensor_in_kilowatts(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+) -> None:
+    """1.2 kW is a running heat pump, and not a power of 1.2 W."""
+    extra = in_kilowatts(thermal_world["series"])
+    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
+    assert task.thermal[0].params.initial_running is True
+
+
+@pytest.mark.asyncio
+async def test_delivered_heat_in_kilowatts_is_checked_in_watts(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+) -> None:
+    """-20 kW is below what the heat pump can take from the room, a sensor error."""
+    thermal_world["series"]["hp-heat"] = history(0.0, newest=-20000.0)
+    extra = in_kilowatts(thermal_world["series"])
+    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
+    assert task.thermal == ()
+    assert "Delivered heat input -20000 W is below" in task.warnings[0].message
+
+
 @pytest.mark.asyncio
 async def test_the_presence_probability_weighs_the_shortfall_below_the_occupied_minimum(
     config_eos: ConfigEOS, thermal_world: dict[str, Any]

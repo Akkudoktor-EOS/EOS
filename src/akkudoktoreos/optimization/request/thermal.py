@@ -302,15 +302,24 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
     async def _history(
         self, key: Optional[str], what: str, hours: int, until: datetime
     ) -> list[MeasurementSample]:
-        """Read the samples of a measurement channel up to a moment."""
+        """Read the samples of a measurement channel up to a moment, powers in W."""
         if key is None:
             raise ValueError(f"A measurement key for {what} is required.")
         try:
-            return await self.measurement.get_samples(
+            samples = await self.measurement.get_samples(
                 key, until - to_duration(hours * 3600), until + to_duration(1)
             )
         except ValueError as exc:
             raise ValueError(f"Measurement {what} ({key!r}): {exc}") from exc
+        channel = self.config.measurement.channels.get(key)
+        if channel is None or channel.unit != "kW":
+            return samples
+        return [
+            sample
+            if sample.value is None
+            else sample.model_copy(update={"value": sample.value * 1000})
+            for sample in samples
+        ]
 
     async def _occupied_band(
         self, zone: ThermalZoneSettings, configured: ThermalComfortBand
