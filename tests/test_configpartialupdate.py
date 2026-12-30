@@ -578,6 +578,15 @@ def test_another_kind_of_heat_distribution_replaces_the_former_one(file: Path) -
     parameters["heat_gain_kelvin_per_kwh"] = parameters.pop("electric_gain_kelvin_per_kwh")
     config.merge_settings_from_dict(nested(path, parameters))
     assert config.get_nested_value(path).heat_gain_kelvin_per_kwh > 0
+    # After the zones were set as a whole, another kind in a zone must not replace the zone
+    zone = {**deepcopy(ZONE), "state_history_hours": 72, "distribution": air}
+    config.set_nested_value("thermal/zones", {"living": zone})
+    path = "thermal/zones/living"
+    before = values(config, path)
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        config.merge_settings_from_dict(nested(f"{path}/distribution", {"kind": "direct"}))
+    config.merge_settings_from_dict({"prediction": {"hours": 42}})
+    assert values(config, path) == before
 
 
 def test_eosdash_shows_one_card_for_the_whole_household() -> None:
