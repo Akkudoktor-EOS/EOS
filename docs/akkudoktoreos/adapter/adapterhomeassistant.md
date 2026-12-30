@@ -192,6 +192,10 @@ The configuration key is the `/`-separated path of the setting. Devices are addr
 existing settings are updated: a path that names no setting, e.g. a device that is not configured,
 is reported as an error in the EOS log. An entity that is unavailable or unknown leaves the configured value unchanged.
 
+A state that stands for `True` or `False`, e.g. `on` or `closed` (see section 4), is only applied to a setting
+that is on or off. For any other setting, e.g. a number, it is reported as an error in the EOS log and the
+configured value stays. The numbers `0` and `1` are applied.
+
 If the entity has a unit, EOS converts the value for these settings, also for an item of a list, e.g.
 `load_profile_power_w/1`:
 
