@@ -951,6 +951,32 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             none_until = moment
         return *count_of_day([count for _, count in reports], num_cycles), none_until
 
+    def _report_windows_without_value(
+        self, device: HomeApplianceCommonSettings, running: bool
+    ) -> None:
+        """Report cycle windows without a cycle index; without any index nothing is planned."""
+        sequence = device.cycle_time_windows
+        windows = [] if sequence is None else sequence.windows
+        ignored = sum(window.value is None for window in windows)
+        if not ignored:
+            return
+        name = device.device_id
+        path = f"devices/home_appliances/{name}/cycle_time_windows"
+        if ignored < len(windows):
+            logger.warning(
+                f"{ignored} of {len(windows)} cycle windows of home appliance {name} have no value "
+                f"(the cycle index) and are ignored. See {path}."
+            )
+            return
+        planned = "Only the run in progress" if running else "No run"
+        message = (
+            f"{planned} of home appliance {name} is planned: none of its cycle windows has a value "
+            f"(the cycle index, 0 for the first cycle). See {path}."
+        )
+        logger.error(message)
+        code = APPLIANCE_CYCLES_REDUCED if running else APPLIANCE_NOT_PLANNED
+        self.warnings.append(PlanningWarning(code=code, message=message, devices=[name]))
+
     async def _appliance(self, device: HomeApplianceCommonSettings) -> Optional[AppliancePlanInput]:
         """Return the runs to plan of an appliance, None if it is left out.
 
@@ -1024,6 +1050,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             self.warnings.append(
                 PlanningWarning(code=APPLIANCE_RULE_STRICT, message=message, devices=[name])
             )
+        self._report_windows_without_value(device, planned.model.run_in_progress)
         if complete(planned):
             return planned
 

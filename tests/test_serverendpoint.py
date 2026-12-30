@@ -1220,6 +1220,30 @@ class TestRemovedReading:
         assert [interval.energy_wh for interval in meters[KEY]] == [2000.0]
 
 
+class TestInfiniteMeasurement:
+    @pytest.mark.parametrize("path", ["value", "series", "dataframe", "data"])
+    def test_is_not_stored(self, client: TestClient, path: str) -> None:
+        """JSON knows no infinity, but 1e999 is read as one. Other values are stored."""
+        first, second = "2026-07-01T06:00:00Z", "2026-07-01T07:00:00Z"
+        bodies = {
+            "value": "",
+            "series": f'{{"data": {{"{first}": 1e999, "{second}": 2.0}}}}',
+            "dataframe": f'{{"data": {{"{first}": {{"{KEY}": 1e999}}, "{second}": {{"{KEY}": 2.0}}}}}}',
+            "data": f'{{"start_datetime": "{first}", "{KEY}": [1e999, 2.0]}}',
+        }
+        params = {"key": KEY, "datetime": first, "value": "inf"}
+        headers = {"Content-Type": "application/json"}
+        used = {"value": params, "series": {"key": KEY}}.get(path, {})
+        response = client.put(f"/v1/measurement/{path}", params=used, content=bodies[path], headers=headers)
+        assert response.status_code == (400 if path == "value" else 200), response.text
+
+        span = {"key": KEY, "start": first, "end": "2026-07-01T08:00:00Z"}
+        samples = client.get("/v1/measurement/samples", params=span)
+        assert samples.status_code == 200, samples.text
+        expected = [] if path == "value" else [2.0]
+        assert [sample["value"] for sample in samples.json()] == expected
+
+
 class TestClientErrorsWithoutTraceback:
     """A client error leaves no traceback in the log. A failure of EOS keeps its traceback."""
 

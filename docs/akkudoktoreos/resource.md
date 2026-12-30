@@ -521,8 +521,12 @@ Home appliance to run once, unconstrained, within the optimization horizon:
 Home appliance to run within a time window of 5 hours starting at 8:00. Each window's `value`
 field carries the 0-based cycle index it applies to -- here there is only one cycle (index `0`),
 so `num_cycles` does not need to be set explicitly; it is derived from the distinct cycle indices
-found in `cycle_time_windows`. See
-[ime Window Sequence Configuration](configimewindow-page) for more information.
+found in `cycle_time_windows`. A window without a `value` is ignored, with a warning in the log. If
+no window has one, no run is planned (a run in progress is kept), and the solution has the warning
+`appliance_not_planned` or, with a run in progress, `appliance_cycles_reduced`. The log has the same
+text. The response of `POST /v1/optimize` has no warnings, so it is only in the log there. The
+windows in `time_windows` apply to all cycles and need no `value`. See
+[Time Window Sequence Configuration](#configtimewindow-page) for more information.
 
 ```json
 {
