@@ -4,7 +4,9 @@ The plan of a battery uses only these modes: in the search, in the start plans, 
 changed after the search and in the instructions.
 """
 
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import Mock
 
@@ -22,6 +24,7 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 )
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.emplan import (
     EnergyManagementPlan,
     FRBCInstruction,
@@ -147,7 +150,6 @@ class TestSetting:
         unused = {**RESERVE, "reserve_soc_time_windows": windows}
         assert battery_settings(["SELF_CONSUMPTION"], **unused).reserve_soc_percentage == 40
 
-
     def test_a_partial_update_is_checked_with_the_stored_settings(
         self, config_eos: ConfigEOS
     ) -> None:
@@ -172,6 +174,35 @@ class TestSetting:
         assert config_eos.devices.batteries is not None
         reserve = config_eos.devices.batteries["b"].reserve_soc_time_windows
         assert reserve is not None and reserve.windows[0].value == 0
+
+    def test_a_file_or_backup_is_checked_with_the_environment(
+        self, config_eos: ConfigEOS, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        variable = "EOS_DEVICES__BATTERIES__b__PV_CHARGE_SWITCHABLE"
+        monkeypatch.setenv(variable, "true")
+        config = get_config(init=True)
+        client = TestClient(app)
+        modes = ["IDLE", "SELF_CONSUMPTION"]
+        body = {"devices": {"batteries": {"b": {"supported_operation_modes": modes}}}}
+        assert client.put("/v1/config", json=body).status_code == 200
+        exported = client.get("/v1/config/export").json()
+        restored = client.put("/v1/config/restore", json=exported)
+        assert restored.status_code == 200, restored.text
+        # The file is migrated after an update of EOS.
+        config.to_config_file()
+        saved = json.loads(uncreated_config.read_text())
+        saved["general"]["version"] = "0.3.0"
+        uncreated_config.write_text(json.dumps(saved))
+        monkeypatch.setattr(ConfigEOS, "_runtime_settings", {})
+        config.reset_settings()
+        assert config.devices.batteries is not None
+        assert config.devices.batteries["b"].supported_operation_modes == modes
+        assert ConfigEOS.planning_block() is None
+        # Without the environment, the same data is not valid.
+        monkeypatch.delenv(variable)
+        refused = client.put("/v1/config/restore", json=body)
+        assert refused.status_code == 400
+        assert "pv_charge_switchable" in refused.text
 
 
 class TestSearch:

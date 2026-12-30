@@ -28,7 +28,7 @@ from typing import (
 from loguru import logger
 from pydantic import ValidationError
 
-from akkudoktoreos.config.configabc import validating_with
+from akkudoktoreos.config.configabc import validating_partial_update, validating_with
 from akkudoktoreos.core.pydantic import BaseModel
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DEVICE_MAP_GROUPS
@@ -841,7 +841,8 @@ def migrate_config_data(
         ValueError: If a value is not valid and `reject_invalid` is set. The devices and the
             planning settings are always checked.
     """
-    with validating_with(_site_settings(config_data, overrides)):
+    # The environment can hold settings the data depends on. The setup checks them together.
+    with validating_with(_site_settings(config_data, overrides)), validating_partial_update():
         return _migrate_config_data(config_data, reject_invalid)
 
 
