@@ -35,7 +35,7 @@ from akkudoktoreos.optimization.forecast import ForecastCoverageError
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, compare_datetimes, to_datetime
 
 if TYPE_CHECKING:
     # The device by device optimizer is imported on first use (it needs numba).
@@ -228,10 +228,12 @@ class EnergyManagement(
         if plan is None or not supported:
             return
         now = to_datetime()
-        if plan.valid_until is not None and plan.valid_until <= now:
+        if plan.valid_until is not None and compare_datetimes(plan.valid_until, now).le:
             return
         remaining = plan.get_active_instructions(now) + [
-            instruction for instruction in plan.instructions if instruction.execution_time > now
+            instruction
+            for instruction in plan.instructions
+            if compare_datetimes(instruction.execution_time, now).gt
         ]
         for instruction in remaining:
             modes = supported.get(instruction.resource_id)

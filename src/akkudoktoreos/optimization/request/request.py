@@ -357,9 +357,10 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             or (unit.peak_shaving and problem.grid.import_limit_w is not None)
             for index, unit in enumerate(problem.batteries)
         )
+        worthless = auto and not usable
         terminal = TerminalValueSettings(
-            mode="AUTO" if auto and usable else "FIXED",
-            fixed_price_per_wh=0.0 if auto else settings.terminal_value_euro_per_kwh / 1000,
+            mode="AUTO" if auto and not worthless else "FIXED",
+            fixed_price_per_wh=0.0 if worthless else settings.terminal_value_euro_per_kwh / 1000,
             lookahead=grid.requested_tail_slots > 0,
             window_slots=window_slots,
             tail_charge_rates=devices.charge_rates,

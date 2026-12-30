@@ -839,7 +839,8 @@ def migrate_config_data(
 
     Raises:
         ValueError: If a value is not valid and `reject_invalid` is set. The devices and the
-            planning settings are always checked.
+            planning settings are always checked, except for what depends on settings that only
+            the environment may hold.
     """
     # The environment can hold settings the data depends on. The setup checks them together.
     with validating_with(_site_settings(config_data, overrides)), validating_partial_update():

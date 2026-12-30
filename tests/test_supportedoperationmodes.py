@@ -313,11 +313,18 @@ class TestPlanning:
                 config_eos,
                 {"batteries": {"bat1": battery}, "inverters": {"inv1": INVERTER}},
                 {"bat1": 10},
-                extra={"optimization": {"terminal_value_mode": "AUTO"}},
+                extra={
+                    "optimization": {
+                        "terminal_value_mode": "AUTO",
+                        "terminal_value_euro_per_kwh": 0.2,
+                    }
+                },
             )
             full = np.array([task.problem.batteries[0].capacity_wh])
             credit = Objective(task.problem, task.objective).terminal_credit(full)
             assert (credit == 0.0) is worthless
+            # The configured price stays the one that AUTO falls back to.
+            assert task.objective.terminal_value.fixed_price_per_wh == (0.0 if worthless else 0.0002)
 
     async def test_an_action_the_battery_has_to_take_but_does_not_support_is_an_error(
         self, config_eos: ConfigEOS, fake_measurement: Any
