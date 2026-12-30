@@ -387,6 +387,52 @@ def test_an_incomplete_item_of_a_list_is_refused(file: Path) -> None:
     assert client.put(path, json=inputs).status_code == 200
 
 
+@pytest.mark.parametrize("item", ["0/value", "0/duration", "1/start_time"])
+def test_a_new_time_window_without_its_start_is_refused(item: str, file: Path) -> None:
+    """Saved with an incomplete window, EOS would start with the default configuration."""
+    config = get_config(init=True)
+    config.set_nested_value("devices/batteries", {"dev": {"device_id": "dev"}})
+    client = TestClient(app)
+    path = "/v1/config/devices/batteries/dev/reserve_soc_time_windows/windows"
+    value = {"value": 40, "duration": "2 hours", "start_time": "10:00"}[item.split("/")[1]]
+
+    answer = client.put(f"{path}/{item}", json=value)
+
+    assert answer.status_code == 400
+    assert "set the whole list" in answer.json()["detail"]
+    assert client.put(path, json=[{"start_time": "10:00", "value": 40}]).status_code == 200
+    assert client.put(f"{path}/0/duration", json="2 hours").status_code == 200
+    config.update()
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_negative_duration_of_a_time_window_is_refused(whole: bool, file: Path) -> None:
+    """It was saved as a text that EOS does not read."""
+    window = {"start_time": "10:00", "duration": "2 hours", "value": 40}
+    config = get_config(init=True)
+    config.set_nested_value(
+        "devices/batteries",
+        {"dev": {"device_id": "dev", "reserve_soc_time_windows": {"windows": [window]}}},
+    )
+    path = "devices/batteries/dev/reserve_soc_time_windows/windows"
+    with pytest.raises(ValueError, match="must not be negative"):
+        if whole:
+            config.set_nested_value(path, [{**window, "duration": -1}])
+        else:
+            config.set_nested_value(f"{path}/0/duration", -1)
+    config.update()
+
+
+def test_a_duration_in_years_is_readable_after_saving(file: Path) -> None:
+    window = {"start_time": "10:00", "duration": "P1Y"}
+    config = get_config(init=True)
+    path = "elecfee/elecfeefixed/consumption_amt_kwh/windows"
+    config.set_nested_value(path, [window])
+    config.to_config_file()
+    config.reset_settings()
+    assert config.get_nested_value(path)[0].duration.total_days() == 365
+
+
 @pytest.mark.parametrize(
     "group, former, changed",
     [

@@ -269,7 +269,11 @@ class TimeWindow(SettingsBaseModel):
         Returns:
             Duration: The converted Duration object.
         """
-        return to_duration(value)
+        duration = to_duration(value)
+        if duration.total_seconds() < 0:
+            raise ValueError("The duration must not be negative.")
+        # Years and months would be saved as a text that to_duration() does not read.
+        return to_duration(duration.total_seconds())
 
     @model_validator(mode="after")
     def validate_day_of_week_with_locale(self) -> "TimeWindow":
