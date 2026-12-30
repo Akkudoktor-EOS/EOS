@@ -670,6 +670,8 @@ class TestEOSdashInBrowser:
         The language form loads a new page. The session storage keeps the address and the pages
         that htmx saved before. With them htmx puts the cards of the search, or the page in the
         language before, under the address of the whole Config page.
+
+        The case needs up to 5 seconds, because it loads the Config page up to 5 times.
         """
         assert dash.open_tab("/eosdash/configuration") == 200
         address = dash.address()
@@ -699,7 +701,10 @@ class TestEOSdashInBrowser:
     def test_back_from_another_site_shows_the_search_text_of_the_address(
         self, dash: DashPage
     ) -> None:
-        """A person goes back 2 pages from another site. The box is empty, and all cards show."""
+        """A person goes back 2 pages from another site. The box is empty, and all cards show.
+
+        The case needs about 2 seconds, because it loads the Config page twice.
+        """
         assert dash.open_tab("/eosdash/configuration") == 200
         address = dash.address()
         all_cards = dash.page.locator("#page-content summary").count()
@@ -712,22 +717,71 @@ class TestEOSdashInBrowser:
         assert dash.page.locator(SEARCH_BOX).input_value() == ""
         assert dash.errors == []
 
+    def test_back_from_the_cache_of_the_browser_loads_the_page_again(
+        self, chromium: Browser, servers: dict[str, Any]
+    ) -> None:
+        """**Back** shows the page of the address, also from the back/forward cache of the browser.
+
+        A page from that cache runs no script again. Playwright switches the cache off, and only
+        the whole Chromium has it. So the case starts its own browser and needs about 7 seconds.
+        """
+        browser = chromium.browser_type.launch(
+            channel="chromium", ignore_default_args=["--disable-back-forward-cache"]
+        )
+        try:
+            page = browser.new_page()
+            page.add_init_script(
+                "window.addEventListener('pageshow', event => {"
+                " if (event.persisted) sessionStorage.setItem('test-persisted', 'yes') })"
+            )
+            dash = DashPage(page, str(servers["eosdash_server"]))
+            dash.open()
+            assert dash.open_tab("/eosdash/configuration") == 200
+            address = dash.address()
+            all_cards = page.locator("#page-content summary").count()
+            page.click(SEARCH_BOX)
+            dash.swap(lambda: page.keyboard.type("general"))
+            language = page.evaluate("() => document.documentElement.lang")
+            other = "de" if language != "de" else "en"
+            page.select_option("#dashboard-language", other)
+            page.click("form[action='/eosdash/language'] button")
+            in_other_language = f"() => document.documentElement.lang === '{other}'"
+            page.wait_for_function(in_other_language)
+            page.wait_for_load_state("networkidle")
+            assert dash.open_tab("/eosdash/configuration") == 200
+
+            page.evaluate("() => history.back()")
+            page.wait_for_function("() => sessionStorage.getItem('test-persisted') === 'yes'")
+            page.wait_for_function(in_other_language)
+            page.wait_for_load_state("networkidle")
+            assert page.locator(SEARCH_BOX).input_value() == "general"
+            dash.go_back()
+            assert dash.address() == address
+            assert page.locator(SEARCH_BOX).input_value() == ""
+            assert page.locator("#page-content summary").count() == all_cards
+            assert dash.errors == []
+        finally:
+            browser.close()
+
     def test_a_late_search_keeps_the_address_of_the_tab(self, dash: DashPage) -> None:
-        """A person clicks **About** while a search is on its way. The address names About."""
+        """A person clicks **About** while a search is on its way. The address names About.
+
+        The page cancels the search, so its answer cannot come later. The case needs about
+        2 seconds, because it loads the Config page.
+        """
         assert dash.open_tab("/eosdash/configuration") == 200
         searches: list[Route] = []
         dash.page.route("**/eosdash/configuration?search=*", searches.append)
         dash.page.click(SEARCH_BOX)
         with dash.page.expect_request("**/eosdash/configuration?search=*"):
             dash.page.keyboard.type("general")
-        # ``open_tab()`` empties the page itself, and htmx would not see that the box goes away
-        dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/about']"))
         entries = dash.history_length()
-
-        for route in searches:
-            route.continue_()
-        # The answer has no visible effect to wait for.
-        dash.page.wait_for_timeout(1000)
+        # ``open_tab()`` empties the page itself, and htmx would not see that the box goes away
+        with dash.page.expect_event(
+            "requestfailed", lambda request: "search=" in request.url, timeout=5000
+        ):
+            dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/about']"))
+        assert searches
 
         assert urlsplit(dash.address()).path == "/eosdash/about"
         assert dash.history_length() == entries

@@ -336,7 +336,8 @@ hdrs = (
     # The session storage outlives a page load, e.g. the one after the language form. htmx would
     # then save the new page under the address of the page before, and **Back** would show the
     # wrong cards or the language before. So each page load starts with its own address and no
-    # saved page. **Back** to an older page loads that page from EOSdash.
+    # saved page. **Back** to an older page loads that page from EOSdash. The browser can also
+    # bring back a page from its back/forward cache without a page load. That page loads again.
     Script("""
     try {
         sessionStorage.removeItem("htmx-history-cache");
@@ -345,6 +346,11 @@ hdrs = (
     } catch (error) {
         // The browser refuses the storage. Then htmx saves no page.
     }
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            location.reload();
+        }
+    });
     """),
     # htmx shows no error answers. Without a message, all buttons would just do nothing.
     Script("""
