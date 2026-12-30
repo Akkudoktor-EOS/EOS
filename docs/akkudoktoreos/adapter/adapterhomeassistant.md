@@ -228,10 +228,9 @@ A reading is converted from the unit of the entity only for keys that end in `-w
 
 If the entity reports another unit (such as kW on a channel in W), EOS stores the value unconverted
 and logs one warning: convert the value in Home Assistant, or set the unit of the channel to match if
-the channel supports it (W or kW for power, Wh or kWh for energy). Keep heat sources in W and the meters
-in kWh. EOS also warns if the end of the
-key and the channel differ, e.g. a key that ends in `-w` with a channel in kW: the value is stored in W,
-so set the channel to W or use a key with another end.
+the channel supports it (W or kW for power, Wh or kWh for energy). Keep the meters in kWh. EOS also
+warns if the end of the key and the channel differ, e.g. a key that ends in `-w` with a channel in kW:
+the value is stored in W, so set the channel to W or use a key with another end.
 
 An entity that reports no unit is taken to be in the right unit already. EOS cannot check its values,
 so make sure that they are in the unit above, or in the unit of the end of the key.

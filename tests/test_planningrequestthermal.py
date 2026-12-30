@@ -283,6 +283,19 @@ async def test_delivered_heat_in_kilowatts_is_checked_in_watts(
 
 
 @pytest.mark.asyncio
+async def test_delivered_heat_in_watts_on_a_channel_in_kilowatts_is_reported(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+) -> None:
+    """3200 (W) on a channel in kW are 3.2 MW: they must not heat the room of the start state."""
+    watts = dict(thermal_world["series"])
+    extra = in_kilowatts(thermal_world["series"])
+    thermal_world["series"].update(watts)
+    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
+    assert task.thermal == ()
+    assert "'hp-heat' are stored in the unit of its measurement channel" in task.warnings[0].message
+
+
+@pytest.mark.asyncio
 async def test_the_presence_probability_weighs_the_shortfall_below_the_occupied_minimum(
     config_eos: ConfigEOS, thermal_world: dict[str, Any]
 ) -> None:

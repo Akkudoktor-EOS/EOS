@@ -71,6 +71,9 @@ from akkudoktoreos.utils.datetimeutil import (
 # Rated power above which a heat source counts as running: its standby power plus the larger of
 # half its configured minimum electric power and this floor [W].
 RUNNING_THRESHOLD_FLOOR_W = 50.0
+# Delivered heat above this multiple of the size of the heat pump is not a measurement of it but
+# a wrong unit, e.g. W stored under a channel in kW. Moderate excess of the map stays allowed.
+IMPLAUSIBLE_HEAT_FACTOR = 10.0
 
 # Highest room target of the user that moves the comfort band [degC].
 MAX_ROOM_TARGET_C = 24.0
@@ -609,6 +612,13 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                 raise ValueError(
                     f"Delivered heat input {heat:.0f} W is below the plausible minimum "
                     f"{-heat_pump_size_w:.0f} W (the size of the heat pump, sensor error)."
+                )
+            if heat > IMPLAUSIBLE_HEAT_FACTOR * heat_pump_size_w:
+                raise ValueError(
+                    f"Delivered heat input {heat:.0f} W is far above the size of the heat pump "
+                    f"({heat_pump_size_w:.0f} W). Check that the values of "
+                    f"{source.thermal_power_measurement_key!r} are stored in the unit of its "
+                    "measurement channel (measurement.channels, W without an entry)."
                 )
             input_override = heat
         else:

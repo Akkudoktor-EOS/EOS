@@ -779,8 +779,7 @@ class TestDeviceMeasurementUnit:
             ("heater-power", "W", "MW", False),
             ("room", "degC", "°F", False),
             ("presence", "1", "%", False),
-            # The optimization reads the power of a heat source in W
-            ("hp-power", "W", "kW", False),
+            ("hp-power", "W", "kW", True),
             # A meter has to stay in kWh
             ("load0_emr", "kWh", "Wh", False),
         ],
