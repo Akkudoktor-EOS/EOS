@@ -1,0 +1,140 @@
+{
+  "schema_version": "1.0",
+  "battery_model": "BYD Battery-Box Premium HVS 5.1",
+  "chemistry": "LFP",
+  "nominal_voltage_v": 204.8,
+  "nominal_capacity_wh": 5120.0,
+  "max_charge_power_w": 5120.0,
+  "max_discharge_power_w": 5120.0,
+  "technical_min_soc_percent": 0.0,
+  "technical_max_soc_percent": 100.0,
+  "full_charge_interval_days": null,
+  "full_charge_detect_percentage": 99,
+  "charge_efficiency": {
+    "description": "Estimated one-way DC pack charge efficiency by C-rate. The estimate near 0.2C uses BYD's round-trip efficiency specification as a reference. BYD does not publish this curve. AC/DC conversion losses belong to the inverter profile.",
+    "c_rate": [
+      0.05,
+      0.1,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ],
+    "efficiency": [
+      0.985,
+      0.985,
+      0.98,
+      0.97,
+      0.96,
+      0.95
+    ],
+    "interpolation": "linear",
+    "out_of_range_behavior": "clamp_to_nearest"
+  },
+  "discharge_efficiency": {
+    "description": "Estimated one-way DC pack discharge efficiency by C-rate. The estimate near 0.2C uses BYD's round-trip efficiency specification as a reference. BYD does not publish this curve. DC/AC conversion losses belong to the inverter profile.",
+    "c_rate": [
+      0.05,
+      0.1,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ],
+    "efficiency": [
+      0.985,
+      0.985,
+      0.98,
+      0.97,
+      0.96,
+      0.95
+    ],
+    "interpolation": "linear",
+    "out_of_range_behavior": "clamp_to_nearest"
+  },
+  "units": {
+    "temperature": "degC",
+    "soc": "percent",
+    "limit": "C-rate"
+  },
+  "interpolation": "bilinear",
+  "out_of_range_behavior": "clamp_to_nearest",
+  "axes": {
+    "temperature_degC": [
+      -10.0,
+      -7.5,
+      -5.0,
+      -2.5,
+      0.0,
+      2.5,
+      5.0,
+      7.5,
+      10.0,
+      12.5,
+      15.0,
+      20.0,
+      25.0,
+      35.0,
+      40.0,
+      45.0,
+      50.0
+    ],
+    "soc_percent": [
+      0.0,
+      40.0,
+      80.0,
+      100.0
+    ]
+  },
+  "charge_limit_crate": {
+    "description": "Estimated charge limits by pack temperature and SOC. The planning ceiling of 1C uses the 25 A output rating at the nominal pack voltage as a reference. Charging at or below 0 degC is disabled by the profile. The temperature derating and SOC taper are assumptions from the contribution, not manufacturer charge limits.",
+    "values": [
+      [0.0, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0],
+      [0.2, 0.2, 0.2, 0.2],
+      [0.4, 0.4, 0.4, 0.4],
+      [0.7, 0.7, 0.7, 0.7],
+      [1.0, 1.0, 1.0, 0.8],
+      [1.0, 1.0, 1.0, 0.8],
+      [1.0, 1.0, 1.0, 0.8],
+      [1.0, 1.0, 1.0, 0.8],
+      [1.0, 1.0, 1.0, 0.8],
+      [1.0, 1.0, 1.0, 0.8],
+      [1.0, 1.0, 1.0, 0.8],
+      [0.6, 0.6, 0.6, 0.6],
+      [0.2, 0.2, 0.2, 0.2]
+    ]
+  },
+  "discharge_limit_crate": {
+    "description": "Estimated continuous discharge limits by pack temperature and SOC. 1C represents the 25 A maximum output current at the nominal pack voltage. BYD specifies cold derating from -10 to +5 degC without a curve. The cold and hot curves are estimates. The 50 A, 3-second peak is excluded.",
+    "values": [
+      [0.2, 0.2, 0.2, 0.2],
+      [0.3, 0.3, 0.3, 0.3],
+      [0.4, 0.4, 0.4, 0.4],
+      [0.5, 0.5, 0.5, 0.5],
+      [0.6, 0.6, 0.6, 0.6],
+      [0.8, 0.8, 0.8, 0.8],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [1.0, 1.0, 1.0, 1.0],
+      [0.7, 0.7, 0.7, 0.7],
+      [0.4, 0.4, 0.4, 0.4]
+    ]
+  },
+  "hard_cutoffs": {
+    "description": "BYD specifies a pack operating range of -10 to +50 degC. The charge cutoff at 0 degC is a conservative planning assumption. A zero charge limit at exactly 0 degC is supplied by the charge map.",
+    "charge_allowed_below_degC": 0.0,
+    "charge_allowed_above_degC": 50.0,
+    "discharge_allowed_below_degC": -10.0,
+    "discharge_allowed_above_degC": 50.0
+  }
+}

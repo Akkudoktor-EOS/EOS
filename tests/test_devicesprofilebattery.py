@@ -1141,6 +1141,25 @@ class TestFromBatteryModel:
     name resolution plus the JSON-loading and precompute_charge_discharge_limit_map path.
     """
 
+    def test_loads_byd_hvs_51(self) -> None:
+        """The submitted BYD model is available as a packaged profile."""
+        name = "BYD-HVS-5.1"
+        store = get_profile_store()
+        document = store.load(BatteryProfileSettings, name)
+        assert document.nominal_capacity_wh == 5120
+        assert document.nominal_voltage_v == 204.8
+        assert document.max_charge_power_w == document.max_discharge_power_w == 5120
+
+        profile = BatteryProfileSettings.from_profile_name(name)
+        assert profile.max_charge_crate(0.0, 50.0) == 0.0
+        assert profile.max_charge_crate(25.0, 50.0) == 1.0
+        assert profile.max_discharge_crate(-11.0, 50.0) is None
+        assert profile.max_discharge_crate(51.0, 50.0) is None
+        charge = profile.charge_efficiency_at(0.2)
+        discharge = profile.discharge_efficiency_at(0.2)
+        assert charge is not None and discharge is not None
+        assert charge * discharge >= 0.96
+
     def test_loads_generic_lfp(self):
         limits = BatteryProfileSettings.from_profile_name("generic-lfp")
         assert isinstance(limits, BatteryProfile)
