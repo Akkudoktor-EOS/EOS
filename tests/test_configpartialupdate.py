@@ -387,6 +387,31 @@ def test_an_incomplete_item_of_a_list_is_refused(file: Path) -> None:
     assert client.put(path, json=inputs).status_code == 200
 
 
+def test_a_part_of_the_household_after_the_household_was_set(file: Path) -> None:
+    """Setting a part of the household keeps the fields the household was set with."""
+    config = get_config(init=True)
+    client = TestClient(app)
+    root = "/v1/config"
+    inputs = [
+        {"key": key, "branch": key, "role": role}
+        for key, role in {"g": "grid", "p": "pv", "p2": "pv"}.items()
+    ]
+    keys = {"grid_import_emr_keys": ["g"], "pv_production_emr_keys": ["p", "p2"]}
+    household = {"topology": "separate_ac", "inputs": inputs[:2]}
+    assert client.put(root, json={"measurement": keys}).status_code == 200
+    assert client.put(f"{root}/measurement/household", json=household).status_code == 200
+    path = f"{root}/measurement/household/inputs"
+    assert client.put(path, json=inputs).status_code == 200
+
+    answer = client.put(root, json={"prediction": {"hours": 42}})
+
+    assert answer.status_code == 200, answer.text
+    assert config.prediction.hours == 42
+    assert config.measurement.household is not None
+    assert config.measurement.household.topology == "separate_ac"
+    assert [item.key for item in config.measurement.household.inputs] == ["g", "p", "p2"]
+
+
 @pytest.mark.parametrize(
     "group, former, changed",
     [

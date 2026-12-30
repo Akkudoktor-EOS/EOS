@@ -85,3 +85,50 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+### Fixed topology, never user-supplied executable balance expressions
+
+Grid import, PV production and battery/inverter discharge are positive.
+EV/device inputs are positive consumption, subtracted only from derived loads.
+
+<!-- pyml disable line-length -->
+:::{table} measurement::household
+:widths: 10 10 5 5 30
+:align: left
+
+| Name | Type | Read-Only | Default | Description |
+| ---- | ---- | --------- | ------- | ----------- |
+| inputs | `list[akkudoktoreos.measurement.household.HouseholdInput]` | `rw` | `required` | Measurement keys of the household balance with their branches and roles. |
+| topology | `Literal['direct', 'separate_ac', 'hybrid_ac']` | `rw` | `required` | How the household is measured: one 'direct' site meter, 'separate_ac' branches for grid, PV and battery, or 'hybrid_ac' for a hybrid inverter. |
+:::
+<!-- pyml enable line-length -->
+
+<!-- pyml disable no-emphasis-as-heading -->
+**Example Input/Output**
+<!-- pyml enable no-emphasis-as-heading -->
+
+<!-- pyml disable line-length -->
+```json
+   {
+       "measurement": {
+           "household": {
+               "topology": "separate_ac",
+               "inputs": [
+                   {
+                       "key": "grid_import",
+                       "branch": "grid",
+                       "role": "grid",
+                       "polarity": 1
+                   },
+                   {
+                       "key": "pv_production",
+                       "branch": "pv",
+                       "role": "pv",
+                       "polarity": 1
+                   }
+               ]
+           }
+       }
+   }
+```
+<!-- pyml enable line-length -->

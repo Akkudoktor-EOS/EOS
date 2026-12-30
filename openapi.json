@@ -14099,7 +14099,11 @@
               "separate_ac",
               "hybrid_ac"
             ],
-            "title": "Topology"
+            "title": "Topology",
+            "description": "How the household is measured: one 'direct' site meter, 'separate_ac' branches for grid, PV and battery, or 'hybrid_ac' for a hybrid inverter.",
+            "examples": [
+              "separate_ac"
+            ]
           },
           "inputs": {
             "items": {
@@ -14107,7 +14111,22 @@
             },
             "type": "array",
             "minItems": 1,
-            "title": "Inputs"
+            "title": "Inputs",
+            "description": "Measurement keys of the household balance with their branches and roles.",
+            "examples": [
+              [
+                {
+                  "branch": "grid",
+                  "key": "grid_import",
+                  "role": "grid"
+                },
+                {
+                  "branch": "pv",
+                  "key": "pv_production",
+                  "role": "pv"
+                }
+              ]
+            ]
           }
         },
         "additionalProperties": false,
