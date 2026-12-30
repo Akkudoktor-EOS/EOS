@@ -1,0 +1,337 @@
+"""PV plane forms for the setup wizard."""
+
+import json
+import math
+from typing import Any, Union
+
+from fasthtml.common import Details, Div, Form, Input, Label, Option, Select, Span, Summary
+from monsterui.franken import H3, Card, P
+from pydantic import ValidationError
+
+from akkudoktoreos.config.readiness import PV_PLANES
+from akkudoktoreos.prediction.pvforecast import PVForecastPlaneSetting
+from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
+from akkudoktoreos.server.dash.configuration import config_entry_change, config_update_latest
+from akkudoktoreos.server.dash.context import request_url_for
+from akkudoktoreos.server.dash.translation import translate as tr
+
+# These are the fields of PVForecastPlaneSetting. Their descriptions come from the
+# model so that the explanation stays aligned with the API's configuration schema.
+FIELD_LABELS = {
+    "name": "Name",
+    "surface_azimuth": "Orientation (°)",
+    "surface_tilt": "Tilt (°)",
+    "peakpower": "Peak power (kWp)",
+    "inverter_paco": "Inverter AC power (W)",
+    "measurement_key": "Power measurement key",
+    "nowcast_reference": "Independent weather reference",
+    "curtailment_sensitive": "Curtailment possible",
+    "parameters_estimated": "Parameters are estimates",
+    "correction_group": "Correction group",
+    "curtailment_key": "Curtailment measurement key",
+    "learning_guard_key": "Learning guard measurement key",
+    "learning_guard_max": "Learning guard upper bound",
+    "learning_guard_max_gap_seconds": "Maximum learning guard gap (s)",
+    "userhorizon": "Horizon elevations (°)",
+    "pvtechchoice": "Module technology",
+    "mountingplace": "Mounting",
+    "loss": "System losses (%)",
+    "trackingtype": "Tracking",
+    "optimal_surface_tilt": "Calculate optimal tilt",
+    "optimalangles": "Calculate optimal orientation and tilt",
+    "albedo": "Ground reflection",
+    "module_model": "Module model",
+    "inverter_model": "Inverter model",
+    "modules_per_string": "Modules per string",
+    "strings_per_inverter": "Strings per inverter",
+}
+
+PRIMARY_FIELDS = ("name", "surface_azimuth", "surface_tilt", "peakpower", "inverter_paco")
+BOOL_FIELDS = {
+    "nowcast_reference",
+    "curtailment_sensitive",
+    "parameters_estimated",
+    "optimal_surface_tilt",
+    "optimalangles",
+}
+INTEGER_FIELDS = {
+    "inverter_paco",
+    "modules_per_string",
+    "strings_per_inverter",
+    "learning_guard_max_gap_seconds",
+    "trackingtype",
+}
+NUMBER_FIELDS = {
+    "surface_azimuth",
+    "surface_tilt",
+    "peakpower",
+    "loss",
+    "albedo",
+    "learning_guard_max",
+}
+SELECT_FIELDS = {
+    "pvtechchoice": (
+        ("crystSi", "Crystalline silicon"),
+        ("CIS", "CIS"),
+        ("CdTe", "CdTe"),
+        ("Unknown", "Unknown"),
+    ),
+    "mountingplace": (("building", "On a building"), ("free", "Free-standing")),
+    "trackingtype": (
+        ("0", "Fixed"),
+        ("1", "Horizontal axis north–south"),
+        ("2", "Two axes"),
+        ("3", "Vertical axis"),
+        ("4", "Horizontal axis east–west"),
+        ("5", "Inclined axis north–south"),
+    ),
+}
+
+
+def _field(name: str, value: Any, suffix: str) -> Div:
+    """Render a labelled input and the model's description."""
+    field = PVForecastPlaneSetting.model_fields[name]
+    extra = field.json_schema_extra
+    description = (
+        extra.get("description", field.description or "")
+        if isinstance(extra, dict)
+        else field.description or ""
+    )
+    if name == "learning_guard_max_gap_seconds":
+        description = "Maximum gap between learning guard readings in seconds (1–3600)."
+    if name == "userhorizon":
+        description = "Horizon elevation angles in degrees, evenly spaced clockwise from north. Separate values with commas."
+    element_id = f"pv-plane-{suffix}-{name}"
+    if name in BOOL_FIELDS:
+        choices: tuple[tuple[str, str], ...] = (("false", tr("No")), ("true", tr("Yes")))
+        if name in ("optimal_surface_tilt", "optimalangles"):
+            choices = (("", tr("Not set")), *choices)
+        current = "" if value is None else str(value).lower()
+        control = Select(
+            *(Option(label, value=key, selected=key == current) for key, label in choices),
+            name=name,
+            id=element_id,
+            cls="border rounded px-3 py-2 w-full",
+        )
+    elif name in SELECT_FIELDS:
+        options = (("", tr("Not set")), *SELECT_FIELDS[name])
+        current = "" if value is None else str(value)
+        control = Select(
+            *(Option(tr(label), value=key, selected=key == current) for key, label in options),
+            name=name,
+            id=element_id,
+            cls="border rounded px-3 py-2 w-full",
+        )
+    else:
+        if name == "userhorizon" and isinstance(value, list):
+            value = ", ".join(str(item) for item in value)
+        control = Input(
+            name=name,
+            id=element_id,
+            value="" if value is None else str(value),
+            type="number" if name in NUMBER_FIELDS | INTEGER_FIELDS else "text",
+            step="1" if name in INTEGER_FIELDS else "any" if name in NUMBER_FIELDS else None,
+            cls="border rounded px-3 py-2 w-full",
+        )
+    direction = None
+    if name == "surface_azimuth":
+        direction = Select(
+            Option(tr("Choose a direction"), value=""),
+            Option(tr("North"), value="0"),
+            Option(tr("North-east"), value="45"),
+            Option(tr("East"), value="90"),
+            Option(tr("South-east"), value="135"),
+            Option(tr("South"), value="180"),
+            Option(tr("South-west"), value="225"),
+            Option(tr("West"), value="270"),
+            Option(tr("North-west"), value="315"),
+            aria_label=tr("Choose a direction"),
+            onchange=f"if (this.value !== '') document.getElementById('{element_id}').value = this.value",
+            cls="border rounded px-3 py-2 w-full",
+        )
+    return Div(
+        Label(tr(FIELD_LABELS[name]), fr=element_id, cls="font-medium"),
+        direction,
+        control,
+        P(tr(str(description)), cls="text-sm text-muted-foreground"),
+        cls="space-y-1",
+    )
+
+
+def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
+    """Parse all form fields while retaining optional empty values."""
+    values: dict[str, Any] = {}
+    for name in FIELD_LABELS:
+        raw = str(data.get(name, "")).strip()
+        if not raw:
+            values[name] = None
+        elif name in BOOL_FIELDS:
+            if raw not in ("true", "false"):
+                raise ValueError(tr("Choose a valid value."))
+            values[name] = raw == "true"
+        elif name == "userhorizon":
+            values[name] = [float(part.strip()) for part in raw.split(",")]
+            if not all(math.isfinite(value) for value in values[name]):
+                raise ValueError(tr("Enter finite numbers."))
+        elif name in INTEGER_FIELDS:
+            values[name] = int(raw)
+        elif name in NUMBER_FIELDS:
+            values[name] = float(raw.replace(",", "."))
+            if not math.isfinite(values[name]):
+                raise ValueError(tr("Enter finite numbers."))
+        else:
+            values[name] = raw
+    return PVForecastPlaneSetting.model_validate(values).model_dump(mode="json")
+
+
+def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -> tuple[Any, bool]:
+    """Validate and atomically add or replace one plane."""
+    try:
+        plane = _submitted_plane(data)
+        index = str(data.get("plane_index", "new"))
+        if index == "new":
+            change = {"key": PV_PLANES, "action": "add_entry", "entry": json.dumps(plane)}
+        else:
+            shown = json.loads(str(data["shown"]))
+            if not index.isdigit() or not isinstance(shown, dict):
+                raise ValueError(tr("The plane has changed. Reload the page and try again."))
+            change = {
+                "key": PV_PLANES,
+                "action": "change_entry",
+                "entry_key": index,
+                "entry": json.dumps(shown),
+                "change": json.dumps(plane),
+            }
+    except ValidationError as exc:
+        messages = []
+        for detail in exc.errors(include_url=False):
+            field = str(detail["loc"][0]) if detail["loc"] else ""
+            message = str(detail["msg"]).removeprefix("Value error, ")
+            if detail["type"] == "less_than_equal":
+                message = tr("Must be at most {limit}.", limit=detail["ctx"]["le"])
+            elif detail["type"] == "greater_than_equal":
+                message = tr("Must be at least {limit}.", limit=detail["ctx"]["ge"])
+            label = tr(FIELD_LABELS[field]) if field in FIELD_LABELS else tr("PV plane")
+            messages.append(f"{label}: {tr(message)}")
+        return Error(
+            tr("Could not save the plane. Check the fields: {error}", error="; ".join(messages))
+        ), False
+    except (ValueError, KeyError, TypeError) as exc:
+        return Error(
+            tr("Could not save the plane. Check the fields: {error}", error=str(exc))
+        ), False
+    config_entry_change(eos_host, eos_port, change)
+    if error := config_update_latest[PV_PLANES]["error"]:
+        return Error(str(error)), False
+    return Success(tr("PV plane saved.")), True
+
+
+def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | None = None) -> Form:
+    """Render all settings for one plane."""
+    values = {**PVForecastPlaneSetting().model_dump(mode="json"), **plane}
+    if submitted is not None:
+        values.update({name: submitted.get(name, "") for name in FIELD_LABELS})
+        for name in BOOL_FIELDS:
+            values[name] = {"true": True, "false": False, "": None}.get(
+                str(values[name]), values[name]
+            )
+    return Form(
+        Input(type="hidden", name="action", value="save_pv_plane"),
+        Input(type="hidden", name="plane_index", value=index),
+        Input(
+            type="hidden",
+            name="shown",
+            value=str(submitted["shown"])
+            if submitted and "shown" in submitted
+            else json.dumps(plane),
+        ),
+        Div(
+            *(_field(name, values.get(name), index) for name in PRIMARY_FIELDS),
+            cls="grid gap-4 md:grid-cols-2",
+        ),
+        Details(
+            Summary(tr("Advanced settings"), cls="cursor-pointer font-medium"),
+            Div(
+                *(
+                    _field(name, values.get(name), index)
+                    for name in FIELD_LABELS
+                    if name not in PRIMARY_FIELDS
+                ),
+                cls="grid gap-4 md:grid-cols-2 mt-4",
+            ),
+            cls="mt-4",
+        ),
+        ConfigButton(tr("Save plane"), type="submit", cls="mt-4"),
+        enctype="application/x-www-form-urlencoded",
+        hx_post=request_url_for("/eosdash/wizard"),
+        hx_target="#page-content",
+        hx_swap="innerHTML",
+    )
+
+
+def PVPlanesEditor(
+    planes: list[dict[str, Any]], status: Any = None, submitted: dict[str, Any] | None = None
+) -> Card:
+    """Render the PV plane editor and one form to add a plane."""
+    cards = []
+    for index, plane in enumerate(planes):
+        index_text = str(index)
+        name = plane.get("name") or tr("Plane {number}", number=index + 1)
+        summary = " · ".join(
+            f"{plane[field]} {unit}"
+            for field, unit in (
+                ("surface_azimuth", "°"),
+                ("surface_tilt", "°"),
+                ("peakpower", "kWp"),
+            )
+            if plane.get(field) is not None
+        )
+        cards.append(
+            Details(
+                Summary(
+                    Span(str(name)),
+                    Span(summary, cls="text-sm text-muted-foreground ml-3"),
+                    cls="cursor-pointer font-medium",
+                ),
+                _plane_form(
+                    plane,
+                    index_text,
+                    submitted if submitted and submitted.get("plane_index") == index_text else None,
+                ),
+                Details(
+                    Summary(tr("Delete plane"), cls="cursor-pointer mt-4"),
+                    Form(
+                        Input(type="hidden", name="action", value="delete_entry"),
+                        Input(type="hidden", name="key", value=PV_PLANES),
+                        Input(type="hidden", name="entry_key", value=index_text),
+                        Input(type="hidden", name="entry", value=json.dumps(plane)),
+                        ConfigButton(tr("Confirm delete"), type="submit"),
+                        enctype="application/x-www-form-urlencoded",
+                        hx_post=request_url_for("/eosdash/wizard"),
+                        hx_target="#page-content",
+                        hx_swap="innerHTML",
+                    ),
+                ),
+                open=bool(submitted and submitted.get("plane_index") == index_text),
+                cls="border rounded p-4",
+            )
+        )
+    cards.append(
+        Details(
+            Summary(tr("Add PV plane"), cls="cursor-pointer font-medium"),
+            _plane_form(
+                {},
+                "new",
+                submitted if submitted and submitted.get("plane_index") == "new" else None,
+            ),
+            open=bool(submitted and submitted.get("plane_index") == "new"),
+            cls="border rounded p-4",
+        )
+    )
+    return Card(
+        P(tr("Add one plane for each group of modules with the same orientation and tilt.")),
+        status,
+        *cards,
+        header=H3(tr("PV planes")),
+        cls="space-y-4",
+    )

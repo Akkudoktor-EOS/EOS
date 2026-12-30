@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import A, Button, Div, Form, Input, Label, Option, Select
+from fasthtml.common import A, Button, Details, Div, Form, Input, Label, Option, Select, Summary
 from monsterui.franken import (
     H3,
     Card,
@@ -60,6 +60,7 @@ from akkudoktoreos.server.dash.geocoding import (
     search_locations,
 )
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.pvplanes import PVPlanesEditor, save_plane
 from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.translation import translate_readiness
@@ -266,11 +267,10 @@ the energy flows of the grid.
 """,
         example="""
 A south-facing roof with 8 kWp, 30° tilt and an 8 kW inverter: select
-`PVForecastAkkudoktor`, open `pvforecast.planes`, add a plane and set `peakpower` = `8`,
-`surface_azimuth` = `180`, `surface_tilt` = `30` and `inverter_paco` = `8000`.
+`PVForecastAkkudoktor` and add a PV plane. Choose south, set the tilt to 30°,
+the peak power to 8 kWp and the inverter AC power to 8000 W.
 
-An east/west roof is two planes, one with `surface_azimuth` = `90` and one with `270`, each
-with the peak power of its side.
+For an east/west roof, add two planes with the orientation and peak power of each side.
 """,
         config_names=("pvforecast.provider",),
         choices=(
@@ -1276,6 +1276,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
 
     save_status = None
     peakpower_status = None
+    plane_status = None
+    plane_submitted = None
     action = data.get("action")
     # Only replace the preview so a lookup cannot overwrite unfinished manual edits.
     if step.id == "location":
@@ -1292,6 +1294,10 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             save_status = save_config(eos_host, eos_port)
         elif action == "peakpower_from_modules":
             peakpower_status = set_peakpower_from_modules(eos_host, eos_port, data)
+        elif action == "save_pv_plane" and step.id == "pv":
+            plane_status, saved = save_plane(eos_host, eos_port, data)
+            if not saved:
+                plane_submitted = data
 
         locations, location_status = (
             location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
@@ -1332,7 +1338,17 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
 
     for name in step_config_names(step, config_details):
         card = config_card(config_details[name], config_details)
-        if card is not None:
+        if name == PV_PLANES:
+            planes = config_value(config_details, PV_PLANES) or []
+            if action == "delete_entry" and data.get("key") == PV_PLANES:
+                if error := config_update_latest.get(PV_PLANES, {}).get("error"):
+                    plane_status = Error(str(error))
+                else:
+                    plane_status = Success(tr("PV plane deleted."))
+            content.append(PVPlanesEditor(planes, plane_status, plane_submitted))
+            if card is not None:
+                content.append(Details(Summary(tr("Expert configuration")), card))
+        elif card is not None:
             content.append(card)
         if name == PV_PLANES and "peakpower" in PLANE_REQUIREMENTS.get(
             config_value(config_details, "pvforecast.provider"), ("peakpower",)

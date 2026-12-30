@@ -278,6 +278,65 @@ class TestEOSdashInBrowser:
 
     eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
 
+    def test_pv_plane_editor(self, dash: DashPage, servers: dict[str, Any]) -> None:
+        """Create, edit and delete a plane through the wizard and the real EOS API."""
+        api = str(servers["server"])
+        provider_url = f"{api}/v1/config/pvforecast/provider"
+        planes_url = f"{api}/v1/config/pvforecast/planes"
+        original_provider = requests.get(provider_url, timeout=10).json()
+        original_planes = requests.get(planes_url, timeout=10).json()
+        try:
+            requests.put(
+                provider_url, json="PVForecastAdaptiveAkkudoktor", timeout=10
+            ).raise_for_status()
+            requests.put(planes_url, json=[], timeout=10).raise_for_status()
+            assert dash.open_tab("/eosdash/wizard") == 200
+            dash.swap(lambda: dash.page.click("#wizard-step-pv"))
+            dash.page.get_by_text("Add PV plane", exact=True).click()
+            dash.page.fill("#pv-plane-new-name", "West")
+            dash.page.locator("#pv-plane-new-surface_azimuth").locator("..").locator(
+                "select"
+            ).select_option("270")
+            assert dash.page.input_value("#pv-plane-new-surface_azimuth") == "270"
+            dash.page.fill("#pv-plane-new-surface_tilt", "25")
+            dash.page.fill("#pv-plane-new-peakpower", "3.5")
+            dash.page.fill("#pv-plane-new-inverter_paco", "3000")
+            dash.page.get_by_text("Advanced settings", exact=True).click()
+            dash.page.fill("#pv-plane-new-measurement_key", "pv-west-w")
+            dash.page.fill("#pv-plane-new-userhorizon", "1, 2, 3")
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value=new]) button[type=submit]"
+                ).click()
+            )
+            plane = requests.get(planes_url, timeout=10).json()[0]
+            assert (plane["name"], plane["surface_azimuth"], plane["peakpower"]) == (
+                "West",
+                270,
+                3.5,
+            )
+            assert plane["measurement_key"] == "pv-west-w"
+            assert plane["userhorizon"] == [1, 2, 3]
+            dash.page.get_by_text("West", exact=True).first.click()
+            dash.page.fill("#pv-plane-0-peakpower", "4.2")
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value='0']) button[type=submit]"
+                ).click()
+            )
+            assert requests.get(planes_url, timeout=10).json()[0]["peakpower"] == 4.2
+            assert requests.get(planes_url, timeout=10).json()[0]["measurement_key"] == "pv-west-w"
+            dash.page.get_by_text("West", exact=True).first.click()
+            dash.page.get_by_text("Delete plane", exact=True).click()
+            dash.swap(
+                lambda: dash.page.get_by_role("button", name="Confirm delete", exact=True).click()
+            )
+            assert requests.get(planes_url, timeout=10).json() == []
+            assert dash.errors == []
+        finally:
+            requests.put(planes_url, json=original_planes, timeout=10).raise_for_status()
+            requests.put(provider_url, json=original_provider, timeout=10).raise_for_status()
+
     @pytest.fixture
     def dash(
         self, chromium: Browser, servers: dict[str, Any], request: pytest.FixtureRequest

@@ -18,6 +18,8 @@ from akkudoktoreos.config.readiness import (
     config_readiness,
 )
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
+from akkudoktoreos.prediction.pvforecast import PVForecastPlaneSetting
+from akkudoktoreos.server.dash import pvplanes
 from akkudoktoreos.server.dash import configuration, geocoding, wizard
 from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.dash.translation import CATALOGUES
@@ -788,6 +790,99 @@ class TestWizardPage:
         assert "<pre" in html
         assert "sensor.eos_battery1" in html
         assert "add-on" in html
+
+
+class TestPVPlanesEditor:
+    """The PV editor keeps every setting and writes a single plane atomically."""
+
+    @staticmethod
+    def form_data(plane):
+        data = {}
+        for key in pvplanes.FIELD_LABELS:
+            value = plane.get(key)
+            if isinstance(value, bool):
+                value = str(value).lower()
+            elif isinstance(value, list):
+                value = ", ".join(str(item) for item in value)
+            data[key] = "" if value is None else str(value)
+        return data
+
+    def test_all_model_fields_are_editable_and_translated(self):
+        assert set(pvplanes.FIELD_LABELS) == set(PVForecastPlaneSetting.model_fields)
+        assert set(pvplanes.FIELD_LABELS.values()) <= set(CATALOGUES["de"])
+        html = to_xml(pvplanes.PVPlanesEditor([PVForecastPlaneSetting().model_dump(mode="json")]))
+        for field in pvplanes.FIELD_LABELS:
+            assert f'name="{field}"' in html
+        assert 'name="shown"' in html
+        assert "Add PV plane" in html
+
+    def test_german_labels_and_explanations(self):
+        language = wizard.LANGUAGE.set("de")
+        try:
+            html = to_xml(pvplanes.PVPlanesEditor([]))
+        finally:
+            wizard.LANGUAGE.reset(language)
+        assert "PV-Fläche hinzufügen" in html
+        assert "Himmelsrichtung wählen" in html
+        assert "Nordost" in html
+        assert "Horizonthöhen" in html
+        assert "Erweiterte Einstellungen" in html
+
+    def test_update_preserves_all_advanced_values(self, monkeypatch):
+        original = PVForecastPlaneSetting(
+            name="West",
+            peakpower=3.5,
+            measurement_key="pv-west-w",
+            learning_guard_key="battery-soc",
+            learning_guard_max=90,
+            userhorizon=[1.0, 2.0],
+            inverter_paco=3000,
+        ).model_dump(mode="json")
+        data = self.form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), peakpower="4.25")
+        calls = []
+
+        def change(host, port, payload):
+            calls.append(payload)
+            pvplanes.config_update_latest[PV_PLANES] = {"error": None}
+
+        monkeypatch.setattr(pvplanes, "config_entry_change", change)
+        _, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert saved
+        assert json.loads(calls[0]["entry"]) == original
+        result = json.loads(calls[0]["change"])
+        assert result == {**original, "peakpower": 4.25}
+        assert calls[0]["action"] == "change_entry"
+
+    def test_invalid_input_never_writes(self, monkeypatch):
+        original = PVForecastPlaneSetting().model_dump(mode="json")
+        data = self.form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), surface_azimuth="361")
+        monkeypatch.setattr(
+            pvplanes, "config_entry_change", lambda *args: pytest.fail("unexpected write")
+        )
+        status, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert "Could not save" in to_xml(status)
+
+    def test_conflict_keeps_form_data(self, monkeypatch):
+        original = PVForecastPlaneSetting().model_dump(mode="json")
+        data = self.form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), name="Unsaved")
+
+        def conflict(host, port, payload):
+            pvplanes.config_update_latest[PV_PLANES] = {"error": "changed meanwhile"}
+
+        monkeypatch.setattr(pvplanes, "config_entry_change", conflict)
+        status, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        current = {**original, "name": "Changed elsewhere"}
+        html = to_xml(pvplanes.PVPlanesEditor([current], status, data))
+        assert "changed meanwhile" in html
+        assert 'value="Unsaved"' in html
+        form = BeautifulSoup(html, "html.parser").select_one("form input[name=shown]")
+        assert form is not None
+        assert json.loads(form["value"]) == original
 
 
 class TestPeakpowerHelper:
