@@ -304,6 +304,17 @@ class MeasurementDataRecord(DataRecord):
         if key not in type(self).model_fields:
             self.sample_quality.pop(key, None)
 
+    def has_sample(self, key: str) -> bool:
+        """Tell if the record holds a sample of the channel.
+
+        A series removes a reading by setting it to NaN. An explicit null sample has a quality.
+        """
+        if key not in self.configured_data:
+            return False
+        value = self.configured_data[key]
+        removed = isinstance(value, float) and math.isnan(value)
+        return not removed or key in self.sample_quality
+
     def set_sample(self, key: str, value: Any, quality: SampleQuality) -> None:
         """Set a channel value together with the quality of this reading.
 
@@ -569,22 +580,14 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             DatabaseTimestamp.from_datetime(to_datetime(start)),
             DatabaseTimestamp.from_datetime(to_datetime(end)),
         ):
-            if key in record.configured_data and record.date_time is not None:
-                value = record.configured_data[key]
-                # A series clears a reading with NaN. Explicit null samples keep their quality.
-                if (
-                    isinstance(value, float)
-                    and math.isnan(value)
-                    and key not in record.sample_quality
-                ):
-                    continue
+            if record.has_sample(key) and record.date_time is not None:
                 if len(result) >= max_samples:
                     raise ValueError(f"More than {max_samples} samples; request a shorter range.")
                 result.append(
                     MeasurementSample(
                         date_time=record.date_time,
                         key=key,
-                        value=value,
+                        value=record.configured_data[key],
                         quality=record.sample_quality.get(key, SampleQuality()).model_copy(
                             deep=True
                         ),
@@ -730,7 +733,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 continue
             stamp = record.date_time.timestamp()
             for key in channels:
-                if key in record.configured_data:
+                if record.has_sample(key):
                     points[key].append((stamp, record.configured_data[key]))
                 if key in record.sample_quality:
                     quality[key][stamp] = record.sample_quality[key]
@@ -819,7 +822,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         ]
         overlapping = {
             key: overlapping_readings(
-                [stamp.timestamp() for stamp, record in loaded if key in record.configured_data],
+                [stamp.timestamp() for stamp, record in loaded if record.has_sample(key)],
                 channel,
             )
             for key, channel in channels.items()
@@ -828,7 +831,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             key: [
                 (record.date_time, record.configured_data[key])
                 for record in records
-                if key in record.configured_data and record.date_time is not None
+                if record.has_sample(key) and record.date_time is not None
             ]
             for key in keys
         }
@@ -1236,7 +1239,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 to_datetime(request.end) + timedelta(seconds=context, microseconds=1)
             ),
         ):
-            if record.date_time is not None and settings.power_key in record.configured_data:
+            if record.date_time is not None and record.has_sample(settings.power_key):
                 samples.append(
                     (
                         record.date_time,
