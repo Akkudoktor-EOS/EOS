@@ -27,6 +27,19 @@ limit. AlphaESS notes that charge/discharge current can be derated with
 temperature and SOC in its
 [product brochure](https://www.alphaess.com/Public/Uploads/uploadfile/files/20230629/AlphaESS_ProductBrochure_AU_V02.20230421.pdf#page=10).
 
+## Indoor-variant sources and temperature ranges
+
+The [indoor SMILE-BAT-8.2PH battery datasheet](https://us.alphaess.com/Public/Uploads/uploadfile/files/20220715/Datasheet_EN_SMILE-BAT-8.2PH%28Indoor%29_V01.11052021.pdf#page=2)
+also specifies 240–288 V operating voltage, IP21 protection and 32 A maximum
+charge and discharge current. The temperature range in its extracted text
+should be checked against the original PDF before using its lower bound.
+
+The [SMILE-T10-HV owner's manual, section 9.2](https://5618470.fs1.hubspotusercontent-ap1.net/hubfs/5618470/AlphaESS%20SMILE%20T10%20HV%20Owners%20Manual.pdf#page=41)
+separately lists the indoor variant's operating temperature as 0–49 °C for
+charging and −10–49 °C for discharging, with derating at temperature extremes.
+The manual does not supply numerical derating maps. Its tabulated endpoints
+and EOS's strict cutoff comparisons should be checked when encoding them.
+
 ## Remaining evidence needed
 
 - Battery-side one-way charge and discharge efficiency versus C-rate, with a
@@ -37,8 +50,8 @@ temperature and SOC in its
 - Technical SOC bounds and the relationship between displayed SOC, nominal
   energy and usable energy. A 95% depth-of-discharge specification alone does
   not determine how displayed SOC maps to technical SOC.
-- Charge-specific and discharge-specific temperature cutoffs for the exact
-  indoor variant, including boundary semantics.
+- Reconcile the temperature ranges across applicable document revisions and
+  determine boundary semantics for EOS cutoffs.
 - Confirmation of how the EOS capacity convention represents nominal and
   usable energy, so the usable fraction is not applied twice.
 
