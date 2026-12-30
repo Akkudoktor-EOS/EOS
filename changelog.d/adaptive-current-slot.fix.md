@@ -1,0 +1,1 @@
+**Adaptive PV forecast after startup.** Fill missing power values at the beginning of the current planning slot so an hourly plan can start without waiting for the next hour ([#2028](https://github.com/Akkudoktor-EOS/EOS/issues/2028)).
