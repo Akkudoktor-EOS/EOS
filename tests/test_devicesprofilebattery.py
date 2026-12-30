@@ -1141,6 +1141,23 @@ class TestFromBatteryModel:
     name resolution plus the JSON-loading and precompute_charge_discharge_limit_map path.
     """
 
+    def test_loads_alphaess_smile_bat_8_2ph(self) -> None:
+        """The indoor AlphaESS profile loads and uses its planning limits."""
+        name = "AlphaESS-SMILE-BAT-8.2PH-indoor"
+        document = get_profile_store().load(BatteryProfileSettings, name)
+        assert document.nominal_capacity_wh == 8200
+        assert document.nominal_voltage_v == 256
+        assert document.max_charge_power_w == document.max_discharge_power_w == 8192
+        profile = BatteryProfileSettings.from_profile_name(name)
+        assert profile.max_charge_crate(25.0, 50.0) == pytest.approx(1.0)
+        assert profile.max_discharge_crate(25.0, 50.0) == pytest.approx(0.5)
+        assert profile.max_charge_crate(-1.0, 50.0) is None
+        assert profile.max_discharge_crate(-11.0, 50.0) is None
+        assert profile.max_charge_crate(50.0, 50.0) is None
+        assert profile.max_discharge_crate(50.0, 50.0) is None
+        assert profile.charge_efficiency_at(0.25) == pytest.approx(0.97)
+        assert profile.discharge_efficiency_at(0.25) == pytest.approx(0.97)
+
     def test_loads_generic_lfp(self):
         limits = BatteryProfileSettings.from_profile_name("generic-lfp")
         assert isinstance(limits, BatteryProfile)

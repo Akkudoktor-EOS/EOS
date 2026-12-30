@@ -260,7 +260,17 @@ A battery profile is a JSON document with:
 All of these are required, except the optional ones. Unknown keys are rejected, so a misspelled
 key fails validation instead of being ignored.
 
-EOS ships the profile `generic-lfp` for a generic LFP home battery. Profiles are looked up by name
+EOS ships `generic-lfp` for a generic LFP home battery and
+`AlphaESS-SMILE-BAT-8.2PH-indoor` for one indoor AlphaESS module. The AlphaESS profile
+uses 8.2 kWh nominal energy and 256 V; its 8.192 kW caps are nominal voltage times the
+32 A module rating. The 5–100% SOC bounds assume the 95% usable depth of discharge maps
+to a lower reserve; the battery's reported SOC convention is not established. The charge
+and discharge efficiency and temperature/SOC limit maps are generic LFP planning estimates,
+not AlphaESS measurements. At 25 °C the generic discharge map limits planning to 0.5C
+(4.1 kW), below the cap. The device BMS and inverter govern actual limits. See the
+[AlphaESS evidence](alphaess-smile-bat-8-2ph-evidence.md).
+
+Profiles are looked up by name
 first in the user data directory `<general/data_folder_path>/profile/battery/` and then in the
 packaged profiles. Saving a profile always writes to the user data directory; a user profile with
 the name of a packaged profile replaces it until the user profile is deleted. Changed profiles are

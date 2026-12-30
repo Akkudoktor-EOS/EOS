@@ -1,10 +1,12 @@
 # AlphaESS SMILE-BAT-8.2PH: evidence for a battery profile
 
-This document collects information for a proposed EOS profile of one indoor
-SMILE-BAT-8.2PH module. It does not provide a selectable battery profile.
-EOS requires numerical efficiency curves, SOC bounds, temperature/SOC limit
-maps and temperature cutoffs; the available evidence does not establish all
-of these values.
+This document records sources and assumptions for the EOS profile of one indoor
+SMILE-BAT-8.2PH module. The packaged profile uses generic LFP estimates where
+model-specific efficiency curves and temperature/SOC limit maps are unavailable.
+The profile's 5–100% technical SOC range is a planning assumption derived from
+95% depth of discharge, not a confirmed mapping to displayed SOC; it may count
+a reserve twice if the battery already normalizes its SOC. The user must verify
+the correct SOC convention and adjust the profile for their installation.
 
 ## Published specifications
 
