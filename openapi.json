@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.3.dev2612300199540422"
+    "version": "v0.4.3.dev2612300700283206"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -7940,7 +7940,7 @@
         },
         "type": "object",
         "title": "CycleTimeWindowSequence",
-        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
+        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
       },
       "CycleTimeWindowSequence-Output": {
         "properties": {
@@ -7955,7 +7955,7 @@
         },
         "type": "object",
         "title": "CycleTimeWindowSequence",
-        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
+        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
       },
       "DDBCActuatorStatus": {
         "properties": {
@@ -11873,7 +11873,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). When null, the appliance may start at any step and num_cycles must be set explicitly.",
+            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). Windows without a value are ignored. When null, the appliance may start at any step and num_cycles must be set explicitly.",
             "examples": [
               null,
               {
@@ -12162,7 +12162,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). When null, the appliance may start at any step and num_cycles must be set explicitly.",
+            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). Windows without a value are ignored. When null, the appliance may start at any step and num_cycles must be set explicitly.",
             "examples": [
               null,
               {
@@ -18543,7 +18543,7 @@
           "message"
         ],
         "title": "PlanningWarning",
-        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power);\n``prediction_update_failed`` (a prediction provider failed on update; the plan uses the\npredictions held from earlier updates, ``message`` names the cause)."
+        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon, or none of its cycle windows has a value; an appliance\nwhose cycles do not fit is left out of the solution, a daily one without any start and one\nwithout a value stay in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit or no cycle window has a value; a run in progress is kept);\n``appliance_count_invalid`` (a report of the completed cycles of the home appliance is\ninvalid; a count above its cycles means that all are done, else the last valid count of the\nday is used, and without one only a run in progress is planned); ``appliance_rule_strict``\n(the home appliance has too many cycles, or there are too many home appliances, for the\nexact rule; a cycle that may already have been served is not planned). The other devices are\nplanned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power);\n``prediction_update_failed`` (a prediction provider failed on update; the plan uses the\npredictions held from earlier updates, ``message`` names the cause)."
       },
       "PowerMeasurement": {
         "properties": {

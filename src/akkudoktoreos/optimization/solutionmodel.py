@@ -44,15 +44,17 @@ class PlanningWarning(PydanticBaseModel):
     ``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh
     measurement gave the state of charge; the device is planned as 0 %);
     ``appliance_not_planned`` (no run of the home appliance is planned, as none fits its
-    windows, deadline and the horizon; an appliance whose cycles fail these checks is left out
-    of the solution, a daily one without any start stays in it without a run);
+    windows, deadline and the horizon, or none of its cycle windows has a value; an appliance
+    whose cycles do not fit is left out of the solution, a daily one without any start and one
+    without a value stay in it without a run);
     ``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the
-    others do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the
-    completed cycles of the home appliance is invalid; a count above its cycles means that all
-    are done, else the last valid count of the day is used, and without one only a run in
-    progress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or
-    there are too many home appliances, for the exact rule; a cycle that may already have been
-    served is not planned). The other devices are planned;
+    others do not fit or no cycle window has a value; a run in progress is kept);
+    ``appliance_count_invalid`` (a report of the completed cycles of the home appliance is
+    invalid; a count above its cycles means that all are done, else the last valid count of the
+    day is used, and without one only a run in progress is planned); ``appliance_rule_strict``
+    (the home appliance has too many cycles, or there are too many home appliances, for the
+    exact rule; a cycle that may already have been served is not planned). The other devices are
+    planned;
     ``inverter_no_power`` (the profile of the inverter allows no power at its ambient
     temperature; it is planned with 0 W AC power);
     ``prediction_update_failed`` (a prediction provider failed on update; the plan uses the
