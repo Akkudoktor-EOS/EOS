@@ -13,6 +13,7 @@ from loguru import logger
 from pydantic import Field, PrivateAttr, model_validator
 
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
+from akkudoktoreos.core.emsettings import EnergyManagementStage
 from akkudoktoreos.measurement.energy import energy_intervals
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.prediction.predictionabc import cache_request
@@ -1200,7 +1201,18 @@ class PVForecastAdaptiveAkkudoktor(
             weather_digest,
         )
         for date_time, values in records:
-            await self.update_value(date_time, values)
+            if pd.Timestamp(date_time) < issue.tz_convert("UTC").floor("15min"):
+                # Backfill only missing values; these are not newly issued forecasts.
+                async with self._record_lock:
+                    missing = {
+                        key: value
+                        for key, value in values.items()
+                        if await self.key_to_value(key, date_time) is None
+                    }
+                    if missing:
+                        await self._update_value(date_time, missing)
+            else:
+                await self.update_value(date_time, values)
         await asyncio.to_thread(
             store.remember,
             signature,
@@ -1377,6 +1389,21 @@ class PVForecastAdaptiveAkkudoktor(
             return frame.mul(factor, axis=0)
 
         candidates = {method: limit(frame) for method, frame in candidates.items()}
+        # Planning starts at the beginning of the current control slot. Supply
+        # calibrated physical power for elapsed quarters, without archiving them
+        # as forecasts or using observations from after their target times.
+        local_issue = to_datetime(issue.to_pydatetime(), in_timezone=self.config.general.timezone)
+        midnight = local_issue.start_of("day").int_timestamp
+        interval = self.config.optimization.interval_sec
+        slot_start = midnight + (local_issue.int_timestamp - midnight) // interval * interval
+        if self.ems.stage() == EnergyManagementStage.FORECAST_RETRIEVAL:
+            ems_start = self.ems_start_datetime
+            if ems_start is not None:
+                slot_start = min(slot_start, ems_start.int_timestamp)
+        elapsed_index = raw.index[
+            (raw.index >= pd.Timestamp(slot_start, unit="s", tz="UTC")) & ~future
+        ]
+        elapsed_ac = limit(calibrated.loc[elapsed_index, keys])
         long_candidates, members, long_dc = self._long_candidates(
             data, calibrated, clear, calibrated_dc, models, responses, issue
         )
@@ -1427,6 +1454,19 @@ class PVForecastAdaptiveAkkudoktor(
         )
         status = self._diagnostics(signature, issue, models, observed, diagnostic_frame)
         records = []
+        for timestamp in elapsed_index:
+            ac = elapsed_ac.loc[timestamp].sum(min_count=len(keys))
+            dc = calibrated_dc.loc[timestamp, keys].sum(min_count=len(keys))
+            if np.isfinite(ac) and np.isfinite(dc):
+                records.append(
+                    (
+                        to_datetime(timestamp.to_pydatetime()),
+                        {
+                            "pvforecast_ac_power": round(float(ac), 1),
+                            "pvforecast_dc_power": round(float(dc), 1),
+                        },
+                    )
+                )
         snapshots = []
         long_snapshots = []
         for timestamp in future_index:
