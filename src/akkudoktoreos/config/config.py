@@ -204,6 +204,14 @@ def _is_incomplete(item: Any) -> bool:
     )
 
 
+def _is_another_kind(error: ValidationError) -> bool:
+    """Return whether an update was refused because it is for another kind of the model."""
+    return any(
+        detail["type"] in ("literal_error", "extra_forbidden")
+        for detail in error.errors(include_url=False, include_context=False, include_input=False)
+    )
+
+
 def _merge_settings(settings: Any, update: Any) -> Any:
     """Merge an update into the runtime settings, like deep_merge(), but also into models.
 
@@ -221,10 +229,19 @@ def _merge_settings(settings: Any, update: Any) -> Any:
     Raises:
         ValidationError: If the update is not valid for a model.
     """
-    if isinstance(update, dict) and isinstance(settings, SettingsBaseModel):
+    if isinstance(update, dict) and isinstance(settings, BaseModel):
         # A value set below a nested model that was not sent itself is not part of the set fields.
         changed = settings.model_dump(exclude_defaults=True, exclude_computed_fields=True)
-        return type(settings).model_validate(deep_merge(changed, merge_models(settings, update)))
+        try:
+            return type(settings).model_validate(
+                deep_merge(changed, merge_models(settings, update))
+            )
+        except ValidationError as e:
+            if not _is_another_kind(e):
+                raise
+            # Other models can have several kinds, e.g. the heat distribution. An update of another
+            # kind replaces the former one. If the update is not valid, the setup refuses it.
+            return update
     if isinstance(update, dict) and isinstance(settings, dict):
         merged = dict(settings)
         for key, value in update.items():
@@ -2197,7 +2214,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         # List indices can not be expressed by the settings dictionary - remember the whole list.
         keys = []
         for key in path.strip("/").split("/"):
-            if key.isdigit():
+            # An index can have another form, too, e.g. -1 for the last item.
+            if key.isdigit() or (
+                keys and isinstance(super().get_nested_value("/".join(keys)), list)
+            ):
                 break
             keys.append(key)
         # A member of a group that was set as a whole is a model, see _merge_settings(). Below it,
@@ -2205,7 +2225,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         known: Any = ConfigEOS._runtime_settings
         for position, key in enumerate(keys[:-1], start=1):
             known = known.get(key) if isinstance(known, dict) else None
-            if isinstance(known, SettingsBaseModel):
+            if isinstance(known, BaseModel):
                 keys = keys[:position]
                 break
         setting = self.get_nested_value("/".join(keys))

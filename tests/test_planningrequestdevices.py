@@ -363,10 +363,53 @@ async def test_an_unknown_soc_starts_at_zero_percent(
     assert task.problem.batteries[1].initial_soc_pct == 0.0
     # Each fallback is reported, a supplied or measured state of charge is not.
     assert [(w.code, w.devices) for w in task.warnings] == [("battery_soc_missing", ["bat2"])]
-    assert "0 %" in task.warnings[0].message
+    message = task.warnings[0].message
+    assert "0 %" in message
+    assert "3000 s old" in message and "optimization.measurement_max_age_seconds = 900 s" in message
     assert run_planning(task).solution.warnings == list(task.warnings)
     fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(seconds=60), 0.5)]
     assert (await resolve_task(config_eos, devices, {"bat1": 33})).warnings == ()
+    # Just above the limit, the age is rounded up: it never reads as "900 s old, limit 900 s".
+    fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(microseconds=900400000), 0.61)]
+    task = await resolve_task(config_eos, devices, {"bat1": 33})
+    assert "901 s old" in task.warnings[0].message
+    # Exactly at the limit the value still counts, and so do an empty and a full battery.
+    for factor in (0.0, 1.0):
+        fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(seconds=900), factor)]
+        task = await resolve_task(config_eos, devices, {"bat1": 33})
+        assert task.problem.batteries[1].initial_soc_pct == 100 * factor
+        assert task.warnings == ()
+    # The age is also named with a limit of a day, which a migrated GENETIC0 configuration has.
+    day = {"optimization": {"measurement_max_age_seconds": 86400}}
+    for age_seconds, cause in (
+        (86500, "86500 s old"),
+        (172800, "172800 s old"),
+        (172801, "no measurement in the last 172800 s"),
+    ):
+        history = [(now.subtract(seconds=age_seconds), 0.61)]
+        fake_measurement.histories["bat2-soc-factor"] = history
+        task = await resolve_task(config_eos, devices, {"bat1": 33}, extra=day)
+        assert cause in task.warnings[0].message
+    # A percentage instead of a factor is named as such, not as an old value.
+    fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(seconds=60), 83.0)]
+    task = await resolve_task(config_eos, devices, {"bat1": 33})
+    assert "83.0 is not a factor from 0 to 1" in task.warnings[0].message
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lookup_of_the_soc_age_does_not_stop_the_planning(
+    config_eos: ConfigEOS, fake_measurement: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def read(key: str, start_datetime: Any, end_datetime: Any, dropna: bool = True) -> Any:
+        if ems_eos.observation_datetime.timestamp() - start_datetime.timestamp() > 900:
+            raise OSError("database is locked")
+        return [], []
+
+    monkeypatch.setattr(fake_measurement, "key_to_lists", read)
+    devices = {k: {i: MANY_DEVICES[k][i]} for k, i in (("batteries", "bat1"), ("inverters", "inv1"))}
+    task = await resolve_task(config_eos, devices, {})
+    assert task.problem.batteries[0].initial_soc_pct == 0.0
+    assert "no measurement in the last 900 s" in task.warnings[0].message
 
 
 @pytest.mark.asyncio
@@ -392,6 +435,7 @@ class TestApplianceThatDoesNotFit:
         {"start_time": "06:00", "duration": "6 hours", "value": 0},
         {"start_time": "16:00", "duration": "1 hour", "value": 1},
     ]
+    NO_VALUE = {"start_time": "12:00", "duration": "5 hours"}
 
     @staticmethod
     def devices(**washer: Any) -> dict[str, Any]:
@@ -452,6 +496,42 @@ class TestApplianceThatDoesNotFit:
         assert start in task.space.appliances[1].allowed_starts[0]
 
     @pytest.mark.asyncio
+    async def test_window_without_value_is_only_logged_if_another_has_one(
+        self, config_eos: ConfigEOS, fake_measurement: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        windows = [{**self.NO_VALUE, "value": 0}, self.NO_VALUE]
+        devices = self.devices(cycle_time_windows={"windows": windows})
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert task.warnings == ()
+        assert len(task.appliance_inputs[1].runs) == 1
+        message = "1 of 2 cycle windows of home appliance washer have no value"
+        assert {r.levelname for r in caplog.records if message in r.getMessage()} == {"WARNING"}
+
+        devices = self.devices(cycle_time_windows={"windows": [self.NO_VALUE]})
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert [w.code for w in task.warnings] == ["appliance_not_planned"]
+        assert task.warnings[0].message in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("count", "codes"),
+        [
+            # Any run is above the 0 cycles: the second warning names the cause.
+            (1, ["appliance_count_invalid", "appliance_not_planned"]),
+            ("two", ["appliance_count_invalid"]),
+        ],
+    )
+    async def test_window_without_value_and_an_invalid_count(
+        self, config_eos: ConfigEOS, fake_measurement: Any, count: Any, codes: list[str]
+    ) -> None:
+        devices = self.devices(cycle_time_windows={"windows": [self.NO_VALUE]})
+        await resolve_task(config_eos, devices, SOC_BATTERIES)  # sets the run start
+        reported = ems_eos.observation_datetime.subtract(seconds=60)
+        fake_measurement.histories["washer.cycles_completed"] = [(reported, count)]
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert [w.code for w in task.warnings] == codes
+
+    @pytest.mark.asyncio
     async def test_gap_that_prevents_a_cycle_is_reported(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
@@ -476,8 +556,9 @@ class TestApplianceThatDoesNotFit:
                 "schedule_mode": "DAILY",
                 "time_windows": {"windows": [{"start_time": "00:00", "duration": "1 hour"}]},
             },
+            {"cycle_time_windows": {"windows": [NO_VALUE]}},
         ],
-        ids=["once", "daily"],
+        ids=["once", "daily", "no-value"],
     )
     async def test_run_in_progress_is_kept(
         self, config_eos: ConfigEOS, fake_measurement: Any, extra: dict[str, Any]
@@ -491,7 +572,10 @@ class TestApplianceThatDoesNotFit:
         assert task.appliance_ids == ("dishwasher", "washer")
         assert task.appliance_pinned_end_slots[1] > 0
         assert sum(task.problem.appliances[1].pinned_load_wh or ()) > 0.0
-        assert [w.devices for w in task.warnings] == [["washer"]]
+        assert [(w.code, w.devices) for w in task.warnings] == [
+            ("appliance_cycles_reduced", ["washer"])
+        ]
+        assert task.warnings[0].message.startswith("Only the run in progress")
         assert run_planning(task).solution.appliance_ids == ["dishwasher", "washer"]
 
     @pytest.mark.asyncio
@@ -503,10 +587,22 @@ class TestApplianceThatDoesNotFit:
                 "devices/home_appliances/washer.",
             ),
             (PAST_DEADLINE, "devices/home_appliances/washer/deadline_datetime."),
+            (
+                {"cycle_time_windows": {"windows": [NO_VALUE]}},
+                "devices/home_appliances/washer/cycle_time_windows.",
+            ),
+            ({"cycle_time_windows": {"windows": []}}, None),
             ({"earliest_start_datetime": "2100-01-01T00:00:00Z"}, None),
             ({}, None),
         ],
-        ids=["short-window", "past-strict-deadline", "not-open-yet", "fits"],
+        ids=[
+            "short-window",
+            "past-strict-deadline",
+            "no-value",
+            "no-window",
+            "not-open-yet",
+            "fits",
+        ],
     )
     async def test_daily_without_room_is_reported_but_not_a_closed_window(
         self,
@@ -551,6 +647,7 @@ class TestApplianceThatDoesNotFit:
             ({"cycle_time_windows": {"windows": WINDOWS}}, "1 of 2 cycles"),
             ({"num_cycles": 2, "min_cycle_gap_h": 23}, "minimum gap"),
             ({"schedule_mode": "DAILY", **PAST_DEADLINE}, None),
+            ({"cycle_time_windows": {"windows": [NO_VALUE]}}, None),
             ({}, None),
         ],
     )

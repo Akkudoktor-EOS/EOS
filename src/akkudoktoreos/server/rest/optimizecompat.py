@@ -92,10 +92,11 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
 
         The response has no warnings, so a home appliance or a cycle that does not fit is an
         error, as in 0.4.0rc3. So is an invalid count of the completed cycles, also if a run is
-        in progress. Two cases are planned on purpose: a daily appliance without any
-        start (0.4.0rc3 has no check for it), and an appliance with a run in progress, which
-        0.4.0rc3 does not know. Its further cycles that do not fit must not keep the battery
-        and the vehicle without a plan; ``appliance_starts`` then holds fewer starts.
+        in progress. Three cases are planned on purpose: a daily appliance without any
+        start (0.4.0rc3 has no check for it), one whose cycle windows have no value (no run is
+        planned, 0.4.0rc3 refuses it), and an appliance with a run in progress, which 0.4.0rc3
+        does not know. Its further cycles that do not fit must not keep the battery and the
+        vehicle without a plan; ``appliance_starts`` then holds fewer starts.
 
         Args:
             predictions_updated: Passed on to ``PlanningRequest.resolve``.

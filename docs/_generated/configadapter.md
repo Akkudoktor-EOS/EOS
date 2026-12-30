@@ -218,7 +218,8 @@ There are two URLs that are used:
 The config key has to be given by a ‘/’-separated path
 e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh
 Devices are addressed by their device_id. The setting must exist.
-For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W. |
+For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.
+A state such as on or off is only applied to a setting that is on or off. |
 | device_instruction_entity_ids | `Optional[list[str]]` | `rw` | `None` | Entity IDs for device (resource) instructions to be updated by EOS.
 The device ids (resource ids) have to be prepended by 'sensor.eos_' to build the entity_id.
 E.g. The instruction for device id 'battery1' becomes the entity_id 'sensor.eos_battery1'. |

@@ -1196,7 +1196,7 @@ class CycleTimeWindowSequence(ValueTimeWindowSequence):
     constrained to a distinct time window.  Assign ``value=0`` to windows
     for the first cycle, ``value=1`` for the second, and so on.  Multiple
     windows may share the same cycle index (their allowed regions are unioned).
-    Windows with ``value=None`` are silently ignored by all cycle-aware methods.
+    Windows with ``value=None`` are ignored by all cycle-aware methods.
 
     The indices name the cycles in order. They need not be consecutive: the cycle with the
     lowest index runs first, see ``cycle_indices()``.

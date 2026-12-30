@@ -3,11 +3,11 @@
 import asyncio
 import threading
 import time
-from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union
+from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union, get_args
 
 import requests
 from loguru import logger
-from pydantic import Field, PrivateAttr, computed_field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, computed_field, field_validator
 from urllib3.exceptions import ConnectTimeoutError
 
 from akkudoktoreos.adapter.adapterabc import AdapterProvider
@@ -22,6 +22,7 @@ from akkudoktoreos.config.homeassistantaccess import (
 )
 from akkudoktoreos.core.coreabc import documentation_mode, get_adapter
 from akkudoktoreos.core.ems import EnergyManagementStage
+from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 HOMEASSISTANT_ENTITY_ID_PREFIX = "sensor.eos_"
@@ -132,6 +133,23 @@ def _convert_config_value(
         return value
 
 
+def _is_boolean_setting(config: PydanticBaseModel, config_key: str) -> bool:
+    """Whether an existing setting is on or off.
+
+    Args:
+        config: The configuration.
+        config_key: The path of the setting.
+    """
+    current = config.get_nested_value(config_key)
+    if current is not None:
+        return isinstance(current, bool)
+    # Not set: only the type of the field tells it, e.g. Optional[bool].
+    group, _, name = config_key.strip("/").rpartition("/")
+    parent = config.get_nested_value(group) if group else config
+    field = type(parent).model_fields.get(name) if isinstance(parent, BaseModel) else None
+    return field is not None and bool in get_args(field.annotation)
+
+
 class HomeAssistantUnreachable(RuntimeError):
     """Home Assistant did not answer: the remaining requests of a stage are not sent."""
 
@@ -177,7 +195,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
                 "The config key has to be given by a ‘/’-separated path\n"
                 "e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\n"
                 "Devices are addressed by their device_id. The setting must exist.\n"
-                "For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W."
+                "For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\n"
+                "A state such as on or off is only applied to a setting that is on or off."
             ),
             "examples": [
                 {
@@ -810,6 +829,12 @@ class HomeAssistantAdapter(AdapterProvider):
                         self.config.get_nested_value(config_key)
                     except (AttributeError, IndexError, KeyError) as e:
                         raise ValueError(f"not an existing setting: {e}") from e
+                    if isinstance(value, bool) and not _is_boolean_setting(self.config, config_key):
+                        # A number would accept True and False as 1 and 0.
+                        raise ValueError(
+                            f"the state '{state}' is read as {value}, but the setting takes "
+                            "neither True nor False"
+                        )
                     value = _convert_config_value(config_key, entity_id, value, unit)
                     self.config.set_nested_value(config_key, value)
                 except HomeAssistantUnreachable:
