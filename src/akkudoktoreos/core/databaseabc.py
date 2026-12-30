@@ -618,6 +618,10 @@ class DatabaseRecordProtocolMixin(
                 None
             )
 
+            # A file snapshot can outlive a database flush or a reset. Its identity must
+            # change even when a second update touches an already dirty timestamp.
+            self._db_change_token = object()
+
             # Dirty tracking
             # - dirty records since last save
             self._db_dirty_timestamps: set[DatabaseTimestamp] = set()
@@ -1561,6 +1565,7 @@ class DatabaseRecordProtocolMixin(
         self.records.insert(index, record)
         self._db_record_index[db_record_date_time] = record
 
+        self._db_change_token = object()
         if mark_dirty:
             self._db_dirty_timestamps.add(db_record_date_time)
             self._db_new_timestamps.add(db_record_date_time)
@@ -1662,6 +1667,7 @@ class DatabaseRecordProtocolMixin(
             self.records.insert(index, record)
             self._db_record_index[db_record_date_time] = record
 
+            self._db_change_token = object()
             loaded_count += 1
 
         if unreadable:
@@ -1733,6 +1739,7 @@ class DatabaseRecordProtocolMixin(
             self._db_new_timestamps.discard(dt)
 
         if removed:
+            self._db_change_token = object()
             # By identity and at once: comparing records is slow.
             self.records[:] = [record for record in self.records if id(record) not in removed]
 
@@ -1801,6 +1808,7 @@ class DatabaseRecordProtocolMixin(
         record_date_time_timestamp = DatabaseTimestamp.from_datetime(
             self._db_require_date_time(record)
         )
+        self._db_change_token = object()
         self._db_dirty_timestamps.add(record_date_time_timestamp)
 
     # -----------------------------------------------------

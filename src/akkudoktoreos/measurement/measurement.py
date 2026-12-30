@@ -47,13 +47,23 @@ ENERGY_QUERY_MAX_SECONDS = 31 * 86400
 ENERGY_QUERY_MAX_INTERVALS = 10000
 
 
-def _write_replacing(temporary_path: Path, path: Path, payload: str) -> None:
+def _file_signature(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _write_replacing(temporary_path: Path, path: Path, payload: str) -> tuple[int, int, int] | None:
     """Write ``payload`` to ``temporary_path``, then replace ``path`` with it.
 
     The previous file stays intact until the new one is completely written.
     """
     temporary_path.write_text(payload, encoding="utf-8", newline="\n")
+    signature = _file_signature(temporary_path)
     temporary_path.replace(path)
+    return signature
 
 
 @dataclass(frozen=True)
@@ -1369,8 +1379,11 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             return None
         return to_datetime().subtract(hours=historic_hours)
 
-    async def save(self) -> bool:
+    async def save(self, *, only_if_changed: bool = False) -> bool:
         """Save the measurements to persistent storage.
+
+        Args:
+            only_if_changed: Allow periodic saves to reuse a current measurement file.
 
         Returns:
             True in case the measurements were saved, False otherwise.
@@ -1390,6 +1403,18 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             # Write a new file first: a failed write must not damage the previous snapshot.
             temporary_path = measurement_file_path.with_suffix(".json.tmp")
             try:
+                # Capture before handing off the write. A concurrent change gets another
+                # token and must still be written by the next autosave.
+                snapshot = (
+                    measurement_file_path,
+                    getattr(self, "_db_change_token", None),
+                    self.record_keys,
+                )
+                if only_if_changed and snapshot == getattr(self, "_saved_snapshot", None):
+                    signature = await asyncio.to_thread(_file_signature, measurement_file_path)
+                    if signature is not None and signature == self._saved_signature:
+                        return True
+
                 # Serialize on the event loop, where the records change; write in a worker
                 # thread, so a slow disk does not stop the REST API meanwhile.
                 payload = self.model_dump_json(indent=4)
@@ -1399,7 +1424,8 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                     )
                 )
                 try:
-                    await asyncio.shield(write)
+                    self._saved_signature = await asyncio.shield(write)
+                    self._saved_snapshot = snapshot
                 except asyncio.CancelledError:
                     # The thread cannot be stopped: hold the lock until it has written, so a
                     # next save does not write the temporary file at the same time.

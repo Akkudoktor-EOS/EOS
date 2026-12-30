@@ -627,6 +627,32 @@ class TestMeasurementFileSave:
         assert "123.5" in path.read_text(encoding="utf-8")
 
     @pytest.mark.asyncio
+    async def test_autosave_skips_only_a_current_snapshot(
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing file or changed reading must still reach disk."""
+        when = to_datetime("2026-09-16T08:00:00Z")
+        await measurement.update_value(when, "meter", 1.0)
+        assert await measurement.save(only_if_changed=True)
+        path = measurement._measurement_file_path()
+        assert path is not None
+        with monkeypatch.context() as patch:
+            dump = Mock(side_effect=AssertionError("serialized an unchanged snapshot"))
+            patch.setattr(Measurement, "model_dump_json", dump)
+            assert await measurement.save(only_if_changed=True)
+            dump.assert_not_called()
+
+        path.write_text("invalid", encoding="utf-8")
+        assert await measurement.save(only_if_changed=True)
+        assert "1.0" in path.read_text(encoding="utf-8")
+        path.unlink()
+        assert await measurement.save(only_if_changed=True)
+        assert path.exists()
+        await measurement.delete_by_datetime(None, None)
+        assert await measurement.save(only_if_changed=True)
+        assert path.read_text(encoding="utf-8") == measurement.model_dump_json(indent=4)
+
+    @pytest.mark.asyncio
     async def test_concurrent_saves_write_one_after_the_other(self, measurement, monkeypatch):
         active = [0]
         overlaps: list[int] = []
@@ -634,21 +660,23 @@ class TestMeasurementFileSave:
         release_first_write = threading.Event()
         write = measurement_module._write_replacing
 
-        def blocking_write(*args) -> None:
+        def blocking_write(*args: Any) -> tuple[int, int, int] | None:
             active[0] += 1
             overlaps.append(active[0])
             if not first_write_started.is_set():
                 first_write_started.set()
                 release_first_write.wait(timeout=5)
-            write(*args)
+            signature = write(*args)
             active[0] -= 1
+            return signature
 
         monkeypatch.setattr(measurement_module, "_write_replacing", blocking_write)
         await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 1.0)
 
         first = asyncio.create_task(measurement.save())
         await asyncio.to_thread(first_write_started.wait, 5)
-        second = asyncio.create_task(measurement.save())
+        await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 2.0)
+        second = asyncio.create_task(measurement.save(only_if_changed=True))
         # Give the second save the chance to start writing while the first one writes.
         for _ in range(5):
             await asyncio.sleep(0)
