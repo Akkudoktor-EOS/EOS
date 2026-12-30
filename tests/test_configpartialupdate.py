@@ -15,6 +15,7 @@ from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.pydantic import deep_merge
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.server.eos import app
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 BATTERY: dict[str, Any] = {
     "device_id": "dev",
@@ -423,14 +424,35 @@ def test_a_negative_duration_of_a_time_window_is_refused(whole: bool, file: Path
     config.update()
 
 
-def test_a_duration_in_years_is_readable_after_saving(file: Path) -> None:
-    window = {"start_time": "10:00", "duration": "P1Y"}
+def test_a_new_group_without_its_required_settings_is_refused(file: Path) -> None:
+    """Saved without ``positive_power``, EOS would start with the default configuration."""
+    config = get_config(init=True)
+    config.set_nested_value("devices/batteries", {"dev": {"device_id": "dev"}})
+    path = "devices/batteries/dev/capacity_estimation"
+    with pytest.raises(ValueError, match="set the whole list or group"):
+        config.set_nested_value(f"{path}/power_key", "p")
+    config.set_nested_value(path, {"power_key": "p", "positive_power": "charging"})
+    config.set_nested_value(f"{path}/power_key", "p2")
+    config.update()
+
+
+@pytest.mark.parametrize(
+    "duration, end", [("P1M", "2027-01-01"), ("P1Y", "2027-12-01"), ("P1Y2M10DT4H", "2028-02-11")]
+)
+def test_a_duration_in_months_is_readable_after_saving(
+    duration: str, end: str, file: Path
+) -> None:
+    """A month is a calendar month, also after saving: December has 31 days."""
+    window = {"start_time": "00:00", "date": "2026-12-01", "duration": duration}
     config = get_config(init=True)
     path = "elecfee/elecfeefixed/consumption_amt_kwh/windows"
     config.set_nested_value(path, [window])
     config.to_config_file()
     config.reset_settings()
-    assert config.get_nested_value(path)[0].duration.total_days() == 365
+    saved = config.get_nested_value(path)[0]
+    last_day = to_datetime(end, in_timezone="Europe/Berlin").subtract(minutes=1)
+    assert saved.contains(last_day)
+    assert not saved.contains(last_day.add(hours=5))
 
 
 @pytest.mark.parametrize(

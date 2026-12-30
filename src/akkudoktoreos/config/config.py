@@ -2085,13 +2085,11 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if isinstance(node, BaseModel):
                 parents.append((node, key))
                 node = getattr(node, key)
-            elif isinstance(node, list):
-                # Missing items were created without validation.
-                if any(_is_incomplete(item) for item in node):
-                    raise ValueError(_INCOMPLETE_SETTINGS)
-                node = node[int(key)]
             else:
-                node = node[key]
+                node = node[int(key) if isinstance(node, list) else key]
+            # Missing groups and items of a list were created without validation.
+            if any(_is_incomplete(item) for item in (node if isinstance(node, list) else [node])):
+                raise ValueError(_INCOMPLETE_SETTINGS)
         if not isinstance(node, BaseModel):
             parents = parents[:-1]  # The value is in a list or dictionary of the last one
         for parent, field in reversed(parents[1:]):

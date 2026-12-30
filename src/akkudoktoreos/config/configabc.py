@@ -272,8 +272,7 @@ class TimeWindow(SettingsBaseModel):
         duration = to_duration(value)
         if duration.total_seconds() < 0:
             raise ValueError("The duration must not be negative.")
-        # Years and months would be saved as a text that to_duration() does not read.
-        return to_duration(duration.total_seconds())
+        return duration
 
     @model_validator(mode="after")
     def validate_day_of_week_with_locale(self) -> "TimeWindow":
@@ -329,6 +328,13 @@ class TimeWindow(SettingsBaseModel):
     @field_serializer("duration")
     def serialize_duration(self, value: Duration) -> str:
         """Serialize duration to string."""
+        if value.years or value.months:
+            # to_duration() does not read the words "year" and "month".
+            days = value.weeks * 7 + value.remaining_days
+            return (
+                f"P{value.years}Y{value.months}M{days}D"
+                f"T{value.hours}H{value.minutes}M{value.remaining_seconds}S"
+            )
         return "PT0S" if value.total_seconds() == 0 else str(value)
 
     def _window_start_end(self, reference_date: DateTime) -> tuple[DateTime, DateTime]:
