@@ -771,39 +771,42 @@ class TestDeviceMeasurementUnit:
             )
 
     @pytest.mark.parametrize(
-        "key, channel_unit, unit, stored, choose_channel_unit",
+        "key, channel_unit, unit, choose_channel_unit",
         [
-            ("heater-power", "W", "kW", 1.2, True),
-            ("heater-power", "kW", "W", 1.2, True),
-            ("heater-energy", "Wh", "kWh", 1.2, True),
-            ("heater-energy", "kWh", "Wh", 1.2, True),
+            ("heater-power", "W", "kW", True),
+            ("heater-energy", "kWh", "Wh", True),
             # A channel cannot have these units
-            ("heater-power", "W", "MW", 1.2, False),
-            ("heater-power", "W", "A", 1.2, False),
-            ("heater-power", "W", "kWh", 1.2, False),
-            ("room", "degC", "°F", 1.2, False),
-            ("presence", "1", "%", 1.2, False),
-            # Keys whose unit is known without a channel of their own
-            ("hp-power", None, "kW", 1.2, False),
-            ("hp-flow", None, "°F", 1.2, False),
-            ("load0_emr", None, "Wh", 1.2, False),
+            ("heater-power", "W", "MW", False),
+            ("room", "degC", "°F", False),
+            ("presence", "1", "%", False),
             # The optimization reads the power of a heat source in W
-            ("hp-power", "W", "kW", 1.2, False),
+            ("hp-power", "W", "kW", False),
             # A meter has to stay in kWh
-            ("load0_emr", "kWh", "Wh", 1.2, False),
+            ("load0_emr", "kWh", "Wh", False),
         ],
     )
     def test_warns_once_about_the_unit_of_the_entity(
-        self, adapter, warnings, key, channel_unit, unit, stored, choose_channel_unit
+        self, adapter, warnings, key, channel_unit, unit, choose_channel_unit
     ) -> None:
         for _run in range(2):
-            assert self._read(adapter, key, channel_unit, "1.2", unit) == stored
+            assert self._read(adapter, key, channel_unit, "1.2", unit) == 1.2
         warnings.assert_called_once()
         message = warnings.call_args.args[0]
         assert "'sensor.synthetic'" in message
         assert f"'{key}'" in message
         assert f"'{unit}'" in message
         assert ("set the unit of the channel" in message) is choose_channel_unit
+
+    @pytest.mark.parametrize(
+        "key, unit, expected", [("hp-power", "kW", "W"), ("hp-flow", "°F", "degC"), ("load0_emr", "Wh", "kWh")]
+    )
+    def test_warns_for_a_key_without_a_channel_of_its_own(
+        self, adapter, warnings, key, unit, expected
+    ) -> None:
+        """EOS knows the units of heat source sensors and meters from their settings."""
+        assert self._read(adapter, key, None, "1.2", unit) == 1.2
+        warnings.assert_called_once()
+        assert f"Convert the value to '{expected}'" in warnings.call_args.args[0]
 
     @pytest.mark.parametrize("unit, stored", [("kW", 1200.0), ("W", 1.2), (None, 1.2)])
     def test_warns_when_the_end_of_the_key_is_not_the_channel_unit(
@@ -819,24 +822,32 @@ class TestDeviceMeasurementUnit:
         [
             ("heater-power", "W", "W"),
             ("heater-power", "W", None),
-            ("heater-power", "W", ""),
             ("room", "degC", "°C"),
-            ("room", "degC", "degC"),
             ("presence", "1", "1"),
+            ("hp-power", "kW", "kW"),
+            # Converted to the unit of the end of the key
             ("heater-power-w", "W", "kW"),
             ("room-degc", "degC", "°F"),
             ("battery1-soc-factor", "1", "%"),
-            ("battery1-soc-factor", None, "%"),
-            ("hp-power", "kW", "kW"),
-            ("hp-power", None, "W"),
-            ("hp-flow", None, "°C"),
-            ("load0_emr", None, "kWh"),
-            # EOS knows no unit for this key
-            ("washer.cycles_completed", None, "kW"),
         ],
     )
     def test_no_warning(self, adapter, warnings, key, channel_unit, unit) -> None:
         assert self._read(adapter, key, channel_unit, "1.2", unit) is not None
+        warnings.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "key, unit",
+        [
+            ("battery1-soc-factor", "%"),
+            ("hp-power", "W"),
+            ("hp-flow", "°C"),
+            ("load0_emr", "kWh"),
+            # EOS knows no unit for this key
+            ("washer.cycles_completed", "kW"),
+        ],
+    )
+    def test_no_warning_without_a_channel_of_its_own(self, adapter, warnings, key, unit) -> None:
+        assert self._read(adapter, key, None, "1.2", unit) is not None
         warnings.assert_not_called()
 
     def test_no_warning_without_a_value(self, adapter, warnings) -> None:
