@@ -194,7 +194,7 @@ def _has_own_limits(device: Any) -> bool:
             or adjustment.max_power_w is not None
         )
     return (
-        device.battery_profile not in (LEGACY_BATTERY_PROFILE, "generic-lfp")
+        device.battery_profile not in (LEGACY_BATTERY_PROFILE, device.default_battery_profile)
         or adjustment.max_charge_power_w != adjustment.max_discharge_power_w
         or device.grid_export_rates == []
     )

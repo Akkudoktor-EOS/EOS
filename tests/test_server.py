@@ -319,7 +319,11 @@ class TestSaveEOSState:
         monkeypatch.setattr(
             eos,
             "get_database",
-            lambda: SimpleNamespace(is_open=database_open, flush=lambda: record("flush")),
+            lambda: SimpleNamespace(
+                is_open=database_open,
+                flush=lambda: record("flush"),
+                resume_writes=lambda: False,
+            ),
         )
         monkeypatch.setattr(eos, "cache_save", lambda: calls.append("cache"))
 
@@ -458,7 +462,11 @@ class TestShutdownTask:
         monkeypatch.setattr(
             eos, "get_measurement", lambda: SimpleNamespace(save=lambda: record("measurement"))
         )
-        monkeypatch.setattr(eos, "get_database", lambda: SimpleNamespace(is_open=True, flush=flush))
+        monkeypatch.setattr(
+            eos,
+            "get_database",
+            lambda: SimpleNamespace(is_open=True, flush=flush, resume_writes=lambda: False),
+        )
         monkeypatch.setattr(eos, "cache_save", save_cache)
         monkeypatch.setattr(eos, "stop_eosdash", lambda: record("stop eosdash"))
         monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))

@@ -160,8 +160,7 @@ compacted (see [Compaction](#compaction)); `keep_duration_h` limits their histor
 or if you store data that must not be averaged (e.g. raw event logs where mean resampling
 would be meaningless).
 
-**Do not** set the interval shorter than `autosave_interval_sec` — compaction reads from the
-backend and a record that has not been saved yet will not be visible to it.
+Compaction counts records in memory, including those that the next autosave will write to disk.
 
 **Interaction with vacuum:** compaction and vacuum are complementary. Compaction reduces
 resolution of old data; vacuum deletes it entirely past `keep_duration_h`. The recommended

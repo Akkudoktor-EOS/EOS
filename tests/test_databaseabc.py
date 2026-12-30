@@ -224,6 +224,7 @@ class SampleSequence(DatabaseRecordProtocolMixin[SampleRecord]):
         self._db_initialized: bool = True
         self._db_storage_initialized: bool = False
         self._db_metadata: Optional[dict] = None
+        self._db_metadata_pending: bool = False
         self._db_loaded_range = None
         self._db_load_phase = DatabaseRecordProtocolLoadPhase.NONE
         self._db_version: int = 1

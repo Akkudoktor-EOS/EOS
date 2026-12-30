@@ -84,8 +84,11 @@ from numpydantic import NDArray, Shape
 from pydantic import (
     Field,
     PrivateAttr,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
     computed_field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -718,6 +721,33 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             # A partial config update must not overwrite an existing profile.
             vehicle.model_fields_set.discard("battery_profile")
         return vehicle
+
+    @property
+    def default_battery_profile(self) -> str:
+        """Profile used if none is named: the one of a home battery or of a vehicle."""
+        return self._fallback_profile
+
+    # Without a return type: one would replace the JSON schema of the model.
+    @model_serializer(mode="wrap")
+    def _serialize_vehicle_profile(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ):
+        """Let ``exclude_defaults`` keep the profile a vehicle names, and only that one.
+
+        Pydantic compares with the field default, the profile of a stationary battery. A
+        vehicle without an entry uses another one, see ``as_vehicle``. Comparing with the
+        field default would drop an explicit ``generic-lfp`` of a vehicle from the
+        configuration file, and write ``generic-ev`` into a vehicle that names no profile.
+        """
+        data = handler(self)
+        if info.exclude_defaults and self._fallback_profile == VEHICLE_DEFAULT_PROFILE:
+            if "battery_profile" not in self.model_fields_set:
+                data.pop("battery_profile", None)
+            elif (info.include is None or "battery_profile" in info.include) and (
+                "battery_profile" not in (info.exclude or ())
+            ):
+                data["battery_profile"] = self.battery_profile
+        return data
 
     def _load_generic_battery_profile(self) -> "BatteryProfile":
         """Return the packaged generic battery profile, the fallback for an unusable profile.

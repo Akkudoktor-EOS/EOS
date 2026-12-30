@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from akkudoktoreos.core.coreabc import get_config, get_database
+from akkudoktoreos.core.databasepause import DatabasePausedError
 from akkudoktoreos.measurement.quality import MeasurementSample
 
 T = TypeVar("T")
@@ -93,6 +94,8 @@ class PVLearningStore:
             self._db.execute(f"PRAGMA cache_size={self._cache_pages}")
         self._initializing = True
         self._saved_sequence = 0
+        # Marker of a complete migration; written after the records, also if a backup delays them
+        self._migration_marker: bytes | None = None
         migrated = None
         with self.connection() as db:
             db.executescript("""
@@ -123,12 +126,15 @@ class PVLearningStore:
                 CREATE INDEX IF NOT EXISTS longforecast_target ON longforecasts(signature,target_ms,issue_ms);
             """)
         if self.persistent:
-            _DatabaseWorker.run(self.database.open(namespace="pvakkuadapt"))
-            migrated = _DatabaseWorker.run(self.database.get_metadata(namespace="pvakkuadapt"))
-            if path.is_file() and not migrated:
-                self._import_legacy()
-            else:
-                self._load_backend()
+            try:
+                migrated = _DatabaseWorker.run(self.database.get_metadata(namespace="pvakkuadapt"))
+                if path.is_file() and not migrated:
+                    self._import_legacy()
+                else:
+                    self._load_backend()
+            except Exception:
+                self.close()  # The next use creates a new store and a new working file
+                raise
         self._track_changes()
         self._initializing = False
         if self.persistent and not migrated:
@@ -140,21 +146,14 @@ class PVLearningStore:
                         (table,),
                     )  # noqa: S608
                 self._db.commit()
-            self._flush()
-            _DatabaseWorker.run(self.database.flush())
-            _DatabaseWorker.run(
-                self.database.set_metadata(
-                    self.dump(
-                        dict(
-                            schema_version=1,
-                            migrated_from=str(path) if path.is_file() else None,
-                            counts=self.counts(),
-                        )
-                    ).encode(),
-                    namespace="pvakkuadapt",
+            self._migration_marker = self.dump(
+                dict(
+                    schema_version=1,
+                    migrated_from=str(path) if path.is_file() else None,
+                    counts=self.counts(),
                 )
-            )
-            _DatabaseWorker.run(self.database.flush())
+            ).encode()
+            self._flush()
         self._thin_history()
 
     def _thin_history(self) -> None:
@@ -287,59 +286,84 @@ class PVLearningStore:
         self._db.execute(
             "CREATE TABLE _changes (table_name TEXT, record_key TEXT, PRIMARY KEY(table_name,record_key))"
         )
+        # Not INSERT OR REPLACE: the conflict handling of the statement that fires a trigger, e.g. of
+        # an upsert, replaces the one in the trigger. The change may be tracked already, as a backup
+        # keeps the changes.
         for table, keys in self._keys.items():
             for event, source in (("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")):
                 expression = ",".join(source + "." + key for key in keys)
                 self._db.execute(
                     f"CREATE TRIGGER track_{table}_{event} AFTER {event} ON {table} BEGIN "  # noqa: S608
-                    f"INSERT OR REPLACE INTO _changes VALUES ('{table}',json_array({expression})); END"
+                    f"DELETE FROM _changes WHERE table_name='{table}' AND record_key=json_array({expression}); "
+                    f"INSERT INTO _changes VALUES ('{table}',json_array({expression})); END"
                 )
         self._db.commit()
+
+    def flush(self) -> None:
+        """Write changes to the backend that a backup delayed."""
+        with self._lock:
+            self._flush()
 
     def _flush(self) -> None:
         if self._initializing:
             return
         if self.persistent:
-            for table, keys in self._keys.items():
-                changed = self._db.execute(
-                    "SELECT record_key FROM _changes WHERE table_name=?", (table,)
-                ).fetchall()
-                writes, deletes = [], []
-                for (encoded_key,) in changed:
-                    identity = json.loads(encoded_key)
-                    row = self._db.execute(
-                        f"SELECT * FROM {table} WHERE " + " AND ".join(k + "=?" for k in keys),  # noqa: S608
-                        identity,
-                    ).fetchone()  # noqa: S608
-                    key = encoded_key.encode()
-                    if row is None:
-                        deletes.append(key)
-                    else:
-                        writes.append(
-                            (key, self.database.serialize_data(self.dump(dict(row)).encode()))
-                        )
-                if writes:
-                    count = _DatabaseWorker.run(
-                        self.database.save_records(writes, namespace="pvakkuadapt." + table)
-                    )
-                    if count != len(writes):
-                        raise RuntimeError("Incomplete PV database write")
-                if deletes:
+            if self.database.writes_paused:
+                return  # Without preparing the changes for each access during the backup
+            try:
+                self._write_changes()
+                if self._migration_marker is not None:
+                    _DatabaseWorker.run(self.database.flush())
                     _DatabaseWorker.run(
-                        self.database.delete_records(deletes, namespace="pvakkuadapt." + table)
+                        self.database.set_metadata(self._migration_marker, namespace="pvakkuadapt")
                     )
-            sequence = self._db.execute(
-                "SELECT seq FROM sqlite_sequence WHERE name='forecasts'"
-            ).fetchone()
-            if sequence and sequence[0] > self._saved_sequence:
-                _DatabaseWorker.run(
-                    self.database.set_metadata(
-                        str(sequence[0]).encode(), namespace="pvakkuadapt.forecasts"
-                    )
-                )
-                self._saved_sequence = int(sequence[0])
+                    _DatabaseWorker.run(self.database.flush())
+                    self._migration_marker = None
+            except DatabasePausedError:
+                return  # A backup began: the changes stay in _changes for the next flush.
         self._db.execute("DELETE FROM _changes")
         self._db.commit()
+
+    def _write_changes(self) -> None:
+        """Write the tracked changes to the backend."""
+        for table, keys in self._keys.items():
+            changed = self._db.execute(
+                "SELECT record_key FROM _changes WHERE table_name=?", (table,)
+            ).fetchall()
+            writes, deletes = [], []
+            for (encoded_key,) in changed:
+                identity = json.loads(encoded_key)
+                row = self._db.execute(
+                    f"SELECT * FROM {table} WHERE " + " AND ".join(k + "=?" for k in keys),  # noqa: S608
+                    identity,
+                ).fetchone()  # noqa: S608
+                key = encoded_key.encode()
+                if row is None:
+                    deletes.append(key)
+                else:
+                    writes.append(
+                        (key, self.database.serialize_data(self.dump(dict(row)).encode()))
+                    )
+            if writes:
+                count = _DatabaseWorker.run(
+                    self.database.save_records(writes, namespace="pvakkuadapt." + table)
+                )
+                if count != len(writes):
+                    raise RuntimeError("Incomplete PV database write")
+            if deletes:
+                _DatabaseWorker.run(
+                    self.database.delete_records(deletes, namespace="pvakkuadapt." + table)
+                )
+        sequence = self._db.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='forecasts'"
+        ).fetchone()
+        if sequence and sequence[0] > self._saved_sequence:
+            _DatabaseWorker.run(
+                self.database.set_metadata(
+                    str(sequence[0]).encode(), namespace="pvakkuadapt.forecasts"
+                )
+            )
+            self._saved_sequence = int(sequence[0])
 
     def counts(self) -> dict[str, int]:
         """Domain record counts for migration verification and diagnostics."""
@@ -536,12 +560,21 @@ class PVLearningStore:
             )
             if self.persistent:
                 row = self.dump(dict(issue_ms=issue_ms, payload=self.dump(payload)))
-                count = _DatabaseWorker.run(
-                    self.database.save_records(
-                        [(f"[{issue_ms}]".encode(), self.database.serialize_data(row.encode()))],
-                        namespace="pvakkuadapt.weather",
+                try:
+                    count = _DatabaseWorker.run(
+                        self.database.save_records(
+                            [
+                                (
+                                    f"[{issue_ms}]".encode(),
+                                    self.database.serialize_data(row.encode()),
+                                )
+                            ],
+                            namespace="pvakkuadapt.weather",
+                        )
                     )
-                )
+                except DatabasePausedError:
+                    # The learner does not read the archive: skip this one, a refetch adds it.
+                    return digest
                 if count != 1:
                     raise RuntimeError("Incomplete PV database write")
             db.execute("INSERT OR IGNORE INTO weather VALUES (?,?)", (issue_ms, digest))
@@ -817,10 +850,13 @@ class PVLearningStore:
             ]
             if old_weather:
                 if self.persistent:
-                    _DatabaseWorker.run(
-                        self.database.delete_records(
-                            [f"[{ms}]".encode() for ms in old_weather],
-                            namespace="pvakkuadapt.weather",
+                    try:
+                        _DatabaseWorker.run(
+                            self.database.delete_records(
+                                [f"[{ms}]".encode() for ms in old_weather],
+                                namespace="pvakkuadapt.weather",
+                            )
                         )
-                    )
+                    except DatabasePausedError:
+                        return  # Deleted by the next call after the backup
                 db.execute("DELETE FROM weather WHERE issue_ms<?", (oldest,))

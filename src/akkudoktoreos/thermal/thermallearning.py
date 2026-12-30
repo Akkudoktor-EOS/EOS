@@ -129,6 +129,7 @@ def estimate_thermal_state(
     model_input_history: list[MeasurementSample] | None = None,
     room_observation_window_seconds: int | None = None,
     min_model_input_w: float = DEFAULT_MIN_MODEL_INPUT_W,
+    max_model_input_w: float = math.inf,
 ) -> tuple[ThermalState, dict[str, bool | float | str]]:
     """Filter latent mass from past room data, then project fresh inputs to plan start.
 
@@ -139,7 +140,9 @@ def estimate_thermal_state(
     heat (defrost) cools the room and enters the projection as it is. Not below
     ``min_model_input_w`` though (the size of the heat pump, or ``DEFAULT_MIN_MODEL_INPUT_W``
     where it is unknown): a lower value, in the history or as ``model_input_power_w``, is a
-    sensor error and is rejected like a non-finite one. Non-negative values are not limited.
+    sensor error and is rejected like a non-finite one. A value of the history above
+    ``max_model_input_w`` (default: no limit) that the projection uses is rejected, too: it is
+    in the wrong unit.
 
     ``room_observation_window_seconds`` (default ``None``: unchanged behavior)
     replaces the single newest raw room value by the time-weighted mean of the
@@ -327,6 +330,13 @@ def estimate_thermal_state(
                 raise ValueError(
                     f"Projection thermal input history has {heat:.0f} W, below the plausible "
                     f"minimum {min_model_input_w:.0f} W (sensor error)"
+                )
+            if heat > max_model_input_w:
+                raise ValueError(
+                    f"The delivered heat was {heat:.0f} W, above the plausible maximum "
+                    f"{max_model_input_w:.0f} W. Check that the values of {heat_rows[0].key!r} "
+                    "are stored in the unit of its measurement channel (measurement.channels, W "
+                    "without an entry)"
                 )
             # A negative delivered heat is real: the heat pump takes heat from the room (or
             # the air distribution) while it defrosts. The model input is signed.
