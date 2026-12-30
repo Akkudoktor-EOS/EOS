@@ -97,6 +97,11 @@ ARM_ANSWER = """() => {
         'htmx:afterOnLoad', () => { window.eosdashAnswered = true }, { once: true })
 }"""
 ANSWERED = "() => window.eosdashAnswered === true"
+# A script highlights the JSON values that show some time after a page load or a swap, and gives
+# each a copy button with a text. The values in closed sections stay as they are.
+HIGHLIGHTED = """() => document.readyState === 'complete'
+    && [...document.querySelectorAll('pre code:not(.nohighlight):not([data-highlighted])')]
+        .every(block => !block.checkVisibility())"""
 
 
 class DashPage:
@@ -141,7 +146,8 @@ class DashPage:
         return self.page.inner_html(PAGE_CONTENT_SELECTOR)
 
     def page_text(self) -> str:
-        """Return the text of the page content area."""
+        """Return the text of the page content area, with the texts of the copy buttons."""
+        self.page.wait_for_function(HIGHLIGHTED)
         return self.page.inner_text(PAGE_CONTENT_SELECTOR)
 
     def address(self) -> str:
