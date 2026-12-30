@@ -24,7 +24,9 @@ from akkudoktoreos.server.dash.components import (
     HTMX_INCLUDE,
     ConfigCard,
     ConfigSection,
+    Error,
     Input,
+    UpdateError,
 )
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.eosstatus import eos_pvlib_cec_names, eos_server_address
@@ -343,7 +345,7 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
         eos_port (Union[str, int]): The port of the EOS server.
 
     Returns:
-        dict[str, Any]: A dict of configuration data.
+        dict[str, Any]: A dict of configuration data. Empty if EOS does not deliver it.
     """
     server = f"http://{eos_host}:{eos_port}"
 
@@ -360,6 +362,9 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
             detail = result.text
         warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
         logger.warning(warning_msg)
+    except requests.exceptions.RequestException as e:
+        config = {}
+        logger.warning(f"Can not retrieve configuration from {server}: {e}")
 
     return config
 
@@ -521,11 +526,14 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     still the one shown, with the ``ETag`` of the value read, so nothing changed elsewhere
     meanwhile is lost. Otherwise nothing is changed and the card shows the value as it is.
 
+    A text form sends the value it was opened with in ``current`` instead. The check is the same,
+    but the card keeps the submitted text after an error.
+
     Args:
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
         data (dict): Request data with the config name in ``key``, the new value in ``value`` and
-            optionally the value the form showed in ``shown``.
+            optionally the value the form showed in ``shown`` or ``current``.
     """
     key = data["key"]
     value_json_str: str = data.get("value", "")
@@ -543,6 +551,8 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     if shown_text is not None:
         # The card shows the value as it is after the change, not one built from an old one
         shown_value = ""
+    else:
+        shown_text = data.get("current")
 
     error = None
     config = None
@@ -573,36 +583,49 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
         error = f"Can not set {key}: {exc}"
     except requests.exceptions.HTTPError as err:
         error = _update_error(key, server, err, response, value, secret)
+    except requests.exceptions.RequestException as exc:
+        error = _no_answer_error(key, exc)
     _remember_update(key, error, config, shown_value)
 
 
 def changed_group(
-    group: Any, items: bool, action: str, entry_key: Optional[str], entry: Any
+    group: Any,
+    items: bool,
+    action: str,
+    entry_key: Optional[str],
+    entry: Any,
+    change: Optional[dict[str, Any]] = None,
 ) -> Any:
-    """Return a group of configuration entries with one entry added or deleted.
+    """Return a group of configuration entries with one entry added, deleted or changed.
 
     Args:
         group (Any): The group as it is now: a map of entries by key, or a list of items.
             None is an empty group.
         items (bool): Whether the group is a list of items, not a map of entries by key.
-        action (str): ``add_entry`` or ``delete_entry``.
+        action (str): ``add_entry`` or ``delete_entry``, or for a list ``change_entry``.
         entry_key (Optional[str]): Key of the entry in a map; index of the item in a list.
             Not needed to add an item to a list.
-        entry (Any): The entry to add, or for a list the item to delete as it was shown.
+        entry (Any): The entry to add, or for a list the item to delete or change as it was shown.
+        change (Optional[dict[str, Any]]): The fields to set in the item to change.
 
     Returns:
         Any: The group with the change. Every other entry stays as it is now.
 
     Raises:
-        ValueError: If the key is missing or the action is unknown.
-        EntryChanged: If the entry to delete is not there any more, or the item to delete is no
-            longer the one at its index.
+        ValueError: If the key is missing or not possible, or the action is unknown.
+        EntryChanged: If the entry to delete is not there any more, or the item to delete or
+            change is no longer the one at its index.
     """
     if not items:
         entries = dict(group or {})
         if not entry_key:
             raise ValueError("The name of the entry is missing.")
         if action == "add_entry":
+            if "." in entry_key or "/" in entry_key:
+                # Both separate the parts of a configuration name.
+                raise ValueError(
+                    f"The name '{entry_key}' contains a dot or a slash. Choose a name without them."
+                )
             entries[entry_key] = entry
         elif action == "delete_entry":
             if entry_key not in entries:
@@ -617,18 +640,21 @@ def changed_group(
     listed = list(group or [])
     if action == "add_entry":
         return [*listed, entry]
-    if action != "delete_entry":
+    if action not in ("delete_entry", "change_entry"):
         raise ValueError(f"Unknown change '{action}'.")
     index = int(entry_key) if entry_key is not None and entry_key.isdigit() else -1
     if not 0 <= index < len(listed) or listed[index] != entry:
         raise EntryChanged(
-            "The list was changed meanwhile, nothing was deleted. Check the current items."
+            "The list was changed meanwhile, nothing was "
+            f"{'deleted' if action == 'delete_entry' else 'changed'}. Check the current items."
         )
+    if action == "change_entry":
+        return [*listed[:index], {**listed[index], **(change or {})}, *listed[index + 1 :]]
     return listed[:index] + listed[index + 1 :]
 
 
 def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
-    """Add or delete one entry of a group of configuration values on the EOS server.
+    """Add, delete or change one entry of a group of configuration values on the EOS server.
 
     The group is read as it is now and changed by this one entry, so entries that were added or
     changed elsewhere since the page was shown are kept. The change is sent with the ``ETag`` of
@@ -641,8 +667,8 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
         data (dict): Request data: the config name in ``key``, the change in ``action``
-            (``add_entry`` or ``delete_entry``), and ``entry_key`` and ``entry`` as needed by
-            ``changed_group``. ``entry`` is JSON text.
+            (``add_entry``, ``delete_entry`` or ``change_entry``), and ``entry_key``, ``entry``
+            and ``change`` as needed by ``changed_group``. ``entry`` and ``change`` are JSON text.
     """
     key = data["key"]
     server = f"http://{eos_host}:{eos_port}"
@@ -655,6 +681,8 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
     try:
         entry_text = data.get("entry")
         entry = json.loads(entry_text) if entry_text else None
+        change_text = data.get("change")
+        change = json.loads(change_text) if change_text else None
         response = requests.get(f"{server}/v1/config/{path}", timeout=10)
         response.raise_for_status()
         if not (tag := response.headers.get("ETag")):
@@ -665,6 +693,7 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
             data["action"],
             data.get("entry_key"),
             entry,
+            change,
         )
         group_text = json.dumps(group)
         secret = _without_secrets(key, group, group_text) != group_text
@@ -680,7 +709,14 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         error = f"Can not change {key}: {exc}"
     except requests.exceptions.HTTPError as err:
         error = _update_error(key, server, err, response, None, secret)
+    except requests.exceptions.RequestException as exc:
+        error = _no_answer_error(key, exc)
     _remember_update(key, error, config, "")
+
+
+def _no_answer_error(key: str, exc: Exception) -> str:
+    """Message of a configuration change that EOS did not answer: it may be in effect."""
+    return f"EOS did not answer. Check whether {key} was changed: {exc}"
 
 
 def _update_error(
@@ -725,7 +761,7 @@ def _remember_update(key: str, error: Optional[str], config: Any, shown_value: s
         key (str): Name of the configuration value.
         error (Optional[str]): The error, if any.
         config (Any): The configuration after the change, if it succeeded.
-        shown_value (str): The value as it may be shown to every visitor.
+        shown_value (str): The submitted value, with secrets masked, to show if EOS rejected it.
     """
     # Mark all updates as closed
     for k in config_update_latest:
@@ -734,7 +770,8 @@ def _remember_update(key: str, error: Optional[str], config: Any, shown_value: s
     config_update_latest[key] = {
         "error": error,
         "result": config,
-        "value": shown_value,
+        # After success, the edit field follows the configuration read from EOS.
+        "value": shown_value if error is not None else "",
         "open": True,
     }
 
@@ -838,6 +875,22 @@ def Configuration(
 
     # (Re-)read configuration details to be shure we display actual data
     config = get_config(eos_host, eos_port)
+    if not config:
+        # get_config() logs the error and returns nothing
+        latest = config_update_latest.get(str(data.get("key"))) if data else None
+        return Div(
+            Error(
+                tr(
+                    "Can not read the configuration from '{eos_host}': {e}",
+                    eos_host=eos_host,
+                    e="no configuration",
+                )
+            ),
+            UpdateError(str(latest["error"])) if latest and latest["error"] else None,
+            # A search swaps the element with this id. So the error takes the place of the cards.
+            id="config-sections",
+            cls="space-y-4",
+        )
 
     # Process configuration data
     config_details = create_config_details(ConfigEOS, config)
@@ -849,12 +902,35 @@ def Configuration(
         Input(
             placeholder=tr("Search configuration… (name, description, type)"),
             name="search",
+            # The forms of the page include the box through its id.
+            id="config-search",
             value=search_text,
+            # The browser would put an older text back into the box, next to the cards of the address
+            autocomplete="off",
             hx_get=request_url_for("/eosdash/configuration"),
             hx_push_url="true",
             hx_trigger="keyup changed delay:250ms",
-            hx_target="#page-content",
-            hx_swap="innerHTML",
+            # A search swaps only the cards. The box stays in the page and keeps every key
+            # while a person types. A newer search replaces one that is on its way.
+            hx_target="#config-sections",
+            hx_swap="outerHTML",
+            hx_select="#config-sections",
+            hx_sync="this:replace",
+            # htmx keeps the attribute `value` of the box for the history of the browser. The
+            # attribute does not change while a person types. htmx saves the page when the next
+            # answer comes. A write on each key would save the newer text next to the older cards.
+            # So the write follows an answer. Then Back shows the text that fits the cards.
+            # htmx triggers `htmx:afterOnLoad` also for an answer with the status 400 or more. It
+            # swaps nothing then. So the box writes the attribute after a successful answer only.
+            **{
+                "hx-on::after-on-load": (
+                    "if (event.detail.successful) "
+                    "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
+                ),
+                # A menu tab can replace the page while a search is on its way. Its late answer
+                # would put the address of the search over the address of that tab.
+                "hx-on::before-cleanup-element": "htmx.trigger(this, 'htmx:abort')",
+            },
             hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
             cls="w-full border rounded px-3 py-2",
         )
@@ -986,6 +1062,6 @@ def Configuration(
             ConfigMenu,
             SearchBar,
         ),
-        *section_components,
+        Div(*section_components, id="config-sections", cls="space-y-4"),
         cls="space-y-4",
     )

@@ -1,5 +1,6 @@
 """Utility for configuring Loguru loggers."""
 
+import copy
 import json
 import logging as pylogging
 import os
@@ -12,6 +13,22 @@ from loguru import logger
 
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
 from akkudoktoreos.utils.datetimeutil import to_datetime
+
+# Access log requests of the periodic polling (health check, dashboard footer)
+QUIET_ACCESS_PATHS: tuple[str, ...] = ("GET /v1/health ", "GET /eosdash/footer ")
+
+
+def is_polling_access_record(record: pylogging.LogRecord) -> bool:
+    """Tells whether a uvicorn access log record is a periodic polling request.
+
+    Args:
+        record (logging.LogRecord): The log record.
+
+    Returns:
+        bool: True for health check and dashboard footer requests.
+    """
+    message = record.getMessage()
+    return any(path in message for path in QUIET_ACCESS_PATHS)
 
 
 class InterceptHandler(pylogging.Handler):
@@ -54,6 +71,16 @@ class InterceptHandler(pylogging.Handler):
         except AttributeError:
             level = self.loglevel_mapping.get(record.levelno, "INFO")
 
+        # Periodic polling requests are noise at INFO. At startup, uvicorn drops them with
+        # QuietAccessFilter; after a runtime change of the logging config,
+        # logging_track_config() hands the uvicorn access log to this handler instead.
+        if (
+            record.name == "uvicorn.access"
+            and record.levelno == pylogging.INFO
+            and is_polling_access_record(record)
+        ):
+            level = "DEBUG"
+
         frame: Optional[FrameType] = pylogging.currentframe()
         depth: int = 2
         while frame and frame.f_code.co_filename == pylogging.__file__:
@@ -64,8 +91,80 @@ class InterceptHandler(pylogging.Handler):
         log.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
 
 
+class QuietAccessFilter(pylogging.Filter):
+    """Drops uvicorn access log records of periodic polling requests."""
+
+    def filter(self, record: pylogging.LogRecord) -> bool:
+        """Returns False for health check and dashboard footer requests."""
+        return not is_polling_access_record(record)
+
+
+def uvicorn_log_config(log_level: Optional[str] = None) -> dict[str, Any]:
+    """Builds the uvicorn log config with polling requests filtered from the access log.
+
+    Args:
+        log_level (Optional[str]): Uvicorn log level. On "debug" or "trace" the polling
+            requests stay in the access log.
+
+    Returns:
+        dict[str, Any]: Uvicorn default logging config, extended by a `QuietAccessFilter`
+            unless debugging.
+    """
+    from uvicorn.config import LOGGING_CONFIG
+
+    config: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    if log_level and log_level.lower() in ("debug", "trace"):
+        return config
+    config.setdefault("filters", {})["quiet_access"] = {"()": f"{__name__}.QuietAccessFilter"}
+    config["handlers"]["access"]["filters"] = ["quiet_access"]
+    return config
+
+
 console_handler_id = None
 file_handler_id = None
+
+
+def logging_until_configured() -> None:
+    """Log to the console until the configuration names the logging.
+
+    The default handler of Loguru shows the values of variables in tracebacks. While the
+    configuration is loaded, these can be credentials.
+    """
+    logger.remove()
+    logger.add(sys.stderr, backtrace=True, diagnose=False)
+
+
+def _environment_level() -> Optional[str]:
+    """Return the log level of ``EOS_LOGGING__LEVEL``, spelled like a configured level.
+
+    Returns:
+        Optional[str]: The level in upper case, None if there is none or it is ``NONE``.
+    """
+    level = os.getenv("EOS_LOGGING__LEVEL", "").upper()
+    return None if level in ("", "NONE") else level
+
+
+def effective_console_level(config_eos: Any) -> str:
+    """Return the console log level in use.
+
+    Args:
+        config_eos: The EOS configuration.
+
+    Returns:
+        str: The configured level, else the one of the environment variable
+            ``EOS_LOGGING__LEVEL``, else ``INFO``.
+    """
+    return _known_level(
+        config_eos.logging.console_level or _environment_level() or "INFO", "console"
+    )
+
+
+def _known_level(level: str, name: str) -> str:
+    """Return the log level, or ``INFO`` if there is no such level."""
+    if level in LOGGING_LEVELS:
+        return level
+    logger.error(f"Invalid {name} log level '{level}' - forced to INFO.")
+    return "INFO"
 
 
 def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any) -> None:
@@ -75,12 +174,8 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
     if not path.startswith("logging"):
         raise ValueError(f"Logging shall not track '{path}'")
 
-    if not config_eos.logging.console_level:
-        # No value given - check environment value - may also be None
-        config_eos.logging.console_level = os.getenv("EOS_LOGGING__LEVEL")
-    if not config_eos.logging.file_level:
-        # No value given - check environment value - may also be None
-        config_eos.logging.file_level = os.getenv("EOS_LOGGING__LEVEL")
+    # Do not write the levels back: a level of the environment is not saved to the file.
+    file_level = config_eos.logging.file_level or _environment_level()
 
     # Remove handlers
     if console_handler_id:
@@ -98,29 +193,19 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
 
     # Create handlers with new configuration
     # Always add console handler
-    if config_eos.logging.console_level not in LOGGING_LEVELS:
-        logger.error(
-            f"Invalid console log level '{config_eos.logging.console_level} - forced to INFO'."
-        )
-        config_eos.logging.console_level = "INFO"
-
+    console_level = effective_console_level(config_eos)
     console_handler_id = logger.add(
         sys.stderr,
         enqueue=True,
         backtrace=True,
         diagnose=False,  # Tracebacks must not show variable values, e.g. credentials
-        level=config_eos.logging.console_level,
+        level=console_level,
         # format=_console_format
     )
 
     # Add file handler
-    if config_eos.logging.file_level and config_eos.logging.file_path:
-        if config_eos.logging.file_level not in LOGGING_LEVELS:
-            logger.error(
-                f"Invalid file log level '{config_eos.logging.console_level}' - forced to INFO."
-            )
-            config_eos.logging.file_level = "INFO"
-
+    if file_level and config_eos.logging.file_path:
+        file_level = _known_level(file_level, "file")
         file_handler_id = logger.add(
             sink=config_eos.logging.file_path,
             rotation="100 MB",
@@ -128,7 +213,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
             enqueue=True,
             backtrace=True,
             diagnose=False,
-            level=config_eos.logging.file_level,
+            level=file_level,
             serialize=True,  # JSON dict formatting
             # format=_file_format
         )
@@ -142,9 +227,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
         pylogger.handlers = [InterceptHandler()]
         pylogger.propagate = False
 
-    logger.info(
-        f"Logger reconfigured - console: {config_eos.logging.console_level}, file: {config_eos.logging.file_level}."
-    )
+    logger.info(f"Logger reconfigured - console: {console_level}, file: {file_level}.")
 
 
 def read_file_log(

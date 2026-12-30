@@ -214,6 +214,9 @@ class PVForecastForecastSolar(PVForecastProvider):
             )
             for stamp in stamps
         }
+        if not any(math.isfinite(power) for power in summed.values()):
+            # Raise here, so that the answer is not cached.
+            raise ValueError("The answer of the Forecast.Solar API holds no PV forecast values.")
 
         self.update_datetime = to_datetime(in_timezone=self.config.general.timezone)
         return {"timezone": "UTC", "watts": summed}

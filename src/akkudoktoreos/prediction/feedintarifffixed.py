@@ -26,8 +26,8 @@ class FeedInTariffFixedCommonSettings(SettingsBaseModel):
             "examples": [
                 {
                     "windows": [
-                        {"start_time": "00:00", "duration": "8 hours", "value": 0.028},
-                        {"start_time": "08:00", "duration": "16 hours", "value": 0.034},
+                        {"start_time": "00:00", "end_time": "08:00", "value": 0.028},
+                        {"start_time": "08:00", "end_time": "00:00", "value": 0.034},
                     ],
                 }
             ],

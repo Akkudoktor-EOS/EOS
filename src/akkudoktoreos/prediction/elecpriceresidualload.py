@@ -19,7 +19,7 @@ import datetime as dt
 import json
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, override
 
 import numpy as np
 import pandas as pd
@@ -55,10 +55,12 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
     """Published day-ahead prices with a weather-driven residual-load forecast."""
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the residual-load provider."""
         return "ElecPriceResidualLoad"
 
+    @override
     def _request_forecast(
         self, start_date: Optional[str] = None, *, force_update: Optional[bool] = False
     ) -> EnergyChartsElecPrice:
@@ -101,6 +103,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
             }
         except (requests.RequestException, ValueError) as exc:
             logger.warning("ElecPriceResidualLoad: Energy-Charts fallback failed ({})", exc)
+            self._pause_requests(exc)
             if smard_error is not None:
                 raise smard_error from exc
             if smard is None:
@@ -178,6 +181,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
         return None
 
     # ------------------------------------------------------------------ update
+    @override
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Base update (SMARD + ETS), then replace the ETS slots of the model days by the model prices."""
         self._retire_incompatible_uncertainty()
@@ -209,7 +213,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
         model_day = known_day - to_duration((1, 0, 0, 0))
         now_local = pd.Timestamp(to_datetime(in_timezone=self.config.general.timezone))
         engine = get_engine(self._engine_folder())
-        core.preload()
+        await asyncio.to_thread(core.preload)
         outcome, reason = await asyncio.to_thread(
             engine.forecast, model_day, hourly, now_local.date()
         )

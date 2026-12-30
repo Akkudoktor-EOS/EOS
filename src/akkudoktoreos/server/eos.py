@@ -12,10 +12,12 @@ import sys
 import traceback
 from contextlib import asynccontextmanager
 from enum import Enum
+from types import FrameType
 from typing import (
     Annotated,
     Any,
     AsyncGenerator,
+    Callable,
     Dict,
     List,
     Optional,
@@ -23,6 +25,7 @@ from typing import (
     cast,
 )
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 import pandas as pd
 import psutil
@@ -38,7 +41,7 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, SecretStr, TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from akkudoktoreos.config.config import (
@@ -48,11 +51,19 @@ from akkudoktoreos.config.config import (
     configuration_change,
 )
 from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configencrypt import (
+    PASSWORD_MIN_LENGTH,
+    decrypt_config,
+    encrypt_config,
+    is_encrypted,
+)
+from akkudoktoreos.config.configsecrets import load_addon_options, load_secret_files
 from akkudoktoreos.config.readiness import ConfigReadiness, config_readiness
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
 from akkudoktoreos.core.coreabc import (
     config_initialized,
     get_config,
+    get_database,
     get_ems,
     get_measurement,
     get_prediction,
@@ -62,8 +73,20 @@ from akkudoktoreos.core.coreabc import (
 from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
+from akkudoktoreos.core.emsdiagnostics import (
+    ReportSummary,
+    list_reports,
+    load_report,
+    report_id_of,
+)
 from akkudoktoreos.core.emsettings import EnergyManagementMode
-from akkudoktoreos.core.logging import logging_track_config, read_file_log
+from akkudoktoreos.core.logging import (
+    effective_console_level,
+    logging_track_config,
+    logging_until_configured,
+    read_file_log,
+    uvicorn_log_config,
+)
 from akkudoktoreos.core.pydantic import (
     BaseModel,
     PydanticBaseModel,
@@ -101,11 +124,17 @@ from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
+from akkudoktoreos.server.pathprefix import PathPrefixMiddleware
+from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
+from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
+    eos_problem_handler,
     register_problem_handlers,
+    validation_detail,
 )
+from akkudoktoreos.server.rest.homeassistant import router as homeassistant_router
 from akkudoktoreos.server.rest.legacyload import legacy_load_forecast
 from akkudoktoreos.server.rest.legacysolution import (
     Genetic0Solution,
@@ -130,6 +159,8 @@ from akkudoktoreos.server.rest.presence import router as presence_router
 from akkudoktoreos.server.rest.profile import router as profile_router
 from akkudoktoreos.server.rest.pvakkuadaptrest import router as pvadaptive_router
 from akkudoktoreos.server.rest.secrets import (
+    EXPORT_SECRETS_ENV,
+    export_secrets_enabled,
     is_masked,
     is_secret_key,
     mask_value,
@@ -145,6 +176,10 @@ from akkudoktoreos.server.server import (
     switch_user,
     wait_for_port_free,
 )
+from akkudoktoreos.server.trustedhosts import (
+    FrameAncestorsMiddleware,
+    TrustedHostMiddleware,
+)
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
@@ -158,11 +193,45 @@ from akkudoktoreos.utils.datetimeutil import (
 # ----------------------
 
 
+# Longest waits of a stop, one after the other. Together with the stop of EOSdash
+# (EOSDASH_STOP_TIMEOUT) they stay below the 60 s that docker-compose.yaml and config.yaml grant.
+GRACEFUL_SHUTDOWN_SECONDS = 30  # Running requests
+JOBS_SHUTDOWN_SECONDS = 10  # Background jobs
+SAVE_TIMEOUT_SECONDS = 5  # Save of the measurements, then again of the predictions
+
+
 async def save_eos_state() -> None:
-    """Save EOS state."""
-    await get_prediction().save()
-    await get_measurement().save()
-    cache_save()  # keep last
+    """Attempt to save EOS state before shutdown or restart.
+
+    Includes configuration changes the periodic autosave has not saved yet. A part that fails or
+    takes too long is logged and does not prevent the others. The measurements come before the
+    predictions: EOS cannot get them again.
+    """
+    try:
+        autosave_config()
+    except Exception:
+        # The remaining state must be saved nevertheless.
+        logger.exception("Cannot save the configuration")
+    for name, save in (("measurements", save_measurements), ("predictions", save_predictions)):
+        task = asyncio.create_task(save())
+        # Not wait_for(): it would wait for the end of a cancelled save, and the save of the
+        # measurement file ends only when its thread has written.
+        done, _ = await asyncio.wait({task}, timeout=SAVE_TIMEOUT_SECONDS)
+        if not done:
+            task.cancel()
+            logger.error(
+                f"The save of the {name} did not end within {SAVE_TIMEOUT_SECONDS} s, "
+                "EOS goes on without waiting for it"
+            )
+            continue
+        try:
+            await task
+        except Exception:
+            logger.exception(f"Could not save EOS {name} before shutdown or restart")
+    try:
+        cache_save()  # keep last
+    except Exception:
+        logger.exception("Could not save EOS cache before shutdown or restart")
 
 
 async def load_eos_state() -> None:
@@ -183,15 +252,36 @@ def terminate_eos() -> None:
     if os.name == "nt":
         signal.raise_signal(signal.SIGINT)
     else:
+        global _restart_environment
+        environment = _restart_environment
         os.kill(pid, signal.SIGTERM)  # type: ignore[attr-defined,unused-ignore]
+        # Only a signal from outside cancels the restart, see cancel_restart_on_stop().
+        _restart_environment = environment
 
     logger.info(f"🚀 EOS terminated, PID {pid}")
 
 
-async def save_eos_database() -> None:
-    """Save EOS database."""
-    await get_prediction().save()
+async def flush_eos_database() -> None:
+    """Write pending changes of the active database to disk."""
+    database = get_database()
+    if database.is_open:
+        await database.flush()
+
+
+async def save_measurements() -> None:
+    """Save the measurements, then flush the active database."""
     await get_measurement().save()
+    await flush_eos_database()
+
+
+async def save_predictions() -> None:
+    """Save the predictions, then flush the active database.
+
+    An update locks the predictions until all providers have downloaded their data. That can take
+    minutes, and this function waits for it.
+    """
+    await get_prediction().save()
+    await flush_eos_database()
 
 
 async def compact_eos_database() -> None:
@@ -213,7 +303,7 @@ async def server_shutdown_task() -> None:
     """One-shot task for shutting down the EOS server.
 
     This coroutine performs the following actions:
-    1. Ensures the EOS state is saved by calling the save_eos_state function.
+    1. Attempts to save the EOS state and logs storage failures before continuing.
     2. Waits for 5 seconds to allow the EOS server to complete any ongoing tasks.
     3. Stops the EOSdash subprocess that EOS started.
     4. Gracefully shuts down the current process by sending the appropriate signal.
@@ -226,18 +316,74 @@ async def server_shutdown_task() -> None:
     The task then returns: Uvicorn ends the process on the signal. Raising ``SystemExit`` here
     would leave an exception in the task, logged as "Task exception was never retrieved".
     """
-    await save_eos_state()
+    try:
+        await save_eos_state()
 
-    # Give EOS time to finish some work
-    await asyncio.sleep(5)
+        # Give EOS time to finish some work
+        await asyncio.sleep(5)
 
-    await stop_eosdash()
-    terminate_eos()
+        await stop_eosdash()
+    finally:
+        terminate_eos()
 
 
 # The event loop holds tasks only weakly. The admin endpoints keep their shutdown task here
 # until it ends, so it is not garbage collected while it waits.
 background_shutdown_tasks: set[asyncio.Task[None]] = set()
+
+
+# Set to restart EOS in the same process at the end of the shutdown, see restart_in_place().
+_restart_environment: Optional[dict[str, str]] = None
+
+
+def restart_in_place() -> None:
+    """Replace this process by a new EOS if a restart of the main process was requested.
+
+    EOS is the first process of its container (PID 1). A container ends with this process and
+    takes every other process with it, so a new process beside it could not take over.
+    """
+    if _restart_environment is None:
+        return
+    logger.info("🚀 EOS restarts in the same process")
+    logger.complete()  # The new program does not write what is still in the queue
+    os.execve(sys.executable, [sys.executable] + sys.argv, _restart_environment)  # noqa: S606
+
+
+def cancel_restart_on_stop() -> None:
+    """Let a stop signal that arrives after the request of a restart in place stop EOS.
+
+    The signal still reaches the handler of Uvicorn.
+    """
+    for stop_signal in (signal.SIGINT, signal.SIGTERM):
+        uvicorn_handler = signal.getsignal(stop_signal)
+        if not callable(uvicorn_handler):
+            continue
+
+        def stop(
+            signum: int, frame: Optional[FrameType], handler: Callable[..., Any] = uvicorn_handler
+        ) -> None:
+            global _restart_environment
+            _restart_environment = None
+            handler(signum, frame)
+
+        signal.signal(stop_signal, stop)
+
+
+def end_main_process_on_stop() -> None:
+    """End the main process of a container (PID 1) when Uvicorn has shut down after a SIGTERM.
+
+    Uvicorn then restores the former handler and raises the signal again to end the process. Linux
+    ignores a signal without a handler for PID 1. EOS would wait for its worker threads, e.g. for
+    a slow download, until the container is killed. The state is already saved at this point.
+    """
+    if os.getpid() != 1:
+        return
+
+    def end(signum: int, frame: Optional[FrameType]) -> None:
+        logger.complete()  # Write what is still in the queue
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, end)
 
 
 def start_server_shutdown() -> None:
@@ -268,6 +414,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if not config_initialized():
         # The worker process of uvicorn's auto-reload (server.reload) imports the
         # app afresh; run_eos() did not run in this process.
+        logging_until_configured()
         setup_eos_config(get_config(init=True))
     # Keep the compiled optimizer functions in the cache folder. run_eos() handed it over to
     # the user, who may not be allowed to write next to the source and may have no home.
@@ -282,7 +429,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Prepare the Manager and all task that are handled by the manager
     manager = RetentionManager(
         config_getter=get_config().get_nested_value,
-        shutdown_timeout=10,
+        shutdown_timeout=JOBS_SHUTDOWN_SECONDS,
     )
     manager.register(
         name="supervise_eosdash",
@@ -296,8 +443,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         interval_attr="general/config_save_interval_sec",
     )
     manager.register("cache_clear", cache_clear, interval_attr="cache/cleanup_interval")
+    # Two jobs: the manager does not start a job again that still waits for a prediction update.
     manager.register(
-        "save_eos_database", save_eos_database, interval_attr="database/autosave_interval_sec"
+        "save_measurements", save_measurements, interval_attr="database/autosave_interval_sec"
+    )
+    manager.register(
+        "save_predictions", save_predictions, interval_attr="database/autosave_interval_sec"
     )
     manager.register(
         "compact_eos_database",
@@ -330,9 +481,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await asyncio.gather(mdns_announcement.stop(), retention_manager_task, return_exceptions=True)
 
     # On shutdown
-    await save_eos_state()
-    # Every stop ends here, also the one of the admin endpoints (after server_shutdown_task()).
-    await stop_eosdash()
+    try:
+        await save_eos_state()
+    finally:
+        # Every stop ends here, also the one of the admin endpoints (after server_shutdown_task()).
+        await stop_eosdash()
+    restart_in_place()
 
 
 app = FastAPI(
@@ -361,10 +515,54 @@ The compatibility optimization API accepts both English and historically German 
 )
 
 
+async def _refuse_other_address(request: Request) -> Response:
+    """Answer a change that comes from another address."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Request from another address refused",
+            detail=(
+                "The browser sent this request from another address than the one of EOS. Behind a "
+                "reverse proxy, let it pass on the host, or set 'server.eos_public_url'."
+            ),
+        ),
+    )
+
+
+async def _refuse_unknown_host(request: Request) -> Response:
+    """Answer a request to a host name that is not trusted."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Unknown host name refused",
+            detail=(
+                "EOS does not know the host name of this request. Add it to "
+                "'server.trusted_hosts', or use the IP address."
+            ),
+        ),
+    )
+
+
+# The last one added gets the request first
+app.add_middleware(
+    RequestAddressMiddleware,
+    public_url=lambda: get_config().server.eos_public_url,
+    refuse=_refuse_other_address,
+)
+app.add_middleware(
+    TrustedHostMiddleware, settings=lambda: get_config().server, refuse=_refuse_unknown_host
+)
+app.add_middleware(PathPrefixMiddleware)
+app.add_middleware(FrameAncestorsMiddleware, settings=lambda: get_config().server)
+
+
 # ----------------------
 # Application generic exception handling
 # ----------------------
 
+app.include_router(homeassistant_router)
 app.include_router(measurement_router)
 app.include_router(presence_router)
 app.include_router(profile_router)
@@ -547,18 +745,37 @@ async def fastapi_admin_database_vacuum_post() -> dict:
 async def fastapi_admin_server_restart_post() -> dict:
     """Restart the server.
 
-    Restart EOS properly by starting a new instance before exiting the old one.
-    """
-    await save_eos_state()
+    Restart EOS properly by starting a new instance before exiting the old one. As the main process
+    of a container (PID 1) EOS restarts in the same process instead, so the container goes on.
 
-    # Start a new EOS (Uvicorn) process
-    logger.info("🔄 Restarting EOS...")
+    A container with an init process (`docker run --init`, `init: true` in Compose) ends at a
+    restart: there EOS is not the main process. It needs a restart policy to start again.
+    """
+    global _restart_environment
 
     # Force a new process group to make the new process easily distinguishable from the current one
     # Set environment before any subprocess run, to keep custom config dir
     env = os.environ.copy()
     env["EOS_DIR"] = str(get_config().general.data_folder_path)
     env["EOS_CONFIG_DIR"] = str(get_config().general.config_folder_path)
+
+    is_main_process = os.getpid() == 1
+    if is_main_process:
+        # Before the save, so a stop during the save cancels the restart, too.
+        _restart_environment = env
+        cancel_restart_on_stop()
+
+    await save_eos_state()
+
+    # Start a new EOS (Uvicorn) process
+    logger.info("🔄 Restarting EOS...")
+
+    if is_main_process:
+        start_server_shutdown()
+        return {
+            "message": "Restarting EOS...",
+            "pid": 1,
+        }
 
     if os.name == "nt":
         # Windows
@@ -603,7 +820,10 @@ async def fastapi_admin_server_restart_post() -> dict:
 @app.post("/v1/admin/server/shutdown", tags=["admin"])
 async def fastapi_admin_server_shutdown_post() -> dict:
     """Shutdown the server."""
+    global _restart_environment
+
     logger.info("🔄 Stopping EOS...")
+    _restart_environment = None  # The stop replaces a restart that is not finished
 
     # Gracefully shut down this process.
     start_server_shutdown()
@@ -643,6 +863,31 @@ def fastapi_health_get():  # type: ignore
     )
 
 
+def _series_response(series: pd.Series) -> Response:
+    """Render a time series as the JSON answer of an endpoint.
+
+    The answer is the one FastAPI builds from a `PydanticDateTimeSeries`. FastAPI would validate the
+    model again before, which converts every timestamp once more. The endpoints declare the model
+    as ``response_model`` for the API schema.
+
+    Args:
+        series: The time series with datetime index.
+
+    Returns:
+        The JSON answer.
+
+    Raises:
+        RuntimeError: If a value cannot be written as JSON.
+    """
+    model = PydanticDateTimeSeries.from_series(series)
+    try:
+        content = TypeAdapter(PydanticDateTimeSeries).dump_json(model)
+    except PydanticSerializationError as e:
+        # A ValueError, which the endpoints would report as an error of the request.
+        raise RuntimeError("Cannot write the time series as JSON") from e
+    return Response(content=content, media_type="application/json")
+
+
 def _config_response() -> JSONResponse:
     """Current configuration with all secrets masked."""
     return JSONResponse(redact(jsonable_encoder(get_config())))
@@ -663,7 +908,14 @@ def _config_value_response(path: str, value: Any) -> JSONResponse:
 
 # The configuration rejects a value that a client sent with one of these exceptions.
 # Any other exception means that EOS failed.
-REJECTED_SETTING_ERRORS = (KeyError, IndexError, ValueError, TypeError, AttributeError)
+REJECTED_SETTING_ERRORS = (
+    KeyError,
+    IndexError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    OverflowError,  # An infinite number for an integer
+)
 
 
 # Key of the entity tags of configuration values: a tag tells nothing about a secret in the
@@ -714,20 +966,25 @@ def _check_config_precondition(path: str, if_match: str) -> None:
         )
 
 
+def _config_path_detail(path: str, message: str) -> str:
+    """Name the configuration path first in the detail of an error about it.
+
+    An empty path gives the message alone.
+    """
+    return f"{path}: {message}" if path else message
+
+
 def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
-    """Report validation failures without including rejected configuration input."""
+    """Report a rejected change of the configuration, see ``validation_detail`` for the text."""
     validation = exc if isinstance(exc, ValidationError) else exc.__cause__
     if isinstance(validation, ValidationError):
-        detail = "\n".join(
-            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
-            for error in validation.errors(include_input=False, include_context=False)
-        )
+        detail = validation_detail(validation.errors(include_input=False, include_context=False))
     else:
         detail = str(exc)
     return EOSProblem(
         status=400,
         title="Error on update of configuration",
-        detail=f"{path}: {detail}" if path else detail,
+        detail=_config_path_detail(path, detail),
     )
 
 
@@ -735,10 +992,15 @@ def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
 def fastapi_config_reset_post() -> JSONResponse:
     """Reset the configuration to the EOS configuration file.
 
+    If the file holds an invalid value, the answer is 400 and the configuration stays as it is.
+
     Returns:
         configuration (ConfigEOS): The current configuration after update.
     """
-    get_config().reset_settings()
+    try:
+        get_config().reset_settings()
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
     return _config_response()
 
 
@@ -758,11 +1020,185 @@ def fastapi_config_revert_put(
 ) -> JSONResponse:
     """Revert the configuration to a EOS configuration backup.
 
+    The answer is 404 for an unknown backup, and 400 if the backup holds an invalid value.
+
     Returns:
         configuration (ConfigEOS): The current configuration after revert.
     """
-    get_config().revert_settings(backup_id)
+    try:
+        get_config().revert_settings(backup_id)
+    except FileNotFoundError as e:
+        raise EOSProblem(status=404, title="Configuration backup not found", detail=str(e)) from e
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
     return _config_response()
+
+
+class ConfigRestoreResult(BaseModel):
+    """Result of restoring the configuration from a file."""
+
+    missing_secrets: list[str] = Field(
+        description="Paths of the passwords, tokens and URLs that were masked in the file and have "
+        "no current value, or whose current value belongs to another address than the one in the "
+        "file, e.g. another `host`. They have to be entered again, except those from environment "
+        "variables: they stay in use, also with the other address.",
+        examples=[["adapter/mqtt/password"]],
+    )
+    unknown_settings: list[str] = Field(
+        description="Paths in the file that are no settings of this version of EOS. They were left "
+        "out. Unknown settings within a device are left out, too, but not named.",
+        examples=[["prediction/hourz"]],
+    )
+    unusable_settings: list[str] = Field(
+        description="Paths in the file that this system can not use. They were left out: "
+        "`general/data_folder_path` if the directory can not be created, `server/run_as_user` if "
+        "the user does not exist, the `import_file_path` of a provider if the file does not exist, "
+        "and other ports in the Home Assistant add-on.",
+        examples=[["general/data_folder_path"]],
+    )
+    backup_id: Optional[str] = Field(
+        description="ID of the backup of the configuration before, for `PUT /v1/config/revert`. "
+        "None if it could not be backed up.",
+        examples=["20261227100000"],
+    )
+    saved: bool = Field(
+        description="False if a restart loses the restored configuration, unless it is saved with "
+        "`PUT /v1/config/file`: `general.config_save_mode` is `MANUAL`, or the configuration file "
+        "can not be written.",
+        examples=[True],
+    )
+
+
+class ConfigEncryptRequest(BaseModel):
+    """Password for an encrypted backup of the configuration."""
+
+    password: SecretStr = Field(
+        min_length=PASSWORD_MIN_LENGTH,
+        description="Password to encrypt the backup with. EOS does not keep it: without it, the "
+        "backup can not be restored.",
+        examples=["correct horse battery staple"],
+    )
+
+
+def _config_export_response(with_secrets: bool, password: Optional[str] = None) -> Response:
+    """The content of the configuration file for the current configuration, as a download.
+
+    Args:
+        with_secrets: Include the secrets instead of masking them.
+        password: Encrypt the content with this password.
+
+    Raises:
+        EOSProblem: 403 if the export of secrets is off, 409 if the configuration can not be saved
+            either.
+    """
+    if with_secrets and not export_secrets_enabled():
+        raise EOSProblem(
+            status=403,
+            title="Export of secrets switched off",
+            detail=(
+                "It is off by default. In the Home Assistant add-on, use a backup of Home "
+                "Assistant instead: it holds the configuration with its secrets."
+                if is_home_assistant_addon()
+                else f"It is off by default. {EXPORT_SECRETS_ENV}=true in the environment of EOS "
+                "switches it on: everyone who can reach EOS can then download the secrets."
+            ),
+        )
+    config = get_config()
+    if (reason := config.planning_block()) is not None:
+        raise EOSProblem(status=409, title="Configuration not exported", detail=reason)
+    content = config.to_config_json()
+    if not with_secrets:
+        content = json.dumps(
+            redact(json.loads(content), shared=True), indent=4, sort_keys=True, ensure_ascii=False
+        )
+    kind = "with-passwords_" if with_secrets else ""
+    if password is not None:
+        content = encrypt_config(content, password)
+        kind = "encrypted_"
+    filename = f"eos_config_{kind}{to_datetime(as_string='YYYYMMDDHHmmss')}.json"
+    return Response(
+        content,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/v1/config/export", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_get() -> Response:
+    """Download the current configuration with passwords and tokens masked as ``***``.
+
+    ``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and
+    entity IDs: read it before publishing it. It has the content of the EOS configuration file,
+    without default values and without values that only come from the environment or the command
+    line.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=False)
+
+
+@app.get("/v1/config/export/secrets", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_secrets_get() -> Response:
+    """Download a full backup of the current configuration, with readable passwords and tokens.
+
+    Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403
+    unless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=True)
+
+
+@app.post("/v1/config/export/secrets", tags=["config"], response_class=Response)
+def fastapi_config_export_secrets_post(request: ConfigEncryptRequest) -> Response:
+    """Download a full backup of the current configuration, encrypted with a password.
+
+    Like ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not
+    the endpoint: who requests the backup chooses the password. The answer is therefore 403 under the
+    same condition.
+
+    Returns:
+        backup: The encrypted configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=True, password=request.password.get_secret_value())
+
+
+@app.put("/v1/config/restore", tags=["config"], response_model=ConfigRestoreResult)
+def fastapi_config_restore_put(
+    data: Annotated[
+        dict[str, Any], Body(description="Content of an exported configuration or its file.")
+    ],
+) -> ConfigRestoreResult:
+    """Replace the configuration by the one of an exported file.
+
+    Settings the file does not hold get their default, and devices it does not hold are removed.
+    Values that only come from the environment stay. A file of an older EOS version is migrated. A
+    masked password or token keeps its current value. The configuration before is kept as a backup
+    for ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,
+    and a copy of it is kept.
+
+    For an encrypted backup, add its password to the content of the file as the field ``password``.
+
+    The answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or
+    an invalid value. The configuration then stays as it is.
+
+    Returns:
+        result (ConfigRestoreResult): The values that have to be entered again, and the backup.
+    """
+    try:
+        if is_encrypted(data):
+            data = decrypt_config(data, str(data.get("password") or ""))
+        result = get_config().restore_settings(data)
+    except RecursionError as e:
+        raise _config_update_error(ValueError("The data is nested too deeply.")) from e
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
+    return ConfigRestoreResult(**result._asdict())
 
 
 @app.put("/v1/config/file", tags=["config"], response_model=ConfigEOS)
@@ -963,13 +1399,13 @@ def fastapi_config_get_key(
         raise EOSProblem(
             status=404,
             title="Error on config value retrieval",
-            detail=f"{str(e)},'{path}', ",
+            detail=_config_path_detail(path, str(e)),
         ) from e
-    except (AttributeError, IndexError) as e:
+    except (AttributeError, IndexError, ValueError) as e:
         raise EOSProblem(
             status=400,
             title="Error on config value retrieval",
-            detail=f"{str(e)},'{path}', ",
+            detail=_config_path_detail(path, str(e)),
         ) from e
     return _config_value_response(path, value)
 
@@ -1094,7 +1530,7 @@ def fastapi_measurement_keys_get() -> list[str]:
     return sorted(get_measurement().record_keys)
 
 
-@app.get("/v1/measurement/series", tags=["measurement"])
+@app.get("/v1/measurement/series", tags=["measurement"], response_model=PydanticDateTimeSeries)
 async def fastapi_measurement_series_get(
     key: Annotated[str, Query(description="Measurement key.")],
     start_datetime: Annotated[
@@ -1137,7 +1573,7 @@ async def fastapi_measurement_series_get(
             description="Processing mode. 'raw' returns original measurement data without resampling or filling."
         ),
     ] = SeriesProcessing.RAW,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Get measurements for given key within given date range as series.
 
     Args:
@@ -1237,7 +1673,7 @@ async def fastapi_measurement_series_get(
                 boundary=boundary,
                 align_to_interval=align_to_interval,
             )
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1251,15 +1687,13 @@ async def fastapi_measurement_series_get(
             detail=str(e),
         ) from e
 
-    return PydanticDateTimeSeries.from_series(pdseries)
 
-
-@app.put("/v1/measurement/value", tags=["measurement"])
+@app.put("/v1/measurement/value", tags=["measurement"], response_model=PydanticDateTimeSeries)
 async def fastapi_measurement_value_put(
     datetime: Annotated[str, Query(description="Datetime.")],
     key: Annotated[str, Query(description="Measurement key.")],
     value: Union[float | str],
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Merge the measurement of given key and value into EOS measurements at given datetime."""
     if isinstance(value, str):
         try:
@@ -1303,17 +1737,18 @@ async def fastapi_measurement_value_put(
             detail=str(e),
         ) from e
 
-    return PydanticDateTimeSeries.from_series(pdseries)
+    return await asyncio.to_thread(_series_response, pdseries)
 
 
 @app.put(
     "/v1/measurement/series",
     tags=["measurement"],
+    response_model=PydanticDateTimeSeries,
     dependencies=[Depends(_naive_times_of_location)],
 )
 async def fastapi_measurement_series_put(
     key: Annotated[str, Query(description="Measurement key.")], series: PydanticDateTimeSeries
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Merge measurement given as series into given key."""
     if key not in get_measurement().record_keys:
         raise EOSProblem(
@@ -1322,12 +1757,17 @@ async def fastapi_measurement_series_put(
             detail=f"Key '{key}' not found in measurements",
         )
 
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    # As "float64", one text would reject the whole series.
+    has_text = any(isinstance(value, str) for value in series.data.values())
+    series = series.model_copy(update={"dtype": "object" if has_text else "float64"})
+
     try:
         pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)
         pdseries = await get_measurement().key_to_raw_series(key=key)
         # Render the detached snapshot without blocking the server's event loop.
-        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1349,6 +1789,8 @@ async def fastapi_measurement_series_put(
 )
 async def fastapi_measurement_dataframe_put(data: PydanticDateTimeDataFrame) -> None:
     """Merge the measurement data given as dataframe into EOS measurements."""
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    data = data.model_copy(update={"dtypes": {}})
     try:
         dataframe = data.to_dataframe()
     except Exception as e:
@@ -1398,7 +1840,7 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
             title="Measurement data merge failed",
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, NotImplementedError) as e:
         raise EOSProblem(
             status=400,
             title="Measurement data merge failed",
@@ -1406,12 +1848,12 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
         ) from e
 
 
-@app.delete("/v1/measurement/range", tags=["measurement"])
+@app.delete("/v1/measurement/range", tags=["measurement"], response_model=PydanticDateTimeSeries)
 async def fastapi_measurement_range_delete(
     key: Annotated[str, Query(description="Measurement key.")],
     start_datetime: Annotated[Optional[str], Query(description="Start datetime.")] = None,
     end_datetime: Annotated[Optional[str], Query(description="End datetime.")] = None,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Delete measurement values for a key within a datetime range."""
     if key not in get_measurement().record_keys:
         raise EOSProblem(
@@ -1446,7 +1888,7 @@ async def fastapi_measurement_range_delete(
         )
 
         pdseries = await get_measurement().key_to_raw_series(key=key)
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1487,7 +1929,7 @@ def fastapi_prediction_keys_get() -> list[str]:
     return sorted(get_prediction().record_keys)
 
 
-@app.get("/v1/prediction/series", tags=["prediction"])
+@app.get("/v1/prediction/series", tags=["prediction"], response_model=PydanticDateTimeSeries)
 async def fastapi_prediction_series_get(
     key: Annotated[str, Query(description="Prediction key.")],
     start_datetime: Annotated[
@@ -1530,7 +1972,7 @@ async def fastapi_prediction_series_get(
             description="Processing mode. 'raw' returns original measurement data without resampling or filling."
         ),
     ] = SeriesProcessing.RAW,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Get prediction for given key within given date range as series.
 
     Args:
@@ -1665,7 +2107,7 @@ async def fastapi_prediction_series_get(
                 boundary=boundary,
                 align_to_interval=align_to_interval,
             )
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1829,7 +2271,9 @@ async def fastapi_prediction_dataframe_get(
             detail=f"Error on prediction dataframe: {e}",
         ) from e
 
-    return PydanticDateTimeDataFrame.from_dataframe(prediction_df, tz=_location_timezone())
+    return await asyncio.to_thread(
+        PydanticDateTimeDataFrame.from_dataframe, prediction_df, tz=_location_timezone()
+    )
 
 
 @app.get("/v1/prediction/list", tags=["prediction"])
@@ -2074,7 +2518,15 @@ async def fastapi_prediction_import_provider(
             title="Prediction import failed",
             detail=f"Provider '{provider_id}' does not support data imports.",
         )
-    await provider.import_from_json(json_str=json_str)
+    try:
+        await provider.import_from_json(json_str=json_str)
+    except (TypeError, ValueError, NotImplementedError) as e:
+        # The message of a parser error repeats the whole data, its cause does not.
+        raise EOSProblem(
+            status=400,
+            title="Prediction import failed",
+            detail=str(e.__cause__ or e),
+        ) from e
     provider.update_datetime = to_datetime(in_timezone=_location_timezone())
 
     return Response()
@@ -2102,7 +2554,9 @@ async def fastapi_prediction_update(
             force_enable=force_enable,
         )
     except PredictionUpdateError as e:
-        raise EOSProblem(status=503, title="Prediction update failed", detail=str(e)) from e
+        raise EOSProblem(
+            status=503, title="Prediction update failed", detail=str(e), cause=e
+        ) from e
 
     return Response()
 
@@ -2141,12 +2595,12 @@ async def fastapi_prediction_update_provider(
     return Response()
 
 
-@app.delete("/v1/prediction/range", tags=["prediction"])
+@app.delete("/v1/prediction/range", tags=["prediction"], response_model=PydanticDateTimeSeries)
 async def fastapi_prediction_range_delete(
     key: Annotated[str, Query(description="Prediction key.")],
     start_datetime: Annotated[Optional[str], Query(description="Start datetime.")] = None,
     end_datetime: Annotated[Optional[str], Query(description="End datetime.")] = None,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Delete prediction values for a key within a datetime range."""
     if key not in get_prediction().record_keys:
         raise EOSProblem(
@@ -2181,7 +2635,7 @@ async def fastapi_prediction_range_delete(
         )
 
         pdseries = await get_prediction().key_to_raw_series(key=key)
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -2360,6 +2814,37 @@ def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
     return get_ems().thermal_plans()
 
 
+@app.get("/v1/energy-management/reports", tags=["energy-management"])
+async def fastapi_energy_management_reports_get(response: Response) -> list[ReportSummary]:
+    """List retained EMS failure reports by UTC timestamp, newest first."""
+    response.headers["Cache-Control"] = "no-store"
+    return await asyncio.to_thread(list_reports, get_config().general.data_output_path)
+
+
+@app.get("/v1/energy-management/reports/{report_id}", tags=["energy-management"])
+def fastapi_energy_management_report_get(report_id: UUID, download: bool = False) -> Response:
+    """Review a local EMS failure report or download it for manual sharing."""
+    try:
+        content = load_report(get_config().general.data_output_path, report_id)
+    except FileNotFoundError as exc:
+        raise EOSProblem(status=404, title="Report unavailable", detail=str(report_id)) from exc
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{report_id}.json"'
+    return Response(content, media_type="application/json", headers=headers)
+
+
+def _planning_error(exc: ValueError, *, status: int, title: str) -> EOSProblem:
+    report_id = report_id_of(exc)
+    return EOSProblem(
+        status=status,
+        title=title,
+        detail=str(exc),
+        cause=None if report_id is None else exc,
+        report_id=report_id,
+    )
+
+
 @app.post("/v1/energy-management/run", tags=["energy-management"])
 async def fastapi_energy_management_run_post(
     request: Request,
@@ -2385,7 +2870,7 @@ async def fastapi_energy_management_run_post(
             changed_devices=parameters.changed_devices,
         )
     except ValueError as exc:
-        raise EOSProblem(status=422, title="Planning failed", detail=str(exc)) from exc
+        raise _planning_error(exc, status=422, title="Planning failed") from exc
     plan = get_ems().plan()
     if solution is None or plan is None:
         raise EOSProblem(
@@ -2480,6 +2965,8 @@ async def fastapi_strompreis() -> list[float]:
     in 1-hour intervals. If no prices are available the missing ones at the
     start of the series are filled with the first available price.
 
+    The status is 503 if EOS has no electricity price for today and tomorrow.
+
     Note:
         Electricity price charges are added.
 
@@ -2497,9 +2984,9 @@ async def fastapi_strompreis() -> list[float]:
     provider = cast(ElecPriceProvider, await _updated_provider("ElecPriceAkkudoktor"))
 
     start_datetime, end_datetime = _today_and_tomorrow()
-    try:
-        if get_config().elecfee.provider == ElecFeeFixed.provider_id():
-            return await _prices_with_fixed_fees(provider, start_datetime, end_datetime)
+    if get_config().elecfee.provider == ElecFeeFixed.provider_id():
+        elecprice_list = await _prices_with_fixed_fees(provider, start_datetime, end_datetime)
+    else:
         elecprice_array = await provider.key_to_array(
             key="elecprice_marketprice_wh",
             start_datetime=start_datetime,
@@ -2508,11 +2995,18 @@ async def fastapi_strompreis() -> list[float]:
             fill_method="ffill",
             resample_method="interval_mean",
         )
-    except KeyError as e:
+        elecprice_list = elecprice_array.tolist()
+    # The configured fees turn a missing price into NaN. Without them it is None.
+    if None in elecprice_list or any(math.isnan(price) for price in elecprice_list):
         raise EOSProblem(
-            status=404, title="Electricity price prediction failed", detail=str(e)
-        ) from e
-    return elecprice_array.tolist()
+            status=503,
+            title="Electricity price prediction failed",
+            detail=(
+                "EOS has no electricity price for today and tomorrow. "
+                "Check the electricity price configuration and the EOS log."
+            ),
+        )
+    return elecprice_list
 
 
 # Measurement key of the energy meter readings made from the data of `/gesamtlast`
@@ -2729,7 +3223,7 @@ async def fastapi_optimize_config(
             detail=f"{exc} Use /v1/energy-management/run.",
         ) from exc
     except ValueError as exc:
-        raise EOSProblem(status=503, title="Optimization failed", detail=str(exc)) from exc
+        raise _planning_error(exc, status=503, title="Optimization failed") from exc
     if not responses:
         raise EOSProblem(
             status=503,
@@ -2804,8 +3298,13 @@ def get_pdf(request: Request) -> Response:
 
 
 @app.get("/site-map", include_in_schema=False)
-def site_map() -> RedirectResponse:
-    return RedirectResponse(url="/docs")
+def site_map(request: Request) -> RedirectResponse:
+    return RedirectResponse(url=_docs_url(request))
+
+
+def _docs_url(request: Request) -> str:
+    """Path of the API documentation, including the path prefix of a reverse proxy."""
+    return f"{request.scope.get('root_path', '')}/docs"
 
 
 # Keep the redirect last to handle all requests that are not taken by the Rest API.
@@ -2932,6 +3431,7 @@ def _eosdash_unknown_page(request: Request, status_code: int) -> HTMLResponse:
             "address of EOSdash."
         ),
         error_details="Untrusted request host",
+        docs_url=_docs_url(request),
     )
     return HTMLResponse(content=error_page, status_code=status_code)
 
@@ -2950,6 +3450,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
             error_details="Unknown URL",
             link_url=f"{base_url}/",
             link_label="Open EOSdash",
+            docs_url=_docs_url(request),
         )
         return HTMLResponse(content=error_page, status_code=404)
 
@@ -2964,7 +3465,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
         return RedirectResponse(url=url, status_code=303)
 
     # Redirect the root URL to the site map
-    return RedirectResponse(url="/docs", status_code=303)
+    return RedirectResponse(url=_docs_url(request), status_code=303)
 
 
 def setup_eos_config(config_eos: ConfigEOS) -> None:
@@ -3010,10 +3511,18 @@ def run_eos() -> None:
     Returns:
         None
     """
+    logging_until_configured()
+    # Before the configuration is created and before root privileges are dropped
+    provided_names = load_secret_files() + load_addon_options()
     # get_config(init=True) creates the configuration, includes also ARGV args.
     # This should not be done before nor later
     config_eos = get_config(init=True)
     setup_eos_config(config_eos)
+    config_eos.log_overridden_file_secrets()
+    config_eos.log_unknown_environment(provided_names)
+    _, unknown_arguments = cli_parse_args()
+    if unknown_arguments:
+        logger.warning(f"Unknown command line arguments ignored: {' '.join(unknown_arguments)}")
     if config_eos.server.port is None:  # make mypy happy
         raise RuntimeError("server.port is None despite default setup")
 
@@ -3034,11 +3543,7 @@ def run_eos() -> None:
 
     # Normalize log_level to uvicorn log level
     VALID_UVICORN_LEVELS = {"critical", "error", "warning", "info", "debug", "trace"}
-    uv_log_level: Optional[str] = config_eos.logging.console_level
-    if uv_log_level is None:
-        uv_log_level = "critical"  # effectively disables logging
-    else:
-        uv_log_level = uv_log_level.lower()
+    uv_log_level = effective_console_level(config_eos).lower()
     if uv_log_level == "none":
         uv_log_level = "critical"  # effectively disables logging
     elif uv_log_level not in VALID_UVICORN_LEVELS:
@@ -3050,6 +3555,8 @@ def run_eos() -> None:
             f"EOSdash will be available at {config_eos.server.eosdash_host}:{config_eos.server.eosdash_port}"
         )
 
+    end_main_process_on_stop()
+
     try:
         # Let uvicorn run the fastAPI app
         uvicorn.run(
@@ -3057,10 +3564,13 @@ def run_eos() -> None:
             host=str(config_eos.server.host),
             port=config_eos.server.port,
             log_level=uv_log_level,
+            log_config=uvicorn_log_config(uv_log_level),
             access_log=True,  # Fix server access logging to True
             reload=bool(config_eos.server.reload),
             proxy_headers=True,
             forwarded_allow_ips="*",
+            # Do not wait for a running optimization without end: the state is saved afterwards.
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         )
     except Exception as e:
         logger.exception("Failed to start uvicorn server.")

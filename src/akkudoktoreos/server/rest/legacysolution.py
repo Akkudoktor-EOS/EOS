@@ -7,6 +7,7 @@ from weakref import ReferenceType, ref
 
 from pydantic import Field, computed_field
 
+from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.server.rest.optimizecompatmodels import (
     ConfigOptimizationResponse,
@@ -54,7 +55,7 @@ class Genetic0Parameters(PydanticBaseModel):
         return self.ev
 
 
-class LegacyRepresentationError(ValueError):
+class LegacyRepresentationError(PlanningRejection):
     """A valid plan cannot be expressed truthfully by an older client."""
 
 

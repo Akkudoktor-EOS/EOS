@@ -81,7 +81,7 @@ class TestServerMarker:
 
         A plain run checks all server tests this way. In a CI shard the session holds only
         the modules of that shard, and with working marking none of their server tests is
-        selected; the test-count job checks the marking for the CI split.
+        selected; the test-checks job checks the marking for the CI split.
         """
         for item in request.session.items:
             if "xprocess" in getattr(item, "fixturenames", ()):

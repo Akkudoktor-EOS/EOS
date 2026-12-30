@@ -4,7 +4,7 @@ import asyncio
 import http.client
 import threading
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pandas as pd
@@ -16,11 +16,14 @@ import akkudoktoreos.adapter.homeassistant as homeassistant_module
 import akkudoktoreos.config.config as config_module
 import akkudoktoreos.measurement.measurement as measurement_module
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.adapter.nodered import NodeREDAdapter
 from akkudoktoreos.core.coreabc import get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
 from akkudoktoreos.core.emplan import FRBCInstruction
 from akkudoktoreos.core.ems import EnergyManagementStage
+from akkudoktoreos.measurement.measurement import Measurement
+from akkudoktoreos.server import eos
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
@@ -56,6 +59,7 @@ class _Adapter:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _read_energy_meters = HomeAssistantAdapter._read_energy_meters
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
+    _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
@@ -70,8 +74,10 @@ class _Adapter:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = get_entity_state
+        self.get_entity_state_and_unit = lambda entity_id: (get_entity_state(entity_id), None)
         self.update_datetime = None
         self._legacy_device_measurement_key_warning_emitted = False
+        self._known_solution_keys: set[str] = set()
 
 
 def _configure(config_eos, **homeassistant):
@@ -528,6 +534,59 @@ class TestNodeREDRequests:
         assert adapter.update_datetime is not None
 
 
+class TestMQTTBroker:
+    @pytest.fixture
+    def adapter(self, config_eos):
+        config_eos.set_nested_value("adapter/provider", ["MQTT"])
+        config_eos.adapter.mqtt.host = None
+        adapter = MQTTAdapter()
+        adapter._publisher = None  # the provider is a singleton
+        saved = adapter.__dict__.get("ems")
+        ems = Mock()
+        ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
+        object.__setattr__(adapter, "ems", ems)
+        yield adapter
+        adapter._publisher = None
+        adapter._published_solution_keys = set()
+        adapter._unconfirmed = []
+        if saved is None:
+            adapter.__dict__.pop("ems", None)
+        else:
+            object.__setattr__(adapter, "ems", saved)
+
+    @pytest.mark.asyncio
+    async def test_the_supervisor_is_asked_outside_the_event_loop(self, adapter, monkeypatch):
+        askers: list[int] = []
+
+        def get(*_args, **_kwargs):
+            askers.append(threading.get_ident())
+            raise requests.Timeout("no answer")
+
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(
+            "akkudoktoreos.adapter.mqtt.active_solution_values", lambda _ems: {"costs_amt": 1.0}
+        )
+        monkeypatch.setattr(
+            "akkudoktoreos.adapter.mqtt.active_instruction_states", lambda _ems: {}
+        )
+
+        await adapter.update_data()
+
+        assert len(askers) == 1 and askers[0] != threading.get_ident()
+
+    @pytest.mark.asyncio
+    async def test_the_connection_is_closed_outside_the_event_loop(self, adapter):
+        closers: list[int] = []
+        adapter._publisher = Mock(stop=lambda: closers.append(threading.get_ident()))
+        adapter.config.adapter.provider = ["HomeAssistant"]
+
+        await adapter.update_data()
+
+        assert len(closers) == 1 and closers[0] != threading.get_ident()
+        assert adapter._publisher is None
+
+
 class TestMeasurementFileSave:
     @pytest.fixture
     def measurement(self, config_eos, monkeypatch, tmp_path):
@@ -632,3 +691,39 @@ class TestMeasurementFileSave:
             await first
         assert await second
         assert overlaps == [1, 1]
+
+    @pytest.mark.asyncio
+    async def test_a_stop_does_not_wait_for_a_slow_disk(
+        self,
+        measurement: Measurement,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """EOS goes on after the time limit; the previous file stays intact meanwhile."""
+        release_write = threading.Event()
+        write = measurement_module._write_replacing
+        cache_save = Mock()
+
+        def blocking_write(*args: Any) -> None:
+            release_write.wait(timeout=5)
+            write(*args)
+
+        monkeypatch.setattr(measurement_module, "_write_replacing", blocking_write)
+        monkeypatch.setattr(eos, "get_prediction", lambda: SimpleNamespace(save=AsyncMock()))
+        monkeypatch.setattr(eos, "cache_save", cache_save)
+        monkeypatch.setattr(eos, "SAVE_TIMEOUT_SECONDS", 0.05)
+        path = measurement._measurement_file_path()
+        assert path is not None
+        path.write_text("previous", encoding="utf-8")
+        await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 123.5)
+
+        try:
+            await asyncio.wait_for(asyncio.shield(eos.save_eos_state()), timeout=0.5)
+            cache_save.assert_called_once()
+            assert path.read_text(encoding="utf-8") == "previous"
+        finally:
+            release_write.set()
+        async with measurement._file_save_lock:  # held until the file is written
+            assert "123.5" in path.read_text(encoding="utf-8")
+        assert "The save of the measurements did not end within" in caplog.text
+        assert "Could not save" not in caplog.text

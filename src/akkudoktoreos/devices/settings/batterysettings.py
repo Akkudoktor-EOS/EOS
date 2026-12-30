@@ -108,6 +108,8 @@ from akkudoktoreos.devices.settings.batteryresolution import (
 )
 from akkudoktoreos.devices.settings.batteryresolution import (
     BATTERY_FALLBACK_CAPACITY_WH,
+    BATTERY_GENERIC_MAX_CHARGE_POWER_W,
+    BATTERY_GENERIC_MAX_DISCHARGE_POWER_W,
     BatteryFullCharge,
     BatteryOperatingParameters,
     BatteryOperatingPoint,
@@ -322,6 +324,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     )
     levelized_cost_of_storage_amt_kwh: float = Field(
         default=0.0,
+        ge=0,
+        allow_inf_nan=False,
         json_schema_extra={
             "description": (
                 "Levelized cost of storage (LCOS), the average lifetime cost "
@@ -333,6 +337,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     min_charge_power_w: Optional[float] = Field(
         default=50,
         gt=0,
+        allow_inf_nan=False,
         json_schema_extra={
             "description": (
                 "Minimum charging power [W]. Charge rates below it at the highest charging "
@@ -385,8 +390,13 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "peak_shaving_threshold_w of its instructions. With a grid import limit, the "
                 "plan then expects that the battery, where the operation mode holds it, still "
                 "covers the import above the limit, and that its grid charging is reduced to "
-                "stay within the limit. Without a limit it changes nothing. Stationary "
-                "batteries only."
+                "stay within the limit. With a reserve ('reserve_soc_percentage', 'reserve_mode' "
+                "'window'), the instructions inside the reserve windows carry the grid import "
+                "the plan expects as the threshold (not while the plan charges it from the grid "
+                "or holds a full charge) and hold the battery where the reserve limits the "
+                "planned discharge: the reserve then covers only what the house draws beyond "
+                "the plan. Without a limit and without such a reserve it changes nothing. "
+                "Stationary batteries only."
             ),
             "examples": [False, True],
         },
@@ -901,7 +911,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         Resolves the battery at the reference operating point. Also checks
         that every power limit of the profile adjustment lowers the profile
-        limit; a higher one has no effect.
+        limit (a higher one has no effect), whether the default power limit
+        for a generic profile without own power limits lowers the profile
+        power (only for charging of an electric vehicle, EOS never discharges
+        it), and whether a minimum charging power above the highest charge
+        level leaves none to plan with.
 
         Returns:
             ``(errors, warnings)``: messages naming the battery. No errors means
@@ -927,11 +941,20 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 f"({reference.temperature_degC} degC / {reference.soc_factor * 100.0} % SoC)."
             ], []
         warnings: list[str] = []
-        for name, limit_w, peak_w in (
-            ("max_charge_power_w", self.profile_adjustment.max_charge_power_w, peak_charge_w),
+        is_vehicle = self._fallback_profile == VEHICLE_DEFAULT_PROFILE  # see as_vehicle()
+        for name, limit_w, profile_cap_w, default_w, peak_w in (
+            (
+                "max_charge_power_w",
+                self.profile_adjustment.max_charge_power_w,
+                profile.max_charge_power_w,
+                BATTERY_GENERIC_MAX_CHARGE_POWER_W,
+                peak_charge_w,
+            ),
             (
                 "max_discharge_power_w",
                 self.profile_adjustment.max_discharge_power_w,
+                profile.max_discharge_power_w,
+                BATTERY_GENERIC_MAX_DISCHARGE_POWER_W,
                 peak_discharge_w,
             ),
         ):
@@ -941,6 +964,30 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     f"above the {peak_w} W of battery profile '{self.battery_profile}' and "
                     "has no effect; the profile value applies."
                 )
+            elif (
+                limit_w is None
+                and profile.nominal_capacity_wh is None
+                and profile_cap_w is None
+                and peak_w > default_w
+                and not (is_vehicle and name == "max_discharge_power_w")
+            ):
+                warnings.append(
+                    f"Battery '{self.device_id}': 'profile_adjustment.{name}' is not set; "
+                    f"generic battery profile '{self.battery_profile}' allows {peak_w} W, "
+                    f"but EOS limits it to the default {default_w} W. "
+                    f"Set 'profile_adjustment.{name}' to the power of your installation, "
+                    f"at most {peak_w} W."
+                )
+        # Power and tolerance as in to_storage_params(), which drops the levels below the minimum.
+        power_w = self._storage_power_parameters(reference, profile)["max_charge_power_w"]
+        highest_w = max(self.charge_rates or [1.0]) * power_w
+        least_w = self.min_charge_power_w
+        if least_w is not None and 0.0 < highest_w < least_w - 1e-6:
+            warnings.append(
+                f"Battery '{self.device_id}': 'min_charge_power_w' {least_w} W is above the "
+                f"{highest_w:.1f} W of its highest charge level; it is never charged at a planned "
+                "level, e.g. from the grid."
+            )
         return [], warnings
 
     def _reference_key(self) -> tuple[Any, ...]:
@@ -1135,7 +1182,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "description": (
                 "Maximum time from the start of the optimization until "
                 "'min_soc_percentage' has to be reached [h]. Combined with "
-                "'min_soc_deadline_datetime' the earlier of the two applies."
+                "'min_soc_deadline_datetime' the earlier of the two applies. The time starts "
+                "again with every run: with periodic runs the charging can be put off again and "
+                "again. Use 'min_soc_deadline_datetime' there."
             ),
             "examples": [None, 6.0],
         },
@@ -1305,7 +1354,12 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "this state of charge for the planned consumption and reaches it by each window "
                 "start, charging from the grid in the cheapest slots if needed. The battery may "
                 "still discharge into the reserve down to 'min_soc_percentage' for consumption "
-                "the forecast does not contain. Between 'min_soc_percentage' and "
+                "the forecast does not contain: with 'adapter_supports_peak_shaving' it covers "
+                "the grid import above the planned one from the reserve, otherwise a battery at "
+                "its reserve is allowed to discharge and spends the reserve on the planned "
+                "consumption as well. With 'reserve_mode' 'load_margin' the energy up "
+                "to this state of charge is planned as additional consumption of the windows "
+                "ahead instead. Between 'min_soc_percentage' and "
                 "'max_soc_percentage'; kept within the technical SOC bounds of the battery "
                 "profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value "
                 "instead. None disables the reserve in windows without a value."
@@ -1334,6 +1388,29 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     ]
                 },
             ],
+        },
+    )
+    reserve_mode: Literal["window", "load_margin"] = Field(
+        default="window",
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "How the reserve of a stationary battery is planned (ignored for electric "
+                "vehicles). "
+                "'window': planned discharge stops at the reserve inside the windows, and the "
+                "reserve is reached by each window start. "
+                "'load_margin': the reserve is no state of charge to keep. The energy between "
+                "'min_soc_percentage' and the reserve is added to the load forecast of the "
+                "windows ahead, spread evenly over each window, so the plan charges for it "
+                "before a window where that is cheaper than importing later. The cheap hours "
+                "have to lie before the window start. A window that has begun carries no "
+                "margin: the plan follows the forecast there and keeps no energy back for that "
+                "window, so the battery covers the consumption as it comes, also with "
+                "'adapter_supports_peak_shaving' (no floor, no import threshold of the reserve). "
+                "Ahead of a window the plan (load, grid import, costs, state of charge) includes "
+                "the margin."
+            ),
+            "examples": ["window", "load_margin"],
         },
     )
 
@@ -1466,6 +1543,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         # Must not be empty
         if arr.size == 0:
             raise ValueError("charge_rates must contain at least one value.")
+        if arr.ndim != 1 or not np.isfinite(arr).all():
+            raise ValueError("charge_rates must be a one-dimensional list of finite values.")
 
         # Enforce bounds: 0.0 ≤ x ≤ 1.0
         if (arr < 0.0).any() or (arr > 1.0).any():

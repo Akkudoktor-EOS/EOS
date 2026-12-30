@@ -109,9 +109,9 @@ class PVForecastProvider(PredictionProvider[PVForecastDataRecordT], Generic[PVFo
     async def _drop_off_grid_records(self, date_times: list[DateTime]) -> None:
         """Remove the stored records that a new forecast with another time grid makes obsolete.
 
-        The planning infers the slot length from all stored timestamps, also from those
-        without a value. Records of an earlier forecast between the slots of the new one
-        would make it look incomplete. Measured values stay, only the forecast values of
+        The planning infers the slot length from the distances between the stored values.
+        Records of an earlier forecast between the slots of the new one would make it look
+        incomplete. Measured values stay, only the forecast values of
         their records are removed.
 
         Args:

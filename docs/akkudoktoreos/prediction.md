@@ -55,7 +55,8 @@ from the configuration may be reloaded. To avoid these issues, use the **PUT** e
 data and rely on file/JSON imports only for initial setup.
 :::
 
-The prediction data must be provided in one of the following formats:
+The prediction data must be provided in one of the following formats. The **PUT** endpoint needs the header
+`Content-Type: application/json`.
 
 #### 1. DateTimeData
 
@@ -65,37 +66,73 @@ A dictionary with the following structure:
     {
         "start_datetime": "2024-01-01 00:00:00",
         "interval": "1 hour",
-        "<prediction key>": [value, value, ...],
-        "<prediction key>": [value, value, ...],
+        "<prediction key 1>": [value, value, ...],
+        "<prediction key 2>": [value, value, ...],
         ...
     }
 ```
 
-If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
-management run. If `interval` is not provided EOS defaults to one hour.
+A `start_datetime` without an offset is a local time of the configured location
+(`general.timezone`). If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
+management run. If `interval` is not provided EOS defaults to one hour. `interval` must be
+positive, in whole seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not
+`22.5 seconds`. Data without any known prediction key of the provider are rejected.
+
+Each value is valid until the next stored value, but at most for one hour. A step that is longer
+than the ones before counts as a gap until at least four steps of that length follow each other.
+An import removes the stored values of the same key that its values cover by this rule, but none
+outside the intervals it provides. Values it does not cover stay: one to three hourly values, e.g.,
+replace only the quarter-hour values at the full hour. The import removes all stored values within
+its intervals if the gaps in the forecast do not add up to more time then, e.g. hourly values from a
+quarter past when it provides hourly values from the full hour. A `null` keeps the stored values of
+its interval. An import with a value of the wrong type is rejected and changes nothing.
 
 #### 2. DateTimeDataFrame
 
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a
-`DatetimeIndex`. Use
-[pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
-The column name of the data must be the same as the names of the `prediction key`s.
+The values of one or more `prediction key`s by time:
 
-#### 3. DateTimeSeries
+```json
+{
+  "data": {
+    "2024-01-01T00:00:00+01:00": {
+      "<prediction key 1>": 1,
+      "<prediction key 2>": 10
+    },
+    "2024-01-01T01:00:00+01:00": {
+      "<prediction key 1>": 2,
+      "<prediction key 2>": 20
+    }
+  }
+}
+```
 
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) series with a
-`DatetimeIndex`. Use
-[pandas.Series.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.Series.to_json.html#pandas.Series.to_json).
+Every time needs the same keys. Use `null` for a missing value, it is handled as if the time were
+left out for that key.
+
+To create it from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a `DatetimeIndex`,
+name the columns like the `prediction key`s. If the times have no time zone, add it first with
+[`tz_localize`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.tz_localize.html), e.g.
+`df = df.tz_localize("UTC")` for UTC. Otherwise, EOS reads them as local times of the configured location, and cannot
+tell apart the two passes of the hour that is repeated at the end of daylight saving time.
+
+`date_format="iso"` is required, EOS does not read times in milliseconds:
+
+```python
+body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
+```
+
+The values replace stored ones by the same rule as those of DateTimeData with an `interval` of one hour, also if the
+times are closer together.
 
 ## Adjusted Predictions
 
-Certain prediction keys include an `_adjusted` suffix, such as `load_total_adjusted`. These
-predictions are adjusted by real data from your system's measurements if given to enhance accuracy.
+Some providers adjust their prediction by real data from your system's measurements to enhance
+accuracy.
 
-For example, the load prediction provider `LoadAkkudoktor` takes generic load data assembled by
-Akkudoktor.net, maps that to the yearly energy consumption given in the configuration option
-`loadakkudoktor_year_energy`, and finally adjusts the predicted load by the `loads`
-of your system.
+For example, the load prediction provider `LoadAkkudoktorAdjusted` takes generic load data assembled
+by Akkudoktor.net, maps that to the yearly energy consumption given in the configuration option
+`loadakkudoktor.loadakkudoktor_year_energy_kwh`, and finally adjusts the predicted load by the
+measured load of your system.
 
 ## Prediction Updates
 
@@ -185,7 +222,7 @@ Configuration options:
     surcharge on consumed energy, given as a percentage of the amount already charged,
     accumulating surcharges such as VAT into a single percentage (%).
   - `elecfeefixed.feedin_amt_kwh.windows`: Time windows defining the total fixed per-kWh fee
-    or credit for feed-in energy, accumulating fees such as network charge and metering fee
+    for feed-in energy, accumulating fees such as network charge and metering fee
     into a single amount (amount/kWh).
   - `elecfeefixed.feedin_percent_amt.windows`: Time windows defining the total fixed
     deduction on feed-in energy, given as a percentage of the raw feed-in price (spot price),
@@ -259,8 +296,11 @@ Configuration options:
 
     - `ElecPriceAkkudoktor`: Retrieves from Akkudoktor.net.
     - `ElecPriceEnergyCharts`: Retrieves from Energy-Charts.info.
-    - `ElecPriceFixed`: Caluclates from configured time window prices.
+    - `ElecPriceFixed`: Calculates from configured time window prices.
     - `ElecPriceImport`: Imports from a file or JSON string or by endpoint data provision.
+    - `ElecPriceResidualLoad`: Retrieves from SMARD and extends by a residual-load forecast.
+    - `ElecPriceSMARD`: Retrieves from SMARD.
+    - `ElecPriceTibber`: Retrieves the end-customer price from Tibber.
 
   - `elecpricefixed.elecprice_marketprice_amt_kwh.windows`: The time windows with associated
     electricity prices.
@@ -306,7 +346,9 @@ For the most accurate forecasts, it is recommended to set the `historic_hours` p
 ### ElecPriceFixed Provider
 
 The `ElecPriceFixed` provider calculates the day-ahead electricity market prices from the configuration
-of electricity price time windows set up by the user.
+of electricity price time windows set up by the user. The windows have to cover the whole day: a slot
+without a window has the price 0, and EOS logs a warning. Define the end of a window by `end_time`
+rather than by `duration`, see [Duration and clock changes](configtimewindow-clock-change).
 
 Fees are applied if given by the `ElecFee` prediction.
 
@@ -384,8 +426,9 @@ Target hours at or above the threshold still use the offset from all available D
 Anchoring requires at least 20 known D+1 hours in total. The normal-hours offset additionally
 requires at least six normal hours, otherwise it is zero.
 
-The provider keeps the existing SMARD and weather files and can reuse the existing
-`stage_a_YYYY-MM.joblib` monthly fits. The Stage A training and its inputs are unchanged.
+The provider keeps its existing SMARD and weather files. It reuses monthly Stage A fits from
+the current scikit-learn version and retrains when only an older fit is available. The Stage A
+training and its inputs are unchanged.
 The worker rebuilds the error history in `error_records_<basis>.json` using completed
 past issues and starts a fresh `calibration_raw_<basis>.json` archive. The point forecast
 can run while the worker builds the history. Quantiles become available when there are
@@ -439,6 +482,7 @@ Configuration options:
 
     - `FeedInTariffAkkudoktor`: Retrieves raw day-ahead market prices from the public
       Akkudoktor API.
+    - `FeedInTariffDvhubOnline`: Retrieves published day-ahead prices from dvhub.online.
     - `FeedInTariffEnergyCharts`: Retrieves Energy-Charts day-ahead market prices and extends
       them to the configured prediction horizon when necessary.
       With `feedintariff.direct_marketing_enabled` and an `ElecPriceAkkudoktor`,
@@ -447,6 +491,7 @@ Configuration options:
       purchase and feed-in forecasts do not diverge.
     - `FeedInTariffFixed`: Provides fixed feed in tariff values.
     - `FeedInTariffImport`: Imports from a file or JSON string or by endpoint data provision.
+    - `FeedInTariffSMARD`: Retrieves German/Luxembourg day-ahead prices from SMARD.
     - `FeedInTariffTibber`: Retrieves Tibber's native quarter-hour energy-price component.
 
   - `energycharts.bidding_zone`: Bidding zone Energy Charts shall provide feed-in tariff for.
@@ -524,9 +569,9 @@ zone. The native Energy-Charts resolution, including quarter-hour data, is retai
 Energy-Charts usually supplies prices only for the published day-ahead period. If that data does
 not cover the complete configured prediction horizon, the provider extends it as follows:
 
-- With more than 800 hours of history, an ETS (Holt-Winters exponential smoothing) forecast with
+- With at least 336 hours (two weeks) of history, an ETS (Holt-Winters exponential smoothing) forecast with
   weekly seasonality is used.
-- With more than 168 hours of history, an ETS forecast with daily seasonality is used.
+- With at least 48 hours of history, an ETS forecast with daily seasonality is used.
 - With less history, the median of the available values is used as a constant fallback.
 
 The seasonal periods are adjusted to the source resolution. For example, quarter-hour data uses
@@ -633,20 +678,21 @@ Configuration options:
   - `provider`: Load provider id of provider to be used.
 
     - `LoadAkkudoktor`: Retrieves from local database.
+    - `LoadAkkudoktorAdjusted`: Same, adjusted by the measured load.
     - `LoadVrm`: Retrieves data from the Victron Remeote Management (VRM) API by Victron Energy.
     - `LoadImport`: Imports from a file or JSON string or by endpoint data provision.
 
   - `loadakkudoktor.loadakkudoktor_year_energy_kwh`: Yearly energy consumption (kWh).
-  - `vrm.load_vrm_token`: API token.
-  - `vrm.load_vrm_idsite`: load_vrm_idsite.
-  - `loadimport.loadimport_file_path`: Path to the file to import load forecast data from.
-  - `loadimport.loadimport_json`: JSON string, dictionary of load forecast value lists.
+  - `vrm.token`: API token.
+  - `vrm.site_id`: VRM installation ID.
+  - `loadimport.import_file_path`: Path to the file to import load forecast data from.
+  - `loadimport.import_json`: JSON string, dictionary of load forecast value lists.
 
 ### LoadAkkudoktor Provider
 
 The `LoadAkkudoktor` provider retrieves generic load data from the local database and scales
 it to match the annual energy consumption specified in the
-`LoadAkkudoktor.loadakkudoktor_year_energy` configuration option.
+`loadakkudoktor.loadakkudoktor_year_energy_kwh` configuration option.
 
 Prediction keys:
 
@@ -658,7 +704,7 @@ Prediction keys:
 
 The `LoadAkkudoktorAdjusted` provider retrieves generic load data from the local database and scales
 it to match the annual energy consumption specified in the
-`LoadAkkudoktor.loadakkudoktor_year_energy` configuration option. In addition, the provider refines
+`loadakkudoktor.loadakkudoktor_year_energy_kwh` configuration option. In addition, the provider refines
 the forecast by incorporating available measured load data, ensuring a more realistic and
 site-specific consumption profile. It compares the last 7 days that every configured load meter
 reports; if a load meter has no readings or stopped reporting more than 7 days ago, the forecast
@@ -700,7 +746,7 @@ The prediction key for the load forecast data is:
 The `LoadImport` provider is designed to import load forecast data from:
 
 - A file or a JSON string (primarily for initialization). The data source can be given in the
-  `loadimport_file_path` or `loadimport_json` configuration option.
+  `import_file_path` or `import_json` configuration option.
 - The **PUT** `/v1/prediction/import/LoadImport` endpoint (recommended for dynamic updates).
 
 The prediction key for the load forecast data is:
@@ -726,8 +772,8 @@ data and rely on file/JSON imports only for initial setup.
 
 Prediction keys:
 
-- `pvforecast_ac_power`: Total DC power (W).
-- `pvforecast_dc_power`: Total AC power (W).
+- `pvforecast_ac_power`: Total AC power (W).
+- `pvforecast_dc_power`: Total DC power (W).
 
 Configuration options:
 
@@ -912,35 +958,35 @@ Example:
 {
   "general": {
     "latitude": 50.1234,
-    "longitude": 9.7654,
+    "longitude": 9.7654
   },
   "pvforecast": {
     "provider": "PVForecastAkkudoktor",
     "planes": [
       {
         "peakpower": 5.0,
-        "surface_azimuth": -10,
+        "surface_azimuth": 170,
         "surface_tilt": 7,
         "userhorizon": [20, 27, 22, 20],
         "inverter_paco": 10000
       },
       {
         "peakpower": 4.8,
-        "surface_azimuth": -90,
+        "surface_azimuth": 90,
         "surface_tilt": 7,
         "userhorizon": [30, 30, 30, 50],
         "inverter_paco": 10000
       },
       {
         "peakpower": 1.4,
-        "surface_azimuth": -40,
+        "surface_azimuth": 140,
         "surface_tilt": 60,
         "userhorizon": [60, 30, 0, 30],
         "inverter_paco": 2000
       },
       {
         "peakpower": 1.6,
-        "surface_azimuth": 5,
+        "surface_azimuth": 185,
         "surface_tilt": 45,
         "userhorizon": [45, 25, 30, 60],
         "inverter_paco": 1400
@@ -988,7 +1034,8 @@ The local backend needs no extra settings. Its common options are:
 
 Configure `general.latitude`, `general.longitude` and `pvforecast.planes` as
 usual. The local PVWatts model uses plane peak power, tilt, azimuth, horizon,
-tracking, mounting, losses and inverter power. It does not use the CEC module
+tracking, mounting, losses and inverter power. It limits every plane to its own
+`inverter_paco`, also if several planes share an inverter. It does not use the CEC module
 and inverter names required by `PVForecastPVLib`; that provider remains a
 separate option backed by the selected weather provider.
 
@@ -1016,7 +1063,13 @@ boundaries. With several PV meters only the period all of them report is fitted,
 intervals a meter does not fully cover (a reset, or a gap longer than
 `measurement.emr_max_gap_seconds` or the channel's `max_gap_seconds`, see the meter gaps
 in the measurement documentation) are skipped.
-Probable outage or curtailment days are excluded by default. Without sufficient
+Intervals for which Open-Meteo lacks irradiance data are skipped too, here and in the
+snow feedback below. Gaps of up to an hour are interpolated and stay in use.
+On a forecast day with such a longer gap, the known hours are corrected with the factors of their
+azimuth only, because the energy of the whole day is not known.
+Probable outage or curtailment days are excluded by default, also if such a gap leaves only
+a few known hours of the day. The known hours are compared with the same hours of the complete
+healthy days. Without sufficient
 usable measurements the uncalibrated physical model is used.
 
 ##### Snow on the modules
@@ -1054,7 +1107,8 @@ of the past hours:
 
 Intervals with possible snow are excluded from the calibration fit, so snow is
 never learned as a permanent model loss. Meter jumps larger than the plant can
-produce are ignored.
+produce are ignored. For hours without irradiance data the snow model assumes the mean
+irradiance of the other days at the same time of day, or darkness if none is known.
 
 ```json
 {
@@ -1098,6 +1152,7 @@ the VRM-Installations-ID (site_id).
                 "token": "dummy-token",
                 "site_id": 12345
             }
+        }
     }
 ```
 
@@ -1143,7 +1198,13 @@ and AC output as a factor of `1 - loss / 100`, with the same semantics as
 Module and inverter models are selected from the CEC database by name or by
 their nominal power rating. AkkudoktorEOS automatically generates and caches
 the required CEC databases on first use by combining the current SAM database,
-legacy PVLib entries, and the additional EMHASS models.
+legacy PVLib entries, and the additional EMHASS models. It generates them again on
+the next use after an update that changes one of these sources, so new models become
+available. If that fails, e.g. because the data folder is read-only, EOS logs a warning
+and keeps using the existing databases.
+
+The forecast ends with the weather data. If they do not cover the prediction horizon, EOS logs a
+warning, and the time behind them has no PV forecast.
 
 The following prediction keys are provided:
 

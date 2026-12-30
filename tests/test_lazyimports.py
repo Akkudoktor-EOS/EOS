@@ -60,13 +60,14 @@ def _loaded_modules(tmp_path: Path, extra_env: dict[str, str]) -> list[str]:
         }
     )
     env.update(extra_env)
+    env["PYTHONIOENCODING"] = "utf-8"
     (tmp_path / "EOS.config.json").write_text("{}", encoding="utf8")
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", PROBE.format(modules=LAZY_MODULES)],
         cwd=tmp_path,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=120,
         check=False,
     )
@@ -80,6 +81,29 @@ def _loaded_modules(tmp_path: Path, extra_env: dict[str, str]) -> list[str]:
 def test_server_start_does_not_import_heavy_optional_modules(tmp_path: Path):
     loaded = _loaded_modules(tmp_path, {"EOS_GENERAL__TIMEZONE_OVERRIDE": "Europe/Berlin"})
     assert loaded == []
+
+
+def test_ems_import_does_not_load_optimizer_dependencies() -> None:
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+
+import akkudoktoreos.core.ems
+
+modules = ("numba", "scipy", "akkudoktoreos.optimization.request")
+loaded = sorted(name for name in modules if name in sys.modules)
+assert not loaded, loaded
+""",
+        ],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-4000:]
 
 
 def test_timezone_lookup_still_used_without_override(tmp_path: Path):

@@ -1,17 +1,117 @@
 """Tests for the shared EOSdash components."""
 
+import json
+from collections.abc import Callable
+
 import pytest
+from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
+from monsterui.franken import Card, Grid
 
 from akkudoktoreos.server.dash.components import (
     STATUS_TONES,
+    ConfigCard,
+    DashboardFooter,
+    DashboardTabs,
     Error,
     Info,
+    JsonView,
     Success,
     UpdateError,
+    make_config_update_list_form,
+    make_config_update_map_form,
     make_config_update_time_windows_windows_form,
+    make_config_update_value_form,
 )
 from akkudoktoreos.server.dash.translation import LANGUAGE
+
+
+class TestConfigUpdateValueForm:
+    """The form selects exactly one option, including when there is no match."""
+
+    @pytest.mark.parametrize(
+        ("value", "selected"),
+        [
+            ('"OpenMeteo"', "OpenMeteo"),
+            ("OpenMeteo", "OpenMeteo"),
+            ("UnknownProvider", ""),
+            ("null", "None"),
+        ],
+    )
+    def test_selected_option(self, value: str, selected: str) -> None:
+        form = make_config_update_value_form(["BrightSky", "OpenMeteo", "None"])
+        page = BeautifulSoup(to_xml(form("weather.provider", value)), "html.parser")
+        options = page.select("option[selected]")
+        assert [option["value"] for option in options] == [selected]
+        assert options[0].has_attr("disabled") == (selected == "")
+
+    def test_literal_null_option(self) -> None:
+        form = make_config_update_value_form(["loadforecast_power_w", "None", "null"])
+        page = BeautifulSoup(to_xml(form("load.example", "null")), "html.parser")
+        assert [option["value"] for option in page.select("option[selected]")] == ["null"]
+
+
+class TestConfigCard:
+    """The card of a configuration value whose last edit EOS rejected."""
+
+    @pytest.mark.parametrize("rejected", ["foo", '["foo"]'])
+    @pytest.mark.parametrize(
+        ("form", "value"),
+        [
+            (make_config_update_list_form(["A", "B"]), '["A"]'),
+            (make_config_update_map_form(), '{"a": "A"}'),
+            (make_config_update_time_windows_windows_form(), '[{"start_time": "08:00"}]'),
+        ],
+        ids=["list", "map", "time_windows"],
+    )
+    def test_rejected_edit_keeps_the_current_value_in_the_editor(
+        self, form: Callable[[str, str], Grid], value: str, rejected: str
+    ) -> None:
+        """The editor builds on the current value. The text field keeps the rejected input."""
+        card = ConfigCard(
+            config_name="test.setting",
+            config_type="test",
+            read_only="rw",
+            value=value,
+            default="null",
+            description="",
+            deprecated=None,
+            scope=None,
+            update_error="Can not set test.setting",
+            update_value=rejected,
+            update_open=True,
+            update_form_factory=form,
+        )
+        page = BeautifulSoup(to_xml(card), "html.parser")
+        editor_buttons = page.select("button[hx-vals*='shown:']")
+        assert editor_buttons
+        assert all(f"shown: {json.dumps(value)}" in str(b["hx-vals"]) for b in editor_buttons)
+        field = page.select_one("#test-setting-update-form input[type='text']")
+        assert field is not None
+        assert field["value"] == rejected
+
+
+class TestJsonView:
+    @pytest.mark.parametrize(
+        ("data", "highlighted"),
+        [
+            (None, False),
+            (0.5, False),
+            ("x" * 80, False),
+            ("x" * 81, True),
+            ([], False),
+            ([0], True),
+            ({"a": None}, True),
+        ],
+    )
+    def test_only_structured_data_and_long_text_is_highlighted(
+        self, data: object, highlighted: bool
+    ) -> None:
+        """Hundreds of simple values on the Config page must not cost highlighting time."""
+        code = BeautifulSoup(to_xml(JsonView(data)), "html.parser").select_one("pre code")
+        assert code is not None
+        assert code["class"] == (["language-json"] if highlighted else ["nohighlight"])
+        assert json.loads(code.text) == data
 
 
 class TestTimeWindowLanguage:
@@ -37,6 +137,22 @@ class TestTimeWindowLanguage:
         finally:
             LANGUAGE.reset(token)
         assert f"08:00  ·  +1 hour  {word} 09:00" in html
+
+
+class TestDashboardTabsAndFooter:
+    """The menu tabs and the footer are on every page. They send no value of the Config page."""
+
+    @pytest.mark.parametrize(
+        "component",
+        [
+            pytest.param(lambda: DashboardTabs({"Config": "/eosdash/configuration"}), id="tabs"),
+            pytest.param(lambda: DashboardFooter("EOS", path="/eosdash/footer"), id="footer"),
+        ],
+    )
+    def test_includes_no_search_box(self, component: Callable[[], Card]) -> None:
+        page = BeautifulSoup(to_xml(component()), "html.parser")
+        includes = [element["hx-include"] for element in page.select("[hx-include]")]
+        assert all("config-search" not in include for include in includes)
 
 
 class TestStatusMessages:

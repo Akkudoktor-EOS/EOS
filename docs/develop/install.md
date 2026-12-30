@@ -31,10 +31,18 @@ the virtual CPU model must expose it. ARM64 is not affected. See
 
 ### For Source / Release Installation (M1/M2)
 
-- Python 3.11+
+- Python 3.13.5 or later. Debian 13's system Python meets this requirement. To install the latest
+  Python 3.13 release with uv, run `uv python install 3.13`.
 - uv (recommended)
 - Git (only for source)
 - Tar/Zip (for release package)
+
+To use Debian's system Python with the uv commands below, run
+`export UV_PYTHON=/usr/bin/python3` in the same shell before installing or starting EOS. The export
+only lasts for that shell. If you start EOS with `uv run` from a new shell, a service, or a
+scheduled job, set `UV_PYTHON` there as well, for example `Environment=UV_PYTHON=/usr/bin/python3`
+in the systemd service unit. A service that starts the virtual environment's Python directly, for
+example `ExecStart=/path/to/EOS/.venv/bin/python -m akkudoktoreos.server.eos`, does not need it.
 
 ### For Docker Installation (M3/M4)
 
@@ -154,13 +162,14 @@ stage of the installation provide appropriate IP addresses on startup.
 
      .. code-block:: powershell
 
-        uv run python -m akkudoktoreos.server.eos --host 0.0.0.0 --eosdash-host 0.0.0.0
+        $env:EOS_SERVER__EOSDASH_HOST = "0.0.0.0"
+        uv run python -m akkudoktoreos.server.eos --host 0.0.0.0
 
   .. tab:: Linux
 
      .. code-block:: bash
 
-        uv run python -m akkudoktoreos.server.eos --host 0.0.0.0 --eosdash-host 0.0.0.0
+        EOS_SERVER__EOSDASH_HOST=0.0.0.0 uv run python -m akkudoktoreos.server.eos --host 0.0.0.0
 
 ```
 <!-- pyml enable line-length -->
@@ -206,15 +215,28 @@ This method is recommended for easy deployment and containerized environments.
 ### 1) Pull the Docker Image (M3)
 
 ```bash
-docker pull akkudoktor/eos:latest
+docker pull akkudoktor/eos:0.4.2
 ```
 
-`latest` follows the `main` branch, so it is the current development state. For a release,
-pull its version tag. Release tags have no leading `v`, e.g. `0.4.1`:
+`main` follows the `main` branch, so it is the current
+development state. To stay on a certain release, pull its version tag. Release tags have no leading
+`v`, e.g. `0.4.1`:
 
 ```bash
 docker pull akkudoktor/eos:<version>
 ```
+
+% At the first stable release after 0.4.2, remove this note and restore :latest in the pull and
+% run examples. Update the Quick Start and Docker update guide at the same time.
+(docker-latest-note)=
+
+:::{admonition} Note
+:class: note
+`latest` will track the newest stable version starting with the first stable release after 0.4.2. Until then it is
+an old development state that gets no updates. For a new installation, use `0.4.2` instead. If
+you already run `latest`, use `main` until then: `0.4.2` is older and drops settings that were added
+since.
+:::
 
 ### 2) Run the Container (M3)
 
@@ -223,6 +245,9 @@ docker pull akkudoktor/eos:<version>
 ```bash
 docker run -d \
   --name akkudoktoreos \
+  --restart unless-stopped \
+  --stop-timeout 60 \
+  -v eos-data:/data \
   -p 8503:8503 \
   -p 8504:8504 \
   -e OPENBLAS_NUM_THREADS=1 \
@@ -235,8 +260,15 @@ docker run -d \
   --ulimit nproc=65535:65535 \
   --ulimit nofile=65535:65535 \
   --security-opt seccomp=unconfined \
-  akkudoktor/eos:latest
+  akkudoktor/eos:0.4.2
 ```
+
+`-v eos-data:/data` keeps the configuration and the measurements in the named volume `eos-data`. Without
+it, Docker creates a new, empty volume for every new container, and an update loses all data. If your
+container runs without it, see [Updating Docker Installation (M3)](update-page) before you remove it.
+
+For discovery of EOS via mDNS on Linux, use `--network host` instead of the port mappings, see
+[Docker with the host network](#network-discovery-docker-host).
 
 ### 3) Verify the Container is Running (M3)
 
@@ -272,7 +304,8 @@ You may use either method M1 or method M2 to get the source code.
 
      .. code-block:: powershell
 
-        docker compose up --build
+        docker compose build
+        .\docker-compose.ps1
 
   .. tab:: Linux
 
@@ -281,6 +314,13 @@ You may use either method M1 or method M2 to get the source code.
         docker compose up --build
 
 ```
+
+On Windows, `docker-compose.ps1` sets the data directory of the host and starts the container in the
+background.
+
+`docker-compose.yaml` runs EOS in a bridge network with port mapping. For discovery of EOS via
+mDNS on Linux, add the host network override `docker-compose.host.yaml`, see
+[Docker with the host network](#network-discovery-docker-host).
 
 ### 3) Verify the Container is Running (M4)
 
@@ -346,7 +386,7 @@ Config
 
 ### 6) Access EOSdash through an external reverse proxy (M5)
 
-Home Assistant Ingress needs no further setup. An external reverse proxy needs two
+Home Assistant Ingress needs no further setup. An external reverse proxy needs these
 settings, because EOSdash runs on its own port:
 
 1. Map the optional add-on port `8504` in:
@@ -362,6 +402,14 @@ settings, because EOSdash runs on its own port:
    `https://eos.example.com:8504`. EOS redirects to that address instead of guessing one
    from the request. Without it, EOS only redirects to hosts it knows, such as
    `localhost` or its own IP address, and answers with an error page otherwise.
+
+3. If browsers reach EOS by another address than EOSdash, also set `server.eos_public_url`, for
+   example to `https://eos.example.com`. The footer of EOSdash then links to that address. See
+   "Link from EOSdash to EOS" in the [server API documentation](../akkudoktoreos/serverapi.md).
+
+4. Let the proxy pass on the host the browser requested, for example with
+   `proxy_set_header Host $http_host;` in nginx. Otherwise EOSdash may refuse changes, see
+   "Address of changes" in the [server API documentation](../akkudoktoreos/serverapi.md).
 
 ## NumPy X86_V2 startup error
 
@@ -433,12 +481,7 @@ docker rm -f akkudoktoreos
 
 ### Update to latest version
 
-```bash
-docker pull Akkudoktor-EOS/EOS:latest
-docker stop akkudoktoreos
-docker rm akkudoktoreos
-# Then run the container again with the run command
-```
+Follow [Updating Docker Installation (M3)](update-page) to choose the image tag and reuse your data volume.
 
 ### Solve docker DNS not working
 

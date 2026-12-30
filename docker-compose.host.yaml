@@ -1,0 +1,21 @@
+---
+# Host network override for docker-compose.yaml (opt-in, Linux only)
+# ------------------------------------------------------------------
+# Runs EOS in the network of the host instead of the bridge network, so multicast and
+# broadcast, e.g. the mDNS announcement of EOS, reach the local network:
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.host.yaml up -d
+#
+# EOS then listens directly on the host ports EOS_SERVER__PORT and EOS_SERVER__EOSDASH_PORT
+# of .env; there is no port mapping, and the ports must be free on the host. Other containers
+# can no longer reach EOS by the service name "eos". Docker Desktop on macOS and Windows runs
+# containers in a virtual machine, so multicast does not reach the local network there.
+# See docs/akkudoktoreos/integration.md, "Network Discovery (mDNS)".
+services:
+  eos:
+    network_mode: "host"
+    # The host network has no port mapping: drop the ports of docker-compose.yaml.
+    ports: !reset []
+    environment:
+      - EOS_SERVER__PORT=${EOS_SERVER__PORT:-8503}
+      - EOS_SERVER__EOSDASH_PORT=${EOS_SERVER__EOSDASH_PORT:-8504}

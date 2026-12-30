@@ -249,3 +249,26 @@ def test_http_reads_database_and_stores_only_explicit_estimate(database_case):
     assert response.status_code == 422
     assert response.json()["title"] == "Battery capacity estimation failed"
     assert battery.capacity_estimate is previous
+
+
+def test_a_reading_removed_with_null_does_not_block_the_estimate(database_case):
+    """Without the reading, the gap of one hour is still within ``max_gap_seconds``."""
+    from fastapi.testclient import TestClient
+
+    from akkudoktoreos.server.eos import app
+
+    client = TestClient(app)
+    removed = {(START + timedelta(seconds=1800)).isoformat(): None}
+    series = {"data": removed, "dtype": "float64", "tz": "UTC"}
+    response = client.put("/v1/measurement/series", params={"key": "battery_dc"}, json=series)
+    assert response.status_code == 200, response.text
+    body = {
+        "start": START.isoformat(),
+        "end": (START + timedelta(hours=1)).isoformat(),
+        "start_soc_percentage": 20,
+        "soc_reference": "voltage_current_anchor",
+    }
+    response = client.post("/v1/measurement/battery-capacity/battery", json=body)
+    assert response.status_code == 200, response.text
+    efficiency = database_case.devices.batteries["battery"].effective_charging_efficiency
+    assert response.json()["estimated_capacity_wh"] == pytest.approx(10000 * efficiency)

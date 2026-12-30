@@ -403,6 +403,21 @@ class TestDefaultsAndValidation:
         settings = make_settings(min_charge_power_w=6000.0)
         assert settings.profile_adjustment.max_charge_power_w is None
 
+    @pytest.mark.parametrize("value", [-0.5, float("nan"), float("inf")])
+    def test_storage_cost_must_be_finite_and_not_negative(self, value):
+        """A negative cost would reward every use of the battery."""
+        with pytest.raises(ValidationError, match="levelized_cost_of_storage_amt_kwh"):
+            BatteriesCommonSettings(device_id="bat", levelized_cost_of_storage_amt_kwh=value)
+
+    def test_minimum_charge_power_must_be_finite(self):
+        with pytest.raises(ValidationError, match="min_charge_power_w"):
+            BatteriesCommonSettings(device_id="bat", min_charge_power_w=float("inf"))
+
+    @pytest.mark.parametrize("rates", [[float("nan"), 0.5], [[0.0, 0.5], [0.5, 1.0]], "[nan, 1]"])
+    def test_charge_rates_must_be_a_finite_list(self, rates):
+        with pytest.raises(ValidationError, match="one-dimensional list of finite values"):
+            BatteriesCommonSettings(device_id="bat", charge_rates=rates)
+
 
 class TestJsonSchema:
     """Tests for the schema of configuration fields and computed fields."""
@@ -1868,6 +1883,105 @@ class TestProfileCheck:
     def test_power_limit_below_profile_is_no_warning(self):
         settings = make_settings(capacity_wh=10000, charge_limit_w=2000.0)
         assert settings.check_profile() == ([], [])
+
+    @pytest.mark.parametrize(
+        "charge, discharge, capacity_wh, profile_overrides, settings_overrides, expected_names",
+        [
+            # Generic 20 kWh (1.0 C charge / 0.5 C discharge): both directions capped at 5000 W.
+            (1.0, 0.5, 20000, {}, {}, ("max_charge_power_w", "max_discharge_power_w")),
+            # Explicit limits remove the default cap and the warnings.
+            (
+                1.0,
+                0.5,
+                20000,
+                {},
+                {"charge_limit_w": 10000.0, "discharge_limit_w": 10000.0},
+                (),
+            ),
+            # Generic 10 kWh: 10 kW charge capped at 5 kW, 5 kW discharge stays at 5 kW.
+            (1.0, 0.5, 10000, {}, {}, ("max_charge_power_w",)),
+            # Small battery stays below 5 kW anyway: no warning.
+            (1.0, 0.5, 4000, {}, {}, ()),
+            # Generic EV (no discharging): only charging is capped at 5 kW.
+            (1.0, 0.0, 60000, {}, {}, ("max_charge_power_w",)),
+            # Profile sets its own charge cap: 5 kW default only applies to discharge.
+            (1.0, 0.5, 20000, {"max_charge_power_w": 8000.0}, {}, ("max_discharge_power_w",)),
+            # Model profile (with own nominal capacity) uses no 5 kW default.
+            (1.0, 0.5, 20000, {"nominal_capacity_wh": 20000.0}, {}, ()),
+            # Peak over SoC (8 kW at low SoC) exceeds 5 kW even though 50 % SoC is 4 kW.
+            ([[0.8] * 4 + [0.4] * 6] * 10, 0.4, 10000, {}, {}, ("max_charge_power_w",)),
+        ],
+    )
+    def test_generic_profile_default_power_limit_warning(
+        self,
+        charge,
+        discharge,
+        capacity_wh,
+        profile_overrides,
+        settings_overrides,
+        expected_names,
+        make_profiled_settings,
+    ):
+        overrides = {"nominal_capacity_wh": None, **profile_overrides}
+        profile = make_profile(charge, discharge, **overrides)
+        settings = make_profiled_settings(profile, capacity_wh=capacity_wh, **settings_overrides)
+        errors, warnings = settings.check_profile()
+        assert errors == []
+        assert len(warnings) == len(expected_names)
+        for name, warning in zip(expected_names, warnings):
+            assert "Battery 'battery1'" in warning
+            assert f"profile_adjustment.{name}" in warning
+            assert "5000.0 W" in warning
+            assert "at most " in warning
+
+    def test_generic_profile_warning_caps_advice_at_profile_peak(self, make_profiled_settings):
+        # 6 kWh generic-lfp-like profile (1.0 C charge, 0.5 C discharge): peak charge is 6000.0 W.
+        profile = make_profile(1.0, 0.5, nominal_capacity_wh=None)
+        settings = make_profiled_settings(profile, capacity_wh=6000)
+        errors, warnings = settings.check_profile()
+        assert errors == []
+        assert len(warnings) == 1
+        assert "at most 6000.0 W." in warnings[0]
+
+        # Setting a 10 kW installation power exceeds the profile peak and warns.
+        above = make_profiled_settings(profile, capacity_wh=6000, charge_limit_w=10000.0)
+        errors, warnings = above.check_profile()
+        assert errors == []
+        assert len(warnings) == 1
+        assert "above the 6000.0 W" in warnings[0]
+
+        # Setting the profile peak clears the default-limit warning without an upper-bound warning.
+        capped = make_profiled_settings(profile, capacity_wh=6000, charge_limit_w=6000.0)
+        assert capped.check_profile() == ([], [])
+
+    @pytest.mark.parametrize(
+        "charge_crate, least_w, others, highest_w",
+        [
+            # 0.5 C of 10 kWh = 5 kW charging
+            (0.5, 6000.0, {}, 5000.0),
+            (0.5, 5000.0, {}, None),  # the highest level is the minimum itself
+            (0.5, 3000.0, {"charge_rates": [0.25, 0.5]}, 2500.0),
+            (0.5, 980.0, {"charge_rates": [0.35], "charge_limit_w": 2800.0}, None),  # 979.99...
+            (0.5, 3000.0, {"charge_rates": [0.0]}, None),  # no level to lose
+            # 0.3 C at the reference point of 50 % SoC, but 5 kW up to 20 %
+            ([[0.5] * 4 + [0.3] * 6] * 10, 4000.0, {}, None),
+        ],
+    )
+    def test_minimum_charge_power_above_every_charge_level_is_a_warning(
+        self, charge_crate, least_w, others, highest_w, make_profiled_settings
+    ):
+        settings = make_profiled_settings(
+            make_profile(charge_crate), capacity_wh=10000, min_charge_power_w=least_w, **others
+        )
+        planned = max(storage_params(settings).charge_rates)
+        assert planned == (max(settings.charge_rates) if highest_w is None else 0.0)
+        errors, warnings = settings.check_profile()
+        assert errors == []
+        if highest_w is None:
+            assert warnings == []
+        else:
+            assert len(warnings) == 1
+            assert f"'min_charge_power_w' {least_w} W is above the {highest_w} W" in warnings[0]
 
     def test_no_charging_at_the_reference_point_is_an_error(self, make_profiled_settings):
         """A profile that cannot charge at the reference temperature is a configuration error."""

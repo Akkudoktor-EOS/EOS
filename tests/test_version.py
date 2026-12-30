@@ -3,6 +3,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
@@ -518,12 +519,13 @@ class TestUpdateVersionMain:
         via_symlink: bool,
         old_version: str,
         expected_calls: int,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         """main() regenerates the version date only if a project version file gets a new version."""
         config_file = write_file(tmp_path / "config.yaml", f'version: "{old_version}"\n')
         version_file = tmp_path / "linked-config.yaml" if via_symlink else config_file
         if via_symlink:
-            version_file.symlink_to(config_file)
+            symlink_or_skip(version_file, config_file)
         calls: list[bool] = []
         monkeypatch.setattr(
             update_version, "DEFAULT_VERSION_FILES", [version_file] if is_version_file else []
@@ -535,24 +537,125 @@ class TestUpdateVersionMain:
         assert len(calls) == expected_calls
 
 
-# --- 3️⃣ Test bump_dev_version.py ---
-def test_bump_dev_version_appends_dev(tmp_path):
-    version_file = write_file(tmp_path / "version.py", 'VERSION_BASE = "0.2.0"\n')
+class TestBumpDevVersion:
+    """The version bump command used after a release."""
+
+    @pytest.mark.parametrize(
+        "released, expected",
+        [
+            ("0.2.0", "0.2.1.dev"),
+            ("0.4.9", "0.4.10.dev"),
+            ("0.4.0rc7", "0.4.0rc8.dev"),
+            ("0.2.1.dev", "0.2.1.dev"),
+        ],
+    )
+    def test_bump_dev_version(self, tmp_path: Path, released: str, expected: str) -> None:
+        """The development version carries the number of the next version."""
+        version_file = write_file(tmp_path / "version.py", f'VERSION_BASE = "{released}"\n')
+
+        result = subprocess.run(
+            [sys.executable, str(BUMP_DEV_SCRIPT), str(version_file.resolve())],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        new_version = result.stdout.strip()
+        assert new_version == expected
+
+        content = version_file.read_text()
+        assert f'VERSION_BASE = "{new_version}"' in content
+
+    def test_bump_dev_version_rejects_invalid_input(self, tmp_path: Path) -> None:
+        """An invalid version fails before the script rewrites the version file."""
+        original = 'VERSION_BASE = "0.2.0.dev.dev"\n'
+        version_file = write_file(tmp_path / "version.py", original)
+
+        result = subprocess.run(
+            [sys.executable, str(BUMP_DEV_SCRIPT), str(version_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert result.returncode == 1
+        assert "Invalid version: 0.2.0.dev.dev" in result.stderr
+        assert version_file.read_text() == original
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="The Docker publish job runs on Linux")
+@pytest.mark.parametrize(
+    "ref_type, ref, proposed, published",
+    [
+        ("tag", "v0.4.9", ("0.4.9", "0.4", "latest"), ("0.4.9",)),
+        ("tag", "v0.4.10", ("0.4.10", "0.4", "latest"), ("0.4.10", "0.4")),
+        ("tag", "v0.5.0", ("0.5.0", "0.5", "latest"), ("0.5.0", "0.5", "latest")),
+        ("tag", "v0.6.0rc1", ("0.6.0rc1",), ("0.6.0rc1",)),
+        ("branch", "main", ("main",), ("main",)),
+        ("tag", "v0.4.9+rebuild", ("0.4.9", "0.4", "latest"), ()),
+    ],
+)
+def test_docker_publish_tags(
+    tmp_path: Path,
+    ref_type: str,
+    ref: str,
+    proposed: tuple[str, ...],
+    published: tuple[str, ...],
+) -> None:
+    """Run the manifest step with simulated Git and Docker commands."""
+    workflow = DIR_PROJECT_ROOT / ".github" / "workflows" / "docker-build.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["merge"]["steps"]
+    publish = next(step["run"] for step in steps if step["name"] == "Create manifest list and push")
+    dockerhub = "akkudoktor/eos"
+    ghcr = "ghcr.io/akkudoktor-eos/eos"
+    repositories = (dockerhub, ghcr)
+    digest = "a" * 64
+    git_versions = ("0.4.9", "0.5.0", "0.4.10", "0.6.0rc1", "0.5.01")
+    digests_dir = tmp_path / "digests"
+    digests_dir.mkdir()
+    (digests_dir / digest).touch()
+    env = {
+        **os.environ,
+        "GITHUB_REF_TYPE": ref_type,
+        "GITHUB_REF_NAME": ref,
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "Akkudoktor-EOS/EOS",
+        "DOCKERHUB_REPO": dockerhub,
+        "GHCR_REPO": ghcr,
+        "IMAGE_TAGS": "\n".join(
+            f"{repository}:{tag}" for repository in repositories for tag in proposed
+        ),
+        "STABLE_REFS": "\n".join(f"{digest} refs/tags/v{tag}" for tag in git_versions),
+    }
+    stub_commands = 'git() { printf "%s\\n" "$STABLE_REFS"; }\ndocker() { printf "%s\\n" "$*"; }\n'
 
     result = subprocess.run(
-        [sys.executable, str(BUMP_DEV_SCRIPT), str(version_file.resolve())],
+        ["bash", "-eo", "pipefail", "-c", stub_commands + publish],
+        cwd=digests_dir,
+        env=env,
         capture_output=True,
         text=True,
-        check=True
+        check=False,
     )
-    new_version = result.stdout.strip()
-    assert new_version == "0.2.0.dev"
 
-    content = version_file.read_text()
-    assert f'VERSION_BASE = "{new_version}"' in content
+    if not published:
+        assert result.returncode == 1
+        assert "Only a stable vX.Y.Z tag may publish" in result.stderr
+        assert result.stdout == ""
+        return
+
+    assert result.returncode == 0, result.stderr
+    for repository, command in zip(repositories, result.stdout.splitlines(), strict=True):
+        expected_tags = [part for tag in published for part in ("-t", f"{repository}:{tag}")]
+        assert command.split() == [
+            "buildx",
+            "imagetools",
+            "create",
+            *expected_tags,
+            f"{repository}@sha256:{digest}",
+        ]
 
 
-# --- 4️⃣ Full workflow simulation with git ---
+# --- Full workflow simulation with git ---
 def test_workflow_git(tmp_path):
     # Create git repo
     subprocess.run(["git", "init", "--initial-branch=main"], cwd=tmp_path, check=True)
@@ -570,6 +673,8 @@ def test_workflow_git(tmp_path):
     new_version = "0.2.0"
 
     # --- Step 2: Update files ---
+    # VERSION_BASE is set by hand, see docs/develop/release.md.
+    write_file(version_file, f'VERSION_BASE = "{new_version}"\n')
     subprocess.run(
         [sys.executable, str(UPDATE_SCRIPT), new_version, str(config_file.resolve()), str(version_file.resolve())],
         cwd=tmp_path,
@@ -597,7 +702,6 @@ def test_workflow_git(tmp_path):
         check=True
     )
     dev_version = result.stdout.strip()
-    assert dev_version.endswith(".dev")
-    assert dev_version.count(".dev") == 1
+    assert dev_version == "0.2.1.dev"
     content = version_file.read_text()
     assert f'VERSION_BASE = "{dev_version}"' in content

@@ -5,6 +5,7 @@ Missing or invalid samples never count as absence. This provider does not contro
 heating or persist manual intent in the installation configuration.
 """
 
+import asyncio
 import math
 import re
 from collections import defaultdict
@@ -126,7 +127,17 @@ class PresenceCommonSettings(SettingsBaseModel):
         description="Minimum history for comfort reduction; provisional probabilities appear earlier.",
     )
     allow_provisional_setback: bool = False
-    sample_max_age_seconds: int = Field(default=90, gt=0, le=3600, strict=True)
+    sample_max_age_seconds: int = Field(
+        default=90,
+        gt=0,
+        le=3600,
+        strict=True,
+        description="Maximum age of a presence reading [s]. A reading also counts this long in the "
+        "history, and a longer gap interrupts an absence. An adapter reads once per energy "
+        "management run (ems.interval): with the default EOS then recognizes no absence. To lower "
+        "the heating during an absence, set it and thermal.presence_max_age_seconds to more than "
+        "the time between two readings, with a sensor that stays on for longer than that.",
+    )
     occupancy_hold_seconds: int = Field(
         default=600,
         ge=0,
@@ -642,7 +653,10 @@ class PresenceHistory(PredictionProvider[PresenceDataRecord]):
             now - to_duration((settings.history_days, 0, 0, 0)),
             now + to_duration(1),
         )
-        estimates = forecast_presence(
+        # In a worker thread: weeks of samples take up to seconds, on the event loop they
+        # would stop the REST API meanwhile.
+        estimates = await asyncio.to_thread(
+            forecast_presence,
             samples,
             measurement_key=binding.measurement_key,
             now=now,

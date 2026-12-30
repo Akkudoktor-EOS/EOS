@@ -43,7 +43,7 @@ help:
 	@echo "  test-ci       - Run tests as CI does (server tests, other tests in parallel, docs, Docker)."
 	@echo "                  No user config file allowed."
 	@echo "  test-browser  - Run the EOSdash browser tests in headless Chromium (installs Chromium)."
-	@echo "  test-profile  - Run single test optimization with profiling."
+	@echo "  test-profile  - Run tests of the optimization with profiling."
 	@echo "  dist          - Create distribution (in dist/)."
 	@echo "  clean         - Remove generated documentation, distribution and virtual environment."
 	@echo "  prepare-version - Prepare a version defined in setup.py."
@@ -137,9 +137,9 @@ test:
 
 # Target to run tests as done by CI on Github (.github/workflows/pytest.yml), one part after
 # the other: the server tests (test-server), the other tests in parallel (test-shard, without
-# splitting them into shards), the Sphinx build (docs-test) and the Docker checks (docker-test).
+# splitting them into shards), the Sphinx build (test-checks) and the Docker checks (docker-test).
 # Every test runs once. The coverage report covers the first two parts, like the test job.
-# The browser tests (browser-test) have their own target test-browser.
+# The browser tests (test-checks) have their own target test-browser.
 # The parallel part starts one pytest-xdist worker per core, but at most TEST_CI_MAX_WORKERS:
 # one worker per core runs out of memory or threads on machines with many cores.
 TEST_CI_MAX_WORKERS ?= 8
@@ -169,10 +169,10 @@ test-finalize:
 	@echo "Running all tests..."
 	$(PYTEST) --finalize
 
-# Target to run tests including the single test optimization with profiling.
+# Target to run tests of the optimization with profiling.
 test-profile:
-	@echo "Running single test optimization with profiling..."
-	$(PYTHON) tests/single_test_optimization.py --profile
+	@echo "Running tests of the optimization with profiling..."
+	$(PYTHON) -m cProfile -s tottime -m pytest -q tests/test_optimizationcompatibility.py
 
 # Target to format code.
 format:
@@ -190,13 +190,13 @@ mypy:
 docker-run:
 	@echo "Build and run EOS docker container locally."
 	@echo "Persistent data (and config) in ${HOME}/.local/share/net.akkudoktor.eos"
-	@docker pull python:3.13.15-slim
+	@docker pull python:3.13.18-slim
 	@docker compose up --remove-orphans
 
 docker-build:
 	@echo "Build EOS docker container locally."
 	@echo "Persistent data (and config) in ${HOME}/.local/share/net.akkudoktor.eos"
-	@docker pull python:3.13.15-slim
+	@docker pull python:3.13.18-slim
 	@docker compose build
 
 # Propagete version info to all version files

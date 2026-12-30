@@ -61,13 +61,20 @@ For a complete reference of all available configuration options, see the [config
 
 ## Quick Start Example
 
+% At the first stable release after 0.4.2, remove this note and restore :latest below.
+Until the first stable release after 0.4.2, use `0.4.2` instead of `latest` for a new
+installation, see the [note in the install guide](#docker-latest-note).
+
 ```bash
-# Pull the latest docker image
-docker pull akkudoktor/eos:latest
+# Pull the stable Docker image
+docker pull akkudoktor/eos:0.4.2
 
 # Run the application
 docker run -d \
   --name akkudoktoreos \
+  --restart unless-stopped \
+  --stop-timeout 60 \
+  -v eos-data:/data \
   -p 8503:8503 \
   -p 8504:8504 \
   -e OPENBLAS_NUM_THREADS=1 \
@@ -80,7 +87,7 @@ docker run -d \
   --ulimit nproc=65535:65535 \
   --ulimit nofile=65535:65535 \
   --security-opt seccomp=unconfined \
-  akkudoktor/eos:latest
+  akkudoktor/eos:0.4.2
 
 # Access the dashboard
 open http://localhost:8504

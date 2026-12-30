@@ -5,17 +5,22 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator, NoReturn, Optional
+from unittest.mock import Mock
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 from loguru import logger
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems
 from akkudoktoreos.core.cache import CacheFileStore
-from akkudoktoreos.core.coreabc import get_ems, get_prediction
+from akkudoktoreos.core.coreabc import get_ems, get_measurement, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
-from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.core.pydantic import (
+    PydanticDateTimeDataFrame,
+    PydanticDateTimeSeries,
+)
 from akkudoktoreos.measurement.measurement import Measurement
 from akkudoktoreos.prediction.elecfeefixed import ElecFeeFixed
 from akkudoktoreos.prediction.elecpriceakkudoktor import (
@@ -29,6 +34,7 @@ from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.server import eos
 from akkudoktoreos.server.eos import app, fastapi_prediction_dataframe_get
 from akkudoktoreos.server.rest.error import EOSProblem
+from akkudoktoreos.server.server import ServerCommonSettings
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 BERLIN = "Europe/Berlin"
@@ -72,6 +78,104 @@ def updates(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         monkeypatch.setattr(type(provider), "update_data", update_provider)
     monkeypatch.setattr(type(get_ems().adapter), "update_data", update_adapters)
     return called
+
+
+class TestHomeAssistantLocation:
+    """A location lookup reads only the home coordinates and leaves both systems unchanged."""
+
+    @pytest.mark.parametrize("direct", [False, True], ids=["supervisor", "direct"])
+    def test_preview(
+        self,
+        client: TestClient,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        direct: bool,
+    ) -> None:
+        """Use the configured access even when the adapter is inactive."""
+        if direct:
+            access = {"base_url": "https://ha.example/", "token": "direct-token"}
+            config_eos.merge_settings_from_dict({"adapter": {"homeassistant": access}})
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor-token")
+        before = config_eos.model_dump(exclude_computed_fields=True)
+        get = Mock()
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {
+            "latitude": 0,
+            "longitude": -8.123456,
+            "location_name": "Private home",
+            "time_zone": "UTC",
+            "components": ["private"],
+        }
+        monkeypatch.setattr(requests, "get", get)
+
+        response = client.get("/v1/homeassistant/location")
+
+        assert response.status_code == 200
+        assert response.json() == {"latitude": 0, "longitude": -8.123456}
+        assert response.headers["cache-control"] == "no-store"
+        assert config_eos.model_dump(exclude_computed_fields=True) == before
+        get.assert_called_once()
+        base = "https://ha.example" if direct else "http://supervisor/core"
+        assert get.call_args.args == (f"{base}/api/config",)
+        token = "direct-token" if direct else "supervisor-token"
+        assert get.call_args.kwargs["headers"]["Authorization"] == f"Bearer {token}"
+        assert get.call_args.kwargs["timeout"] > 0
+        assert get.call_args.kwargs["allow_redirects"] is False
+
+    def test_missing_access(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Do not contact Home Assistant without credentials."""
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        get = Mock()
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/location")
+        get.assert_not_called()
+        assert response.status_code == 503
+        assert response.headers["content-type"] == "application/problem+json"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            [],
+            {"longitude": 11},
+            {"latitude": 48},
+            {"latitude": "NaN", "longitude": 11},
+            {"latitude": 91, "longitude": 11},
+            {"latitude": 48, "longitude": -181},
+            {"latitude": 48, "longitude": False},
+            {"latitude": "private", "longitude": 11},
+        ],
+    )
+    def test_invalid_pair(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, payload: object
+    ) -> None:
+        """Discard the entire pair if either coordinate is unusable."""
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private")
+        result = Mock(status_code=200)
+        result.json.return_value = payload
+        monkeypatch.setattr(requests, "get", Mock(return_value=result))
+        response = client.get("/v1/homeassistant/location")
+        assert response.status_code == 502
+        assert response.headers["content-type"] == "application/problem+json"
+        assert "private" not in response.text
+        assert "latitude" not in response.text
+        assert "longitude" not in response.text
+
+    @pytest.mark.parametrize("failure", [requests.Timeout("private"), 401, 302])
+    def test_lookup_failure(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: Exception | int
+    ) -> None:
+        """A timeout, authentication failure or redirect cannot return a suggestion."""
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private")
+        get = Mock()
+        if isinstance(failure, Exception):
+            get.side_effect = failure
+        else:
+            get.return_value.status_code = failure
+            get.return_value.json.return_value = {"latitude": 10, "longitude": 20}
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/location")
+        assert response.status_code == 502
+        assert "private" not in response.text
 
 
 class TestNaiveTimes:
@@ -123,6 +227,93 @@ class TestNaiveTimes:
 
         read = client.get("/v1/measurement/series", params={"key": KEY})
         assert self.instants(read) == {"01 06:00": 1}
+
+    @pytest.mark.parametrize("path", ["series", "dataframe", "data"])
+    def test_measurement_text_does_not_lose_other_values(
+        self, client: TestClient, path: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Numbers as text are converted, other text is skipped and keeps the stored value."""
+
+        def put_values(values: list[Any]) -> int:
+            times = [f"2026-07-01T{hour:02}:00:00" for hour in range(8, 8 + len(values))]
+            bodies: dict[str, dict[str, Any]] = {
+                "series": {"data": dict(zip(times, values)), "dtype": "bool"},
+                "dataframe": {
+                    "data": {time: {KEY: v} for time, v in zip(times, values)},
+                    "dtypes": {KEY: "bool"},
+                },
+                "data": {"start_datetime": times[0], KEY: values},
+            }
+            params = {"key": KEY} if path == "series" else {}
+            response = client.put(f"/v1/measurement/{path}", params=params, json=bodies[path])
+            return response.status_code
+
+        self.put(client, "2026-07-01T09:00:00", 5)
+        expected = {"01 06:00": 10, "01 07:00": 5, "01 08:00": 12}
+
+        assert put_values(["10", "unavailable", 12.0]) == 200
+        assert f"Measurement '{KEY}': ignored text 'unavailable'" in caplog.text
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
+        # Nothing usable: an error, the stored values stay
+        assert put_values(["unavailable", "nan"]) == 400
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
+        # Only /series removes a stored value with null
+        if path == "series":
+            del expected["01 06:00"]
+        assert put_values([None, "unavailable", 12.0]) == 200
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+        samples = client.get(
+            "/v1/measurement/samples",
+            params={"key": KEY, "start": "2026-07-01T06:00:00Z", "end": "2026-07-01T09:00:00Z"},
+        )
+        assert samples.status_code == 200, samples.text
+        assert [sample["value"] for sample in samples.json()] == list(expected.values())
+
+        # The dtype "bool" of the requests does not change numbers
+        assert put_values([10.5]) == 200
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected | {"01 06:00": 10.5}
+
+    def test_the_answer_with_a_long_history_does_not_block_the_server(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The answer holds all values of the keys: it is created beside the event loop."""
+        in_event_loop: list[bool] = []
+
+        def record(model: type, name: str) -> None:
+            create = getattr(model, name)
+
+            def recorded(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    asyncio.get_running_loop()
+                    in_event_loop.append(True)
+                except RuntimeError:
+                    in_event_loop.append(False)
+                return create(*args, **kwargs)
+
+            monkeypatch.setattr(model, name, recorded)
+
+        record(PydanticDateTimeSeries, "from_series")
+        record(PydanticDateTimeDataFrame, "from_dataframe")
+        params: dict[str, Any] = {"datetime": "2026-07-01T08:00", "key": KEY, "value": 5}
+        config_eos.merge_settings_from_dict({"load": {"provider": "LoadImport"}})
+        forecast = {"data": {"2026-07-01T08:00:00": {"loadforecast_power_w": 1.0}}}
+        assert client.put("/v1/prediction/import/LoadImport", json=forecast).status_code == 200
+
+        assert client.put("/v1/measurement/value", params=params).status_code == 200
+        assert client.get("/v1/measurement/series", params={"key": KEY}).status_code == 200
+        params = {
+            "keys": "loadforecast_power_w",
+            "start_datetime": "2026-07-01T08:00",
+            "end_datetime": "2026-07-01T09:00",
+        }
+        assert client.get("/v1/prediction/dataframe", params=params).status_code == 200
+        assert in_event_loop == [False, False, False]
 
     @pytest.mark.parametrize(
         "body",
@@ -317,6 +508,77 @@ class TestDeprecatedForecasts:
         caplog.clear()
 
         response = TestClient(app, raise_server_exceptions=False).get("/pvforecast")
+
+        assert response.status_code == 500
+        assert "Traceback" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_strompreis_without_prices_names_the_problem(
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        log_records: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The update of the price provider fails.
+
+        The answer names the problem, and the log names the cause.
+        """
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("price source unreachable")
+
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_update_data", fail)
+        await get_prediction().provider_by_id("ElecPriceAkkudoktor").delete_by_datetime()
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).get("/strompreis")
+
+        assert response.status_code == 503
+        assert response.json()["title"] == "Electricity price prediction failed"
+        assert response.json()["detail"] == (
+            "EOS has no electricity price for today and tomorrow. "
+            "Check the electricity price configuration and the EOS log."
+        )
+        assert "price source unreachable" not in response.text
+        assert "price source unreachable" in caplog.text
+        with_traceback = [record for record in log_records if "Traceback" in record]
+        assert len(with_traceback) == 1
+
+    @pytest.mark.asyncio
+    async def test_strompreis_answers_former_data_when_the_update_fails(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed update does not stop the answer while the provider has the prices."""
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("failed")
+
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_update_data", fail)
+        await self.store("ElecPriceAkkudoktor", {"elecprice_marketprice_wh": 0.0003})
+
+        response = client.get("/strompreis")
+
+        assert response.status_code == 200
+        assert response.json() == pytest.approx([0.0003] * 48)
+
+    def test_a_key_error_of_the_price_read_is_an_error_of_eos(
+        self,
+        client: TestClient,
+        updates: list[str],
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The route takes no input, so a `KeyError` of the price read is no error of the client."""
+
+        async def missing(self: object, **kwargs: object) -> NoReturn:
+            raise KeyError("No valid data found for the requested keys.")
+
+        provider = get_prediction().provider_by_id("ElecPriceAkkudoktor")
+        monkeypatch.setattr(type(provider), "key_to_array", missing)
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).get("/strompreis")
 
         assert response.status_code == 500
         assert "Traceback" in caplog.text
@@ -562,6 +824,26 @@ class TestStrompreisFees:
         assert response.status_code == 200
         assert response.json() == pytest.approx(([0.0002] * 10 + [0.0003] * 14) * 2)
 
+    def test_without_prices_the_route_names_the_problem(
+        self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without prices the route names the problem, also with the configured fees."""
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("failed")
+
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_update_data", fail)
+        self.configure(config_eos, 0.1, 0.2)
+
+        response = TestClient(app, raise_server_exceptions=False).get("/strompreis")
+
+        assert response.status_code == 503
+        assert response.json()["title"] == "Electricity price prediction failed"
+        assert response.json()["detail"] == (
+            "EOS has no electricity price for today and tomorrow. "
+            "Check the electricity price configuration and the EOS log."
+        )
+
     def test_imported_fees(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """The imported fees are added, and if the import fails the last ones stay."""
         start = to_datetime("2026-06-10T00:00:00", in_timezone=BERLIN).to_iso8601_string()
@@ -694,6 +976,7 @@ class TestLoggingGetLog:
         missing_path = tmp_path / "eos.log"
         fake_config = SimpleNamespace(
             general=SimpleNamespace(timezone="UTC"),
+            server=ServerCommonSettings(),
             logging=SimpleNamespace(file_path=missing_path),
         )
         monkeypatch.setattr("akkudoktoreos.server.eos.get_config", lambda: fake_config)
@@ -710,7 +993,9 @@ class TestLoggingGetLog:
         assert body["instance"] == "/v1/logging/log"
 
     def test_unconfigured_log_path_returns_400_problem(self, monkeypatch):
-        fake_config = SimpleNamespace(logging=SimpleNamespace(file_path=None))
+        fake_config = SimpleNamespace(
+            logging=SimpleNamespace(file_path=None), server=ServerCommonSettings()
+        )
         monkeypatch.setattr("akkudoktoreos.server.eos.get_config", lambda: fake_config)
 
         client = TestClient(app, raise_server_exceptions=False)
@@ -733,6 +1018,7 @@ class TestLoggingGetLog:
         log_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
         fake_config = SimpleNamespace(
             general=SimpleNamespace(timezone="UTC"),
+            server=ServerCommonSettings(),
             logging=SimpleNamespace(file_path=log_path),
         )
         monkeypatch.setattr("akkudoktoreos.server.eos.get_config", lambda: fake_config)
@@ -820,6 +1106,143 @@ class TestPredictionDataframeEndpoint:
         assert exc_info.value.status == 404
         assert exc_info.value.detail == "Key 'no_such_key' is not available."
 
+    @pytest.mark.parametrize("value", ["rain", "10"])
+    def test_text_can_be_imported_again(
+        self, client: TestClient, config_eos: ConfigEOS, value: str
+    ) -> None:
+        config_eos.merge_settings_from_dict({"weather": {"provider": "WeatherImport"}})
+        url = "/v1/prediction/import/WeatherImport"
+        body = {"data": {"2026-07-01T08:00:00Z": {"weather_precip_type": value}}}
+        assert client.put(url, json=body).status_code == 200
+
+        params = {
+            "keys": "weather_precip_type",
+            "start_datetime": "2026-07-01T08:00:00Z",
+            "end_datetime": "2026-07-01T09:00:00Z",
+        }
+        response = client.get("/v1/prediction/dataframe", params=params)
+
+        assert response.status_code == 200, response.text
+        assert list(response.json()["data"].values()) == [{"weather_precip_type": value}]
+        assert client.put(url, json=response.json()).status_code == 200
+
+
+class TestConfigGetKey:
+    """GET /v1/config/{path} answers 404 or 400 for a wrong path, and 200 for a value.
+
+    The detail of an error names the path first. An empty path gives the message alone.
+    """
+
+    @pytest.mark.parametrize(
+        "path, status, detail",
+        [
+            pytest.param(
+                "no_such_key",
+                404,
+                "no_such_key: \"Key 'no_such_key' not found in model.\"",
+                id="unknown-key",
+            ),
+            pytest.param(
+                "general/no_such_key",
+                404,
+                "general/no_such_key: \"Key 'no_such_key' not found in model.\"",
+                id="unknown-key-of-a-group",
+            ),
+            pytest.param(
+                "pvforecast/no_such_provider/token",
+                404,
+                "pvforecast/no_such_provider/token: \"Key 'no_such_provider' not found in model.\"",
+                id="unknown-provider-of-a-secret",
+            ),
+            pytest.param("", 404, "\"Key '' not found in model.\"", id="empty-path"),
+            pytest.param(
+                "measurement/load_emr_keys/abc",
+                400,
+                "measurement/load_emr_keys/abc: Invalid list index at "
+                "'measurement/load_emr_keys/abc': abc; "
+                "invalid literal for int() with base 10: 'abc'",
+                id="list-index-that-is-no-number",
+            ),
+            pytest.param(
+                "measurement/load_emr_keys/99",
+                400,
+                "measurement/load_emr_keys/99: Invalid list index at "
+                "'measurement/load_emr_keys/99': 99; list index out of range",
+                id="list-index-out-of-range",
+            ),
+        ],
+    )
+    def test_wrong_path_is_a_problem_detail(
+        self, client: TestClient, path: str, status: int, detail: str
+    ) -> None:
+        response = client.get(f"/v1/config/{path}")
+
+        assert response.status_code == status
+        problem = response.json()
+        assert problem["title"] == "Error on config value retrieval"
+        assert problem["status"] == status
+        assert problem["detail"] == detail
+        assert problem["instance"] == f"/v1/config/{path}"
+
+    def test_key_answers_its_value(self, client: TestClient) -> None:
+        response = client.get("/v1/config/general/latitude")
+
+        assert response.status_code == 200
+        assert response.json() == 52.52
+
+
+class TestRemovedReading:
+    """A reading removed with null is no sample, see docs/akkudoktoreos/measurement.md."""
+
+    @pytest.mark.asyncio
+    async def test_energy_uses_the_remaining_readings(self, client: TestClient) -> None:
+        def put(data: dict[str, Any]) -> None:
+            body = {"data": data, "dtype": "float64", "tz": "UTC"}
+            response = client.put("/v1/measurement/series", params={"key": KEY}, json=body)
+            assert response.status_code == 200, response.text
+
+        start, end = "2026-07-01T06:00:00Z", "2026-07-01T07:00:00Z"
+        put({start: 1.0, "2026-07-01T06:30:00Z": 99.0, end: 3.0})
+        put({"2026-07-01T06:30:00Z": None})
+
+        params: dict[str, str | int] = {
+            "key": KEY,
+            "start": start,
+            "end": end,
+            "interval_seconds": 3600,
+        }
+        response = client.get("/v1/measurement/energy", params=params)
+        assert [(i["energy_wh"], i["flags"]) for i in response.json()] == [(2000.0, [])]
+
+        window = (to_datetime(start), to_datetime(end), 3600)
+        [meters] = await get_measurement().cumulative_meter_intervals([KEY], [window])
+        assert not isinstance(meters, ValueError)
+        assert [interval.energy_wh for interval in meters[KEY]] == [2000.0]
+
+
+class TestInfiniteMeasurement:
+    @pytest.mark.parametrize("path", ["value", "series", "dataframe", "data"])
+    def test_is_not_stored(self, client: TestClient, path: str) -> None:
+        """JSON knows no infinity, but 1e999 is read as one. Other values are stored."""
+        first, second = "2026-07-01T06:00:00Z", "2026-07-01T07:00:00Z"
+        bodies = {
+            "value": "",
+            "series": f'{{"data": {{"{first}": 1e999, "{second}": 2.0}}}}',
+            "dataframe": f'{{"data": {{"{first}": {{"{KEY}": 1e999}}, "{second}": {{"{KEY}": 2.0}}}}}}',
+            "data": f'{{"start_datetime": "{first}", "{KEY}": [1e999, 2.0]}}',
+        }
+        params = {"key": KEY, "datetime": first, "value": "inf"}
+        headers = {"Content-Type": "application/json"}
+        used = {"value": params, "series": {"key": KEY}}.get(path, {})
+        response = client.put(f"/v1/measurement/{path}", params=used, content=bodies[path], headers=headers)
+        assert response.status_code == (400 if path == "value" else 200), response.text
+
+        span = {"key": KEY, "start": first, "end": "2026-07-01T08:00:00Z"}
+        samples = client.get("/v1/measurement/samples", params=span)
+        assert samples.status_code == 200, samples.text
+        expected = [] if path == "value" else [2.0]
+        assert [sample["value"] for sample in samples.json()] == expected
+
 
 class TestClientErrorsWithoutTraceback:
     """A client error leaves no traceback in the log. A failure of EOS keeps its traceback."""
@@ -828,7 +1251,7 @@ class TestClientErrorsWithoutTraceback:
         ("put", "/v1/measurement/value?datetime=2026-07-01T08:00:00&key=date_time&value=1.5", 400),
         ("put", f"/v1/measurement/value?datetime=2026-07-01T08:00:00&key={KEY}&value=abc", 400),
         ("get", f"/v1/measurement/series?key={KEY}&start_datetime=not-a-date", 400),
-        ("get", "/v1/config/no_such_key", 400),
+        ("get", "/v1/config/no_such_key", 404),
         ("get", "/v1/config/measurement/load_emr_keys/abc", 400),
         ("get", "/v1/config/general/latitude/extra", 404),
         ("put", "/v1/prediction/import/NoProvider", 404),
@@ -948,24 +1371,59 @@ class TestClientErrorsWithoutTraceback:
         assert "Traceback" in caplog.text
 
     @pytest.mark.parametrize(
-        "path, value",
+        "path, value, detail",
         [
-            pytest.param("no_such_key", 1, id="TypeError"),
-            pytest.param("general/latitude/extra", 1, id="KeyError"),
-            pytest.param("measurement/load_emr_keys/abc", 1, id="IndexError"),
-            pytest.param("general/latitude", "abc", id="ValueError"),
-            pytest.param("pvforecast/no_such_provider/token", "***", id="AttributeError"),
+            pytest.param(
+                "no_such_key",
+                1,
+                "no_such_key: Field 'no_such_key' does not exist in model 'ConfigEOS'.",
+                id="TypeError",
+            ),
+            pytest.param(
+                "general/latitude/extra",
+                1,
+                "general/latitude/extra: \"Key 'extra' not found in model.\"",
+                id="KeyError",
+            ),
+            pytest.param(
+                "measurement/load_emr_keys/abc",
+                1,
+                "measurement/load_emr_keys/abc: Invalid list index 'abc' at "
+                "'measurement/load_emr_keys/abc': invalid literal for int() with base 10: 'abc'",
+                id="IndexError",
+            ),
+            pytest.param(
+                "general/latitude",
+                "abc",
+                "general/latitude: latitude: Input should be a valid number, "
+                "unable to parse string as a number",
+                id="ValueError",
+            ),
+            pytest.param(
+                "pvforecast/no_such_provider/token",
+                "***",
+                "pvforecast/no_such_provider/token: \"Key 'no_such_provider' not found in model.\"",
+                id="KeyError of a masked secret",
+            ),
+            pytest.param("", 1, "Field '' does not exist in model 'ConfigEOS'.", id="empty-path"),
         ],
     )
     def test_rejected_setting_is_a_client_error(
-        self, client: TestClient, caplog: pytest.LogCaptureFixture, path: str, value: object
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        path: str,
+        value: object,
+        detail: str,
     ) -> None:
         caplog.clear()
 
         response = client.put(f"/v1/config/{path}", json=value)
 
         assert response.status_code == 400
-        assert response.json()["title"] == "Error on update of configuration"
+        problem = response.json()
+        assert problem["title"] == "Error on update of configuration"
+        assert problem["detail"] == detail
         assert "Traceback" not in caplog.text
 
     @pytest.mark.parametrize(
@@ -1070,9 +1528,10 @@ class TestClientErrorsWithoutTraceback:
         monkeypatch: pytest.MonkeyPatch,
         target: str,
     ) -> None:
-        """A wrong path raises KeyError, AttributeError or IndexError.
+        """A wrong path is a client error. Any other exception means that EOS failed.
 
-        Any other exception means that EOS failed.
+        A wrong path raises KeyError or IndexError. A key whose value EOS cannot read raises
+        AttributeError, and the route answers 400 for it too.
         """
 
         def broken(*args: object, **kwargs: object) -> NoReturn:
@@ -1204,3 +1663,48 @@ class TestMeasurementKeysOfThermalPlanning:
         keys = thermal_client.get("/v1/measurement/keys").json()
 
         assert keys.count("living_room_temp_c") == 1
+
+
+@pytest.mark.parametrize(
+    "url", ["/v1/prediction/import/LoadImport?force_enable=true", "/v1/measurement/data"]
+)
+def test_an_import_without_a_known_key_answers_400(client: TestClient, url: str) -> None:
+    body = {"start_datetime": "2026-07-01 00:00:00", "loadforecast_power": [1.0, 2.0]}
+    response = client.put(url, json=body)
+    assert response.status_code == 400
+    assert "loadforecast_power" in response.json()["detail"]
+    assert "Allowed keys" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "url, key, interval",
+    [
+        ("/v1/prediction/import/LoadImport?force_enable=true", "loadforecast_power_w", "0 minutes"),
+        ("/v1/measurement/data", KEY, "50 minutes"),
+        ("/v1/measurement/data", KEY, "-900"),
+        ("/v1/measurement/data", KEY, "22.5 seconds"),
+    ],
+)
+def test_an_import_with_an_unsuitable_interval_answers_400(
+    client: TestClient, url: str, key: str, interval: str
+) -> None:
+    response = client.put(url, json={"interval": interval, key: [1.0]})
+    assert response.status_code == 400
+    assert "does not fit into hour" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "body, detail",
+    [
+        ({"data": {"2026-07-01T08:00:00": {"unknown_key": 1.0}}}, "unknown_key"),
+        ({"interval": "7 minutes", "loadforecast_power_w": [1.0]}, "does not fit into hour"),
+        ({"interval": "often", "loadforecast_power_w": [1.0]}, "often"),
+        ({"loadforecast_power_w": ["much"]}, "loadforecast_power_w"),
+    ],
+)
+def test_invalid_prediction_import_answers_400(
+    client: TestClient, body: dict[str, Any], detail: str
+) -> None:
+    response = client.put("/v1/prediction/import/LoadImport?force_enable=true", json=body)
+    assert (response.status_code, response.json()["title"]) == (400, "Prediction import failed")
+    assert detail in response.json()["detail"]

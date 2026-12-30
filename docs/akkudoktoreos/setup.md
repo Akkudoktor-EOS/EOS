@@ -30,7 +30,9 @@ The configuration cards are the same as on the **Config** page of EOSdash:
 
 - Click a card to open it. It shows the description, the type and the default of the setting.
 - Type the new value into the **update** field and press Enter, or choose a value and press **Set**.
-  EOS checks the value. If EOS rejects it, the card shows why.
+  EOS checks the value. If EOS rejects it, the card shows why so you can correct the entry.
+  After a successful edit, the field shows the value read from EOS. Reopen the step or the
+  **Config** page to see changes made through the server API.
 
 The list at the top shows all steps. A check mark means EOS has what it needs from the step, a
 warning sign means something is left to do. Click a step to go there directly, or use **Back** and
@@ -56,7 +58,9 @@ save the configuration in the last step of the assistant. See the
    management runs and how often. See [automatic optimization](optimauto.md).
 4. **PV system**: the PV forecast provider and what it needs, e.g. the planes of your PV system. See
    [predictions](#prediction-page).
-5. **Weather**: the weather forecast provider.
+5. **Weather**: choose a forecast provider from the list and press **Set**. Open-Meteo, BrightSky
+   and ClearOutside use the location from step 2. Choose **WeatherImport** to see the settings for
+   using your own forecast data.
 6. **Prices and fees**: the electricity price, the fees added to it and the feed-in tariff.
 7. **Load**: the forecast of your consumption.
 8. **Devices**: batteries, inverters, electric vehicles and home appliances, and the size of each
@@ -78,6 +82,16 @@ Open-Meteo's free service is for non-commercial use; see its
 [terms](https://open-meteo.com/en/terms) for limits and conditions. Geocoding data are from
 [GeoNames](https://www.geonames.org/) via [Open-Meteo](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+If Home Assistant already knows your location, choose **Preview location from Home Assistant**
+in the same step. **Dismiss** leaves your entries in place. **Use this location** applies
+both coordinates immediately and keeps any time zone override. The preview does not contact
+Open-Meteo.
+
+The EOS add-on uses the Supervisor. For a separate installation, set
+`adapter.homeassistant.base_url` and `adapter.homeassistant.token` in the **Home Assistant**
+step. You can leave the measurement adapter off. Anyone with access to the EOS REST API can
+request the home coordinates, so restrict access to trusted users.
 
 You do not need every step. Skip the **Home Assistant** step if you do not use Home Assistant, and
 set up only the devices you have. EOS needs a PV forecast and an inverter also if you have no PV
@@ -107,7 +121,7 @@ language to the selector. Missing messages use the English text.
 - **The state of charge is a factor.** The measurement `<device_id>-soc-factor` of a battery or an
   electric vehicle goes from `0.0` (empty) to `1.0` (full), not from 0 to 100.
 - **The state of charge must be fresh.** OHMRAKEL42 does not use a state of charge
-  older than `optimization.measurement_max_age_seconds` (300 seconds by default) and then
+  older than `optimization.measurement_max_age_seconds` (900 seconds by default) and then
   plans with an empty battery.
 - **The status of the Measurements step only looks at the configuration.** The assistant does not
   check whether measurements actually arrive at EOS. If your own system sends the state of charge
@@ -116,10 +130,11 @@ language to the selector. Missing messages use the English text.
   without a warning does not prove that the state of charge arrives: the **Home Assistant** step
   only checks that an entity is mapped, not that it delivers a value. Look at the **Plan** page or
   the EOS log to see whether EOS plans with the real state of charge.
-- **The Home Assistant adapter needs the add-on.** It reaches Home Assistant only when EOS runs as
-  a Home Assistant add-on; there is no setting for an address or a token. If EOS runs elsewhere,
-  let Home Assistant send the measurements with `PUT /v1/measurement/value`, e.g. with a
-  `rest_command`.
+- **The Home Assistant adapter also works with a standalone EOS installation.** Configure
+  the Home Assistant URL and a long-lived access token as described in the
+  [Home Assistant adapter guide](#adapter-homeassistant-page). The EOS add-on uses the Supervisor
+  automatically. If you prefer to send measurements from your own Home Assistant automation,
+  use `PUT /v1/measurement/value`, for example with a `rest_command`.
 - **EOS does not switch your devices.** With the Home Assistant adapter EOS writes its instruction
   for a device to the entity `sensor.eos_<device_id>`. An automation in Home Assistant has to act
   on it.

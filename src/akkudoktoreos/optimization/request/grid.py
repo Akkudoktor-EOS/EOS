@@ -15,7 +15,12 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
-from akkudoktoreos.optimization.forecast import bounded_forecast_array
+from akkudoktoreos.optimization.forecast import (
+    ForecastCoverage,
+    ForecastCoverageError,
+    ForecastCoverageWindow,
+    bounded_forecast_array,
+)
 from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
 
 
@@ -193,10 +198,16 @@ async def read_series(
     return values
 
 
-def finite_prefix(values: np.ndarray, start: int, limit: int) -> int:
-    """Return the end of the contiguous finite stretch of ``values[start:]`` capped at ``limit``."""
+def _valid_forecast_slots(values: np.ndarray, nonnegative: bool) -> np.ndarray:
+    values = np.asarray(values, dtype=float)
+    valid = np.isfinite(values)
+    return valid & (values >= 0.0) if nonnegative else valid
+
+
+def finite_prefix(values: np.ndarray, start: int, limit: int, *, nonnegative: bool = False) -> int:
+    """Return the end of the contiguous usable stretch starting at ``start``."""
     end = min(len(values), limit)
-    missing = np.flatnonzero(~np.isfinite(values[start:end]))
+    missing = np.flatnonzero(~_valid_forecast_slots(values[start:end], nonnegative))
     if missing.size:
         end = start + int(missing[0])
     return end
@@ -214,38 +225,52 @@ def slice_forecasts(
     The tail ends before the first slot without a finite value or with negative PV or load.
 
     Raises:
-        ValueError: For an empty forecast, one that does not cover the control horizon,
+        ForecastCoverageError: For an empty forecast, one that does not cover the control horizon,
             missing or invalid values in it, or negative PV or load energy.
     """
-    # Before the series are cut to the common length, which would make all of them too short.
-    stop = grid.first + grid.control_slots + grid.requested_tail_slots
-
-    def tail_end(values: np.ndarray, nonnegative: bool) -> int:
-        checked = np.array(values, dtype=float)
-        if nonnegative:
-            checked[checked < 0.0] = np.nan
-        return finite_prefix(checked, grid.first, stop)
-
-    limiting = tuple(
-        name
-        for name, values, nonnegative in (
-            ("load", load, True),
-            ("pv", pv, True),
-            ("import price", prices, False),
-            ("feed-in tariff", tariffs, False),
-        )
-        if tail_end(values, nonnegative) < stop
+    first = grid.first
+    last = first + grid.control_slots
+    stop = last + grid.requested_tail_slots
+    forecast_series = (
+        ("load", load, True),
+        ("pv", pv, True),
+        ("import price", prices, False),
+        ("feed-in tariff", tariffs, False),
     )
+
+    def coverage(start: int, end: int) -> ForecastCoverageWindow:
+        # Common-length slicing would hide valid slots in the longer series.
+        load_valid, pv_valid, price_valid, tariff_valid = (
+            int(np.count_nonzero(_valid_forecast_slots(values[start:end], nonnegative)))
+            for _, values, nonnegative in forecast_series
+        )
+        return ForecastCoverageWindow(
+            requested_slots=end - start,
+            pv=pv_valid,
+            load=load_valid,
+            import_price=price_valid,
+            feed_in_tariff=tariff_valid,
+        )
+
+    def coverage_error(message: str) -> ForecastCoverageError:
+        return ForecastCoverageError(
+            message,
+            lambda: ForecastCoverage(control=coverage(first, last), tail=coverage(last, stop)),
+        )
+
+    prefix_ends = tuple(
+        (name, finite_prefix(values, first, stop, nonnegative=nonnegative))
+        for name, values, nonnegative in forecast_series
+    )
+    limiting = tuple(name for name, end in prefix_ends if end < stop)
     length = min(len(pv), len(load), len(prices), len(tariffs))
     if not length:
-        raise ValueError("Forecast series must be nonempty.")
+        raise coverage_error("Forecast series must be nonempty.")
     pv, load, prices, tariffs = (
         np.asarray(v[:length], dtype=float) for v in (pv, load, prices, tariffs)
     )
-    first = grid.first
-    last = first + grid.control_slots
     if length < last:
-        raise ValueError("Forecast does not cover the positive control horizon.")
+        raise coverage_error("Forecast does not cover the positive control horizon.")
     for name, values in (
         ("PV", pv),
         ("load", load),
@@ -256,17 +281,16 @@ def slice_forecasts(
         if missing:
             left = grid.origin.add(seconds=missing[0] * grid.interval_seconds)
             right = left.add(seconds=grid.interval_seconds)
-            raise ValueError(
+            raise coverage_error(
                 f"Missing or invalid {name} within the control horizon. "
                 f"First invalid interval: [{left.isoformat()}, {right.isoformat()}); "
                 f"{len(missing)} invalid interval(s)."
             )
     if any(value < 0 for values in (pv, load) for value in values[first:last]):
-        raise ValueError("PV and load energy must be nonnegative.")
+        raise coverage_error("PV and load energy must be nonnegative.")
     requested = grid.control_slots + grid.requested_tail_slots
-    available = requested
-    for values, nonnegative in ((load, True), (pv, True), (prices, False), (tariffs, False)):
-        available = min(available, tail_end(values, nonnegative) - first)
+    # The shortest original prefix already accounts for the common-length cut.
+    available = min(end for _, end in prefix_ends) - first
     tail = max(0, available - grid.control_slots)
     if available < requested:
         logger.warning(

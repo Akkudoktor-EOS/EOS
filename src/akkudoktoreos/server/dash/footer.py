@@ -1,5 +1,5 @@
 from typing import Optional, Union
-from urllib.parse import urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
 from loguru import logger
@@ -60,7 +60,28 @@ def running_versions(health: Optional[dict]) -> Optional[str]:
     return f"v{server_version} · EOSdash v{__version__}"
 
 
-def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request_host: str) -> str:
+def Footer(
+    eos_host: Optional[str],
+    eos_port: Optional[Union[str, int]],
+    request_host: str,
+    *,
+    api_link: bool = True,
+) -> str:
+    """Render the footer with the state of the EOS server and a link to its API.
+
+    The link uses `server.eos_public_url` if it is set. The state is always requested from
+    `eos_host` and `eos_port`.
+
+    Args:
+        eos_host: The hostname EOSdash reaches the EOS server at. Defaults to the configured one.
+        eos_port: The port EOSdash reaches the EOS server at. Defaults to the configured one.
+        request_host: The hostname the browser used to reach EOSdash.
+        api_link: Whether the browser can reach EOS directly. If not, the link is only shown with
+            `server.eos_public_url`.
+
+    Returns:
+        The footer component.
+    """
     if eos_host is None:
         eos_host = get_config().server.host
     if eos_port is None:
@@ -68,7 +89,15 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
     # A bind address is useful inside the container, but cannot be opened by a browser.
     public_host = request_host if eos_host in ("0.0.0.0", "::") else eos_host  # noqa: S104
     url_host = f"[{public_host}]" if public_host and ":" in public_host else public_host
-    docs_url = urlunsplit(("http", f"{url_host}:{eos_port}", "/docs", "", ""))
+    public_url = get_config().server.eos_public_url
+    if public_url:
+        api_link = True
+        docs_url = f"{public_url}/docs"
+        parsed_url = urlsplit(public_url)
+        address = f"{parsed_url.netloc}{parsed_url.path}"
+    else:
+        address = f"{url_host}:{eos_port}"
+        docs_url = urlunsplit(("http", address, "/docs", "", ""))
     alive_icon = None
     versions = None
     if eos_host is None or eos_port is None:
@@ -82,7 +111,7 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
                     LoadingT.sm,
                 ),
             )
-            alive = f"EOS {url_host}:{eos_port}"
+            alive = f"EOS {address}"
             versions = running_versions(eosstatus.eos_health)
     if alive_icon:
         alive_cls = f"{ButtonT.primary} uk-link rounded-md"
@@ -91,7 +120,7 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
     return DivFullySpaced(
         P(
             alive_icon,
-            A(alive, href=docs_url, target="_blank", cls=alive_cls),
+            A(alive, href=docs_url, target="_blank", cls=alive_cls) if api_link else alive,
             Span(versions, cls="ml-2 text-xs text-muted-foreground") if versions else None,
         ),
         P(

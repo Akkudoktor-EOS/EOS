@@ -33,6 +33,7 @@ def _tibber_payload(
     home_id: str = "home-1",
     include_other_home: bool = False,
     include_history_range: bool = True,
+    history: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     homes: list[dict[str, object]] = []
     if include_other_home:
@@ -47,7 +48,7 @@ def _tibber_payload(
 
     subscription: dict[str, object] = {"priceInfo": {"today": prices[:2], "tomorrow": prices[2:]}}
     if include_history_range:
-        subscription["priceInfoRange"] = {"nodes": prices}
+        subscription["priceInfoRange"] = {"nodes": prices if history is None else history}
 
     homes.append({"id": home_id, "currentSubscription": subscription})
     return {"data": {"viewer": {"homes": homes}}}
@@ -106,7 +107,6 @@ class TestElecPriceTibber:
         """Provider ID is stable."""
         assert provider.provider_id() == "ElecPriceTibber"
 
-
     def test_enabled_only_for_configured_provider(self, provider, config_eos):
         """Provider is enabled only when configured as active elecprice provider."""
         assert provider.enabled()
@@ -114,7 +114,6 @@ class TestElecPriceTibber:
         config_eos.elecprice.provider = "ElecPriceFixed"
 
         assert not provider.enabled()
-
 
     def test_config_structure_accepts_tibber_settings(self):
         """The requested nested Tibber config structure is accepted."""
@@ -132,14 +131,12 @@ class TestElecPriceTibber:
         assert settings.tibber.access_token == "token-123"
         assert settings.tibber.home_id == "home-1"
 
-
     def test_missing_access_token_raises(self, provider, config_eos):
         """A Tibber access token is required before making requests."""
         config_eos.elecprice.tibber.access_token = None
 
         with pytest.raises(ValueError, match="Tibber access_token is required"):
             provider._request_forecast(force_update=True)
-
 
     def test_select_home_uses_first_subscription_when_home_id_is_omitted(
         self, provider, config_eos, tibber_response
@@ -151,12 +148,10 @@ class TestElecPriceTibber:
 
         assert home.id == "other-home"
 
-
     def test_graphql_errors_raise(self, provider):
         """GraphQL errors are surfaced as ValueError."""
         with pytest.raises(ValueError, match="Tibber GraphQL error"):
             provider._validate_data(json.dumps({"errors": [{"message": "Authentication failed"}]}))
-
 
     def test_unknown_home_id_raises(self, provider, config_eos, tibber_response):
         """Configured home id must exist in the Tibber response."""
@@ -164,7 +159,6 @@ class TestElecPriceTibber:
 
         with pytest.raises(ValueError, match="Tibber home_id not found"):
             provider._select_home(tibber_response)
-
 
     def test_parse_data_combines_sorts_and_converts_total(self, provider, tibber_response):
         """Today, tomorrow, and history prices are sorted and converted to EUR/Wh."""
@@ -178,7 +172,6 @@ class TestElecPriceTibber:
         assert series.iloc[0] == pytest.approx(0.0003109662)
         assert series.iloc[1] == pytest.approx(0.0002970716)
         assert series.iloc[2] == pytest.approx(0.00030468)
-
 
     def test_tibber_normalize_series_preserves_quarter_hour_resolution(self, provider):
         """Quarter-hour Tibber prices keep their native 15-min resolution (no averaging).
@@ -198,7 +191,6 @@ class TestElecPriceTibber:
         assert deltas == [900.0]
         assert provider._resolution_seconds(normalized) == 900
 
-
     def test_tibber_normalize_series_deduplicates_timestamps(self, provider):
         """Duplicate timestamps are collapsed (mean) without changing the resolution."""
         index = pd.DatetimeIndex(
@@ -215,7 +207,6 @@ class TestElecPriceTibber:
         assert len(normalized) == 2
         assert normalized.iloc[0] == pytest.approx(0.20)
         assert normalized.iloc[1] == pytest.approx(0.50)
-
 
     def test_tibber_normalize_series_handles_dst_change(self, provider, set_other_timezone):
         """Prices spanning a DST change (mixed UTC offsets) are normalized, not rejected."""
@@ -249,7 +240,6 @@ class TestElecPriceTibber:
         assert len(series) == 1
         mock_warning.assert_called_once_with("Tibber tomorrow prices not available yet")
 
-
     @patch("requests.post")
     def test_request_forecast_uses_tibber_graphql_api(
         self,
@@ -281,7 +271,6 @@ class TestElecPriceTibber:
         assert "energy" in kwargs["json"]["query"]
         assert kwargs["timeout"] == 30
 
-
     def test_quarter_hour_query_sets_resolution_on_price_info(self):
         """Tibber defines resolution on priceInfo, not on today or tomorrow."""
         compact_query = " ".join(TIBBER_PRICE_QUERY_QUARTER_HOURLY.split())
@@ -290,7 +279,6 @@ class TestElecPriceTibber:
         assert "today(resolution:" not in compact_query
         assert "tomorrow(resolution:" not in compact_query
         assert "priceInfoRange(resolution: QUARTER_HOURLY, last: 672)" in compact_query
-
 
     @pytest.mark.asyncio
     async def test_tibber_update_extrapolates_missing_hours_with_seasonal_history(
@@ -367,7 +355,9 @@ class TestElecPriceTibber:
         assert forecast_call["history_hours"] > 840
 
     @pytest.mark.asyncio
-    async def test_tibber_update_preserves_quarter_hour_resolution_and_slots(self, tibber_provider, monkeypatch):
+    async def test_tibber_update_preserves_quarter_hour_resolution_and_slots(
+        self, tibber_provider, monkeypatch
+    ):
         """15-minute Tibber prices are stored natively and extrapolated on the slot grid.
 
         Proves the resolution-agnostic path: (a) the native 15-min resolution survives
@@ -422,6 +412,64 @@ class TestElecPriceTibber:
         assert steps == [900.0]
         # 00:00..06:00 inclusive at 15-min steps = 25 points (3 API + 22 forecast).
         assert len(stored) == 25
+
+    @pytest.mark.asyncio
+    async def test_hourly_answer_replaces_quarter_hour_prices(self, tibber_provider, monkeypatch):
+        """An hourly answer leaves no older price inside its published and extrapolated slots."""
+        start = to_datetime("2026-07-09T00:00:00+00:00")
+        history, gap = list(range(-120, 0, 15)), [180, 195, 210, 225]
+
+        async def update(minutes, total):
+            # The history is quarter-hourly in both answers, as the queries request it.
+            payload = _tibber_payload(
+                [_price(start.add(minutes=minute).isoformat(), total) for minute in minutes],
+                history=[_price(start.add(minutes=minute).isoformat(), 0.20) for minute in history],
+            )
+            data = TibberGraphQLResponse.model_validate(payload)
+            monkeypatch.setattr(tibber_provider, "_request_forecast", lambda **_: data)
+            await tibber_provider._update_data(force_update=True)
+
+        async def stored(key):
+            series = await tibber_provider.key_to_raw_series(key)
+            return {(stamp - start).total_seconds() / 60: price for stamp, price in series.items()}
+
+        await update(range(0, 180, 15), 0.20)
+        await update([0, 60, 120, 240], 0.50)
+
+        raw = await stored("elecprice_marketprice_raw_wh")
+        assert list(raw) == [*history, 0, 60, 120, *gap, 240, 300, 360]
+        gross = await stored("elecprice_marketprice_wh")
+        for minute in range(-120, 300, 15):
+            expected = 0.0002 if minute in history + gap else 0.0005
+            assert gross[minute] == pytest.approx(expected), minute
+
+    @pytest.mark.asyncio
+    async def test_hourly_answer_forecasts_on_the_hour(self, tibber_provider, monkeypatch):
+        """A quarter-hourly history that starts and ends within an hour does not shift the slots."""
+        start = to_datetime("2026-07-09T00:00:00+00:00")
+
+        def prices(minutes):
+            return [
+                _price(start.add(minutes=minute).isoformat(), 0.1 * (minute // 60 + 2))
+                for minute in minutes
+            ]
+
+        payload = _tibber_payload(prices(range(0, 240, 60)), history=prices(range(-45, 240, 15)))
+        data = TibberGraphQLResponse.model_validate(payload)
+        monkeypatch.setattr(tibber_provider, "_request_forecast", lambda **_: data)
+        histories = []
+
+        def fake_predict(history, slots, slots_per_hour):
+            histories.append(history * 1000)
+            return np.full(slots, 0.0009)
+
+        monkeypatch.setattr(tibber_provider, "_predict_missing_prices", fake_predict)
+        await tibber_provider._update_data(force_update=True)
+
+        assert histories[0] == pytest.approx([0.1, 0.2, 0.3, 0.4, 0.5])
+        raw = await tibber_provider.key_to_raw_series("elecprice_marketprice_raw_wh")
+        forecast = raw[raw == 0.0009].index
+        assert [(stamp - start).total_seconds() / 60 for stamp in forecast] == [240, 300, 360]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("consumption_amt_kwh", [0.0, 0.05])

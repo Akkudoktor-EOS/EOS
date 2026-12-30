@@ -76,15 +76,39 @@ mDNS uses multicast, which does not cross routers and network bridges. Discovery
 
 - EOS installed from source, a release package or as a systemd service on a host in the same
   network as the client.
-- EOS in Docker with the host network (`network_mode: host` in `docker-compose.yaml`,
-  `--network host` for `docker run`) on Linux. The shipped Docker setup uses a bridge network
-  with port mapping; switch it to the host network to make EOS discoverable.
+- EOS in Docker with the host network on Linux, see
+  [Docker with the host network](#network-discovery-docker-host).
 
 Discovery does not work for EOS in a Docker bridge network: the bridge does not forward
-multicast to the local network. `server.mdns_host` does not change that, it only sets the
-announced address. Docker Desktop on macOS and Windows runs containers in a virtual machine,
-so multicast does not reach the local network there either, even with host networking. In
-these cases enter the address of EOS in the client by hand.
+multicast to the local network. The shipped Docker setup (`docker-compose.yaml`, the
+`docker run` examples) uses a bridge network with port mapping. `server.mdns_host` does not
+change that, it only sets the announced address. Docker Desktop on macOS and Windows runs
+containers in a virtual machine, so multicast does not reach the local network there either,
+even with host networking. In these cases enter the address of EOS in the client by hand.
+
+(network-discovery-docker-host)=
+
+### Docker with the host network
+
+On Linux, the override file `docker-compose.host.yaml` runs EOS in the network of the host,
+so the announcement reaches the local network:
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.host.yaml up -d
+```
+
+For `docker run`, replace `-p 8503:8503 -p 8504:8504` with `--network host`.
+
+With the host network:
+
+- EOS listens directly on the host ports `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT`
+  (`.env`, default 8503 and 8504). There is no port mapping, and the ports must be free on the
+  host.
+- EOS is reachable on all addresses of the host and shares the network of the host.
+- Other containers can no longer reach EOS by the service name `eos` in the compose network.
+  They reach it on an address of the host instead.
+- It works on Linux only. Docker Desktop on macOS and Windows has no host network that reaches
+  the local network, use the shipped bridge setup there.
 
 ## EOSdash
 
@@ -177,3 +201,17 @@ EOS announces itself via mDNS. A Home Assistant integration that lists the servi
 
 [EOS connect](https://github.com/ohAnd/EOS_connect) uses `EOS` for energy management and optimization,
 and connects to smart home platforms to monitor, forecast, and control energy flows.
+
+:::{admonition} Note
+:class: note
+EOS Connect writes some of its own settings to the EOS configuration, with recent versions before
+every optimization run. A value you change in EOSdash or with the REST API is then replaced. For
+example:
+
+- `optimization.interval_sec` is set from `eos.time_frame` of EOS Connect (default 3600). For
+  15-minute intervals, set `eos.time_frame` to 900 and restart EOS Connect.
+- `optimization.horizon_hours`, `optimization.terminal_value_mode` and
+  `optimization.terminal_value_euro_per_kwh` are set to values that EOS Connect calculates.
+- `feedintariff.direct_marketing_enabled` is set from the EOS Connect setting for discharging the
+  battery to the grid.
+:::

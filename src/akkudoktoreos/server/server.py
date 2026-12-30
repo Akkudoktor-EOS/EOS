@@ -20,10 +20,13 @@ except ModuleNotFoundError:
 
 import psutil
 from loguru import logger
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 
 from akkudoktoreos.config.configabc import SettingsBaseModel, is_home_assistant_addon
 from akkudoktoreos.core.coreabc import get_config
+
+# A host name or an IPv4 address in a browser. Docker service names may contain underscores.
+_HOST_NAME = r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?"
 
 
 def get_default_host() -> str:
@@ -66,11 +69,17 @@ def validate_ip_or_hostname(value: str) -> str:
     is a valid hostname according to RFC 1123, which allows domain names consisting
     of alphanumeric characters and hyphens, with specific length and structure rules.
 
+    A hostname is not resolved: an outage of the name service must not make the configuration
+    invalid. An unknown host shows when it is used.
+
     Args:
         value (str): The input string to validate.
 
     Returns:
         IP address: Valid IP address or hostname.
+
+    Raises:
+        ValueError: If the string is neither.
     """
     try:
         ipaddress.ip_address(value)
@@ -85,12 +94,10 @@ def validate_ip_or_hostname(value: str) -> str:
         r"^(?=.{1,253}$)(?!-)[A-Z\d-]{1,63}(?<!-)" r"(?:\.(?!-)[A-Z\d-]{1,63}(?<!-))*\.?$",
         re.IGNORECASE,
     )
-    if not bool(hostname_regex.fullmatch(value)):
+    # A name whose last label is a number is a mistyped IP address, e.g. "192.0.2.300".
+    last_label = value.rstrip(".").rpartition(".")[2]
+    if not hostname_regex.fullmatch(value) or last_label.isdigit():
         raise ValueError(f"Not a valid hostname: {value}")
-
-    ip = socket.gethostbyname(value)
-    if ip is None:
-        raise ValueError(f"Unknown host: {value}")
 
     return value
 
@@ -434,6 +441,20 @@ class ServerCommonSettings(SettingsBaseModel):
     verbose: Optional[bool] = Field(
         default=False, json_schema_extra={"description": "Enable debug output"}
     )
+    eos_public_url: Optional[str] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "Public EOS base URL for the link to EOS in the footer of EOSdash, including an "
+                "optional proxy path prefix. Set this if browsers reach EOS by another address "
+                "than EOSdash, e.g. behind a reverse proxy, or by a mapped port; it does not "
+                "change the bind address or the address EOSdash uses to reach EOS. Without it, "
+                "the link uses `host`, or the request host for a wildcard address, and `port`. "
+                "Changes take effect after a restart of EOSdash."
+            ),
+            "examples": ["https://eos.example.com"],
+        },
+    )
     startup_eosdash: Optional[bool] = Field(
         default=True,
         json_schema_extra={"description": "EOS server to start EOSdash server. Defaults to True."},
@@ -464,6 +485,34 @@ class ServerCommonSettings(SettingsBaseModel):
                 "request host and EOSdash port. Raw forwarded headers are not used."
             ),
             "examples": ["https://energy.example.com/dashboard"],
+        },
+    )
+    trusted_hosts: Optional[list[str]] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "Host names that EOS and EOSdash may be reached by, as protection against DNS "
+                "rebinding. Defaults to None: no check. With a list, requests to any other host "
+                "name are refused. IP addresses, localhost, the name of the computer or container "
+                "EOS runs on, and the hosts of `host`, `eosdash_host`, `eos_public_url` and "
+                "`eosdash_public_url` are always allowed. "
+                "List all other names in use, e.g. the one of Home Assistant for Ingress, or a "
+                "Docker service name. If a wrong list locks you out, open EOSdash by its IP "
+                "address. Changes take effect in EOSdash after a restart of EOSdash."
+            ),
+            "examples": [None, ["homeassistant.local", "eos"]],
+        },
+    )
+    frame_ancestors: Optional[list[str]] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "Origins of the pages that may show EOS and EOSdash in a frame, as protection "
+                "against clickjacking. Defaults to None: every page. With a list, browsers show "
+                "the frame only in pages of the same origin, e.g. Home Assistant Ingress, and of "
+                "the listed origins. Changes take effect in EOSdash after a restart of EOSdash."
+            ),
+            "examples": [None, ["http://homeassistant.local:8123"]],
         },
     )
     eosdash_supervise_interval_sec: int = Field(
@@ -533,9 +582,9 @@ class ServerCommonSettings(SettingsBaseModel):
         },
     )
 
-    @field_validator("eosdash_public_url")
+    @field_validator("eos_public_url", "eosdash_public_url")
     @classmethod
-    def validate_eosdash_public_url(cls, value: Optional[str]) -> Optional[str]:
+    def validate_public_url(cls, value: Optional[str], info: ValidationInfo) -> Optional[str]:
         """Require an absolute HTTP(S) base URL without credentials or query data."""
         if value is None:
             return None
@@ -552,11 +601,36 @@ class ServerCommonSettings(SettingsBaseModel):
             or "\\" in value
             or any(character.isspace() or ord(character) < 32 for character in value)
         ):
-            raise ValueError("EOSdash public URL must be an absolute HTTP(S) base URL.")
+            raise ValueError(f"{info.field_name} must be an absolute HTTP(S) base URL.")
         # Accessing port also validates its numeric range.
         if parsed.port == 0:
-            raise ValueError("EOSdash public URL port must be positive.")
+            raise ValueError(f"The port of {info.field_name} must be positive.")
         return value.rstrip("/")
+
+    @field_validator("trusted_hosts")
+    @classmethod
+    def validate_trusted_hosts(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        """Require host names. An entry that never matches would lock the user out."""
+        for host in value or []:
+            if not re.fullmatch(rf"{_HOST_NAME}(:[0-9]{{1,5}})?", host):
+                raise ValueError(
+                    f"Not a host name such as 'homeassistant.local': '{host}'. Enter it without "
+                    "scheme, path and wildcard. IP addresses need no entry."
+                )
+        return value
+
+    @field_validator("frame_ancestors")
+    @classmethod
+    def validate_frame_ancestors(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        """Require origins. The entries go into a header, so nothing else may get in."""
+        for origin in value or []:
+            match = re.fullmatch(rf"https?://{_HOST_NAME}(?::([0-9]{{1,5}}))?", origin)
+            if not match or not 0 < int(match[1] or 80) <= 65535:
+                raise ValueError(
+                    f"Not an origin such as 'http://homeassistant.local:8123': '{origin}'. Enter "
+                    "it without path and wildcard. Browsers do not support IPv6 addresses here."
+                )
+        return value
 
     @field_validator("mdns_host")
     @classmethod

@@ -225,9 +225,15 @@ class TestSphinxDocumentation:
 
         assert not bad_lines, f"Sphinx build contained errors:\n" + "\n".join(bad_lines)
 
-        # Update stored hash
-        HASH_FILE.parent.mkdir(parents=True, exist_ok=True)
-        HASH_FILE.write_text(json.dumps({"hash": sphinx_changed}, indent=2))
+        # EOS_DOCS_API=0 leaves out the pages of the EOS API, see docs/conf.py.
+        with_api = os.environ.get("EOS_DOCS_API") != "0"
+        api_pages = DIR_BUILD_DOCS / "html" / "akkudoktoreos" / "_autosummary"
+        assert api_pages.exists() == with_api
+
+        # Update stored hash, but not for a build that left pages out
+        if with_api:
+            HASH_FILE.parent.mkdir(parents=True, exist_ok=True)
+            HASH_FILE.write_text(json.dumps({"hash": sphinx_changed}, indent=2))
 
 
 class TestReadTheDocsConfig:

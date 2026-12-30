@@ -46,6 +46,7 @@ from akkudoktoreos.optimization.request.grid import TimeGrid
 from akkudoktoreos.optimization.reserve import (
     ReserveTargets,
     default_reserve_time_windows,
+    reserve_load_margin_wh,
     reserve_targets,
     reserve_window_percent,
 )
@@ -71,6 +72,9 @@ INVERTER_NO_POWER = "inverter_no_power"
 # How far back the latest "run started" report of a home appliance is looked up.
 RUN_STARTED_LOOKBACK_HOURS = 48
 
+# How far beyond the age limit an outdated SoC measurement is looked up, only to name its age.
+OUTDATED_SOC_LOOKBACK_HOURS = 24
+
 
 @dataclass
 class ElectricDevices:
@@ -89,7 +93,11 @@ class ElectricDevices:
         vehicle_targets: Charge target per vehicle (None where none is active).
         full_charge_targets: Periodic full charge per battery (None where not due).
         reserve_targets: Reserve for unplanned consumption per battery (None where it has none
-            or no reserve window lies in the control horizon).
+            or no reserve window lies in the control horizon, and with ``reserve_mode =
+            "load_margin"``).
+        load_margin_wh: Load per control slot that stands for the reserves of the batteries
+            with ``reserve_mode = "load_margin"`` [Wh]; empty without such a battery. Slot 0
+            holds the part still ahead.
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
         charge_rates: Positive grid charge levels of the batteries together, ascending, see
@@ -109,6 +117,7 @@ class ElectricDevices:
     vehicle_targets: list[Optional[VehicleTarget]] = field(default_factory=list)
     full_charge_targets: list[Optional[FullChargeTarget]] = field(default_factory=list)
     reserve_targets: list[Optional[ReserveTargets]] = field(default_factory=list)
+    load_margin_wh: list[float] = field(default_factory=list)
     battery_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     vehicle_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     charge_rates: tuple[float, ...] = (1.0,)
@@ -231,14 +240,13 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             # hide an older SoC within the age limit. An explicit NaN stays an invalid sample.
             latest = latest_value(dates, values, observation)
             if latest is None:
-                raise ValueError("No SoC record")
+                raise ValueError(await self._no_fresh_soc_cause(device.measurement_key_soc_factor))
             date, value = latest
-            if (
-                observation.timestamp() - date.timestamp() > self.max_age_seconds
-                or not math.isfinite(value)
-                or not 0 <= value <= 1
-            ):
-                raise ValueError("Invalid or stale SoC factor")
+            age_seconds = observation.timestamp() - date.timestamp()
+            if age_seconds > self.max_age_seconds:
+                raise ValueError(self._outdated_soc_cause(age_seconds))
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"the measured value {value} is not a factor from 0 to 1")
             return float(value) * 100.0
         except (ValueError, KeyError) as exc:
             cause = "no measurement channel" if isinstance(exc, KeyError) else str(exc)
@@ -255,6 +263,28 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                 )
             )
             return 0
+
+    def _outdated_soc_cause(self, age_seconds: float) -> str:
+        """Name the age of the latest SoC measurement and the limit it exceeds."""
+        return (
+            f"the latest measurement is {math.ceil(age_seconds)} s old, limit "
+            f"optimization.measurement_max_age_seconds = {self.max_age_seconds} s"
+        )
+
+    async def _no_fresh_soc_cause(self, key: str) -> str:
+        """Say whether the latest SoC measurement is outdated or there is none at all."""
+        observation = self.grid.observation
+        lookback_seconds = self.max_age_seconds + OUTDATED_SOC_LOOKBACK_HOURS * 3600
+        try:
+            dates, values = await self._history(key, observation.subtract(seconds=lookback_seconds))
+        except Exception as exc:
+            # This read only words the warning: a storage error must not stop the planning.
+            logger.warning(f"Cannot look up the latest SoC measurement of {key}: {exc}")
+            return f"no measurement in the last {self.max_age_seconds} s"
+        latest = latest_value(dates, values, observation)
+        if latest is None:
+            return f"no measurement in the last {lookback_seconds} s"
+        return self._outdated_soc_cause(observation.timestamp() - latest[0].timestamp())
 
     async def _history(self, key: str, start: DateTime) -> tuple[list[Any], list[Any]]:
         """Return the measured values of ``key`` from ``start`` up to now, empty if unknown."""
@@ -428,6 +458,44 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         if hold_until.timestamp() > limit.timestamp():
             hold_until = limit
         return hold_until, remaining
+
+    def _load_margin(self, device: BatteriesCommonSettings, unit: StorageParams) -> list[float]:
+        """Return the load per control slot that stands for the reserve of a battery [Wh].
+
+        For ``reserve_mode = "load_margin"``: the energy between the minimum SoC and the reserve
+        of the resolved battery, spread over the reserve windows ahead
+        (``reserve_load_margin_wh``). Empty without a reserve or without a reserve window that
+        begins after the run in the control horizon.
+        """
+        windows = device.reserve_soc_time_windows
+        reserve = device.reserve_soc_percentage
+        if reserve is None and (
+            windows is None or all(window.value is None for window in windows.windows)
+        ):
+            return []
+        grid = self.grid
+        margin = reserve_load_margin_wh(
+            windows=windows or default_reserve_time_windows(),
+            reserve_percent=None if reserve is None else float(reserve),
+            min_soc_percent=unit.min_soc_pct,
+            max_soc_percent=unit.max_soc_pct,
+            capacity_wh=unit.capacity_wh,
+            slot0_datetime=grid.start,
+            start_slot=0,
+            end_slot=grid.control_slots,
+            slot_seconds=grid.interval_seconds,
+            first_slot_fraction=grid.first_slot_fraction,
+        )
+        if not any(value > 0.0 for value in margin):
+            return []
+        logger.debug(
+            "Battery reserve of {} as load margin: {:.0f} Wh in {} of {} slots.",
+            device.device_id,
+            sum(margin),
+            sum(value > 0.0 for value in margin),
+            len(margin),
+        )
+        return margin
 
     def _reserve(
         self, device: BatteriesCommonSettings, unit: StorageParams
@@ -635,7 +703,15 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                     full_charge_hold_slots=due[2],
                 )
                 target = due[1]
-            reserve = self._reserve(device, unit)
+            reserve: Optional[ReserveTargets] = None
+            if device.reserve_mode == "load_margin":
+                # The reserve is consumption the forecast may miss: no floor, no target.
+                margin = self._load_margin(device, unit)
+                if margin:
+                    held = result.load_margin_wh or [0.0] * len(margin)
+                    result.load_margin_wh = [a + b for a, b in zip(held, margin)]
+            else:
+                reserve = self._reserve(device, unit)
             if reserve is not None:
                 # Planned discharge stops at the reserve (the battery itself does not).
                 unit = replace(unit, discharge_floor_pct=reserve.floor_percent)
@@ -699,7 +775,10 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                 )
             if battery_id is not None:
                 if battery_id in attached:
-                    raise ValueError(f"Battery {battery_id} has more than one inverter.")
+                    raise ValueError(
+                        f"Battery {battery_id} has more than one inverter. "
+                        'See "Several inverters at one battery" in the documentation.'
+                    )
                 attached.add(battery_id)
             # The derating of the inverter profile applies at the measured ambient
             # temperature, 45 degC without a measurement.
@@ -896,6 +975,32 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             none_until = moment
         return *count_of_day([count for _, count in reports], num_cycles), none_until
 
+    def _report_windows_without_value(
+        self, device: HomeApplianceCommonSettings, running: bool
+    ) -> None:
+        """Report cycle windows without a cycle index; without any index nothing is planned."""
+        sequence = device.cycle_time_windows
+        windows = [] if sequence is None else sequence.windows
+        ignored = sum(window.value is None for window in windows)
+        if not ignored:
+            return
+        name = device.device_id
+        path = f"devices/home_appliances/{name}/cycle_time_windows"
+        if ignored < len(windows):
+            logger.warning(
+                f"{ignored} of {len(windows)} cycle windows of home appliance {name} have no value "
+                f"(the cycle index) and are ignored. See {path}."
+            )
+            return
+        planned = "Only the run in progress" if running else "No run"
+        message = (
+            f"{planned} of home appliance {name} is planned: none of its cycle windows has a value "
+            f"(the cycle index, 0 for the first cycle). See {path}."
+        )
+        logger.error(message)
+        code = APPLIANCE_CYCLES_REDUCED if running else APPLIANCE_NOT_PLANNED
+        self.warnings.append(PlanningWarning(code=code, message=message, devices=[name]))
+
     async def _appliance(self, device: HomeApplianceCommonSettings) -> Optional[AppliancePlanInput]:
         """Return the runs to plan of an appliance, None if it is left out.
 
@@ -969,6 +1074,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             self.warnings.append(
                 PlanningWarning(code=APPLIANCE_RULE_STRICT, message=message, devices=[name])
             )
+        self._report_windows_without_value(device, planned.model.run_in_progress)
         if complete(planned):
             return planned
 

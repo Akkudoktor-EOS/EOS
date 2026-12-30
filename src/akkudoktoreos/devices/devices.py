@@ -1,13 +1,10 @@
 """General configuration settings for simulated devices for optimization."""
 
-import json
-from typing import Any, Optional, TextIO, cast
+from typing import Any, Optional
 
-from loguru import logger
 from pydantic import Field, computed_field, field_validator, model_validator
 
 from akkudoktoreos.config.configabc import ConfigScope, SettingsBaseModel
-from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import ConfigMixin, SingletonMixin
 from akkudoktoreos.core.emplan import ResourceStatus
 from akkudoktoreos.core.pydantic import ConfigDict, PydanticBaseModel
@@ -56,7 +53,6 @@ class DevicesCommonSettings(SettingsBaseModel):
                     "bat0": {
                         "device_id": "bat0",
                         "profile_adjustment": {"nominal_capacity_wh": 8000},
-                        "ports": [],
                     }
                 }
             ],
@@ -87,7 +83,6 @@ class DevicesCommonSettings(SettingsBaseModel):
                     "ev0": {
                         "device_id": "ev0",
                         "profile_adjustment": {"nominal_capacity_wh": 60000},
-                        "ports": [],
                     }
                 }
             ],
@@ -142,7 +137,6 @@ class DevicesCommonSettings(SettingsBaseModel):
                         "device_id": "dishwasher",
                         "consumption_wh": 1500,
                         "duration_h": 2.0,  # required field
-                        "ports": [{"bus_id": "bus_ac", "port_id": "p_ac", "direction": "sink"}],
                     },
                 },
             ],
@@ -289,7 +283,7 @@ class ResourceKey(PydanticBaseModel):
         Returns:
             int: Hash value derived from the resource_id and actuator_id.
         """
-        return hash(self.resource_id + self.actuator_id if self.actuator_id else "")
+        return hash(self.as_tuple())
 
     def as_tuple(self) -> tuple[str, Optional[str]]:
         """Return the key as a tuple for internal dictionary indexing."""
@@ -365,29 +359,3 @@ class ResourceRegistry(SingletonMixin, ConfigMixin, PydanticBaseModel):
             key (ResourceKey): Identifier for the resource.
         """
         return key in self.latest
-
-    def save(self) -> None:
-        """Save the registry to file."""
-        # Make explicit cast to make mypy happy
-        cache_file = cast(
-            TextIO, CacheFileStore().create(key="resource_registry", mode="w+", suffix=".json")
-        )
-        cache_file.seek(0)
-        cache_file.write(self.model_dump_json(indent=4))
-        cache_file.truncate()  # Important to remove leftover data!
-
-    def load(self) -> None:
-        """Load registry state from file and update the current instance."""
-        cache_file = CacheFileStore().get(key="resource_registry")
-        if cache_file:
-            try:
-                cache_file.seek(0)
-                data = json.load(cache_file)
-                loaded = self.__class__.model_validate(data)
-
-                self.keep_history = loaded.keep_history
-                self.history_size = loaded.history_size
-                self.latest = loaded.latest
-                self.history = loaded.history
-            except Exception as e:
-                logger.error("Can not load resource registry: {}", e)

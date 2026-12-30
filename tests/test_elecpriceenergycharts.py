@@ -19,6 +19,7 @@ from akkudoktoreos.prediction.elecpriceenergycharts import (
     ElecPriceEnergyCharts,
     EnergyChartsElecPrice,
 )
+from akkudoktoreos.prediction.feedintariffenergycharts import FeedInTariffEnergyCharts
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 DIR_TESTDATA = Path(__file__).absolute().parent.joinpath("testdata")
@@ -41,6 +42,9 @@ def provider(config_eos):
     )
     provider = ElecPriceEnergyCharts()
     provider.highest_orig_datetime = None
+    # Left by another test: the pause after a failed request and the market of the stored prices.
+    provider._request_paused_until = None
+    provider._held_market = provider._requested_market = None
     assert provider.enabled()
     provider._db_reset_state()
     return provider
@@ -280,23 +284,28 @@ class TestElecPriceEnergyCharts:
         assert provider._coverage_resolution_seconds(source) == expected_seconds
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("host_timezone", ["UTC", "Europe/Berlin"])
-    @pytest.mark.parametrize("history_interval_minutes", [15, 60])
-    @pytest.mark.parametrize("recent_source_points", [None, 5])
     @pytest.mark.parametrize(
-        ("now", "last_price", "interval_minutes", "needs_update"),
+        (
+            "now",
+            "last_price",
+            "interval_minutes",
+            "needs_update",
+            "host_timezone",
+            "history_interval_minutes",
+            "recent_source_points",
+        ),
         [
-            ("2026-01-15 13:59:59", "2026-01-15 23:00", 15, True),
-            ("2026-01-15 13:59:59", "2026-01-15 23:45", 15, False),
-            ("2026-01-15 13:59:59", "2026-01-15 23:00", 60, False),
-            ("2026-01-15 14:00:00", "2026-01-16 23:00", 15, True),
-            ("2026-01-15 14:00:00", "2026-01-16 23:45", 15, False),
-            ("2026-01-15 14:00:00", "2026-01-16 23:00", 60, False),
-            ("2026-01-15 14:00:00", "2026-01-15 23:45", 15, True),
-            ("2026-03-28 14:00:00", "2026-03-29 23:45", 15, False),
-            ("2026-03-28 14:00:00", "2026-03-29 23:30", 15, True),
-            ("2026-10-24 14:00:00", "2026-10-25 23:45", 15, False),
-            ("2026-10-24 14:00:00", "2026-10-25 23:30", 15, True),
+            ("2026-01-15 13:59:59", "2026-01-15 23:00", 15, True, "UTC", 60, 5),
+            ("2026-01-15 13:59:59", "2026-01-15 23:45", 15, False, "Europe/Berlin", 60, 5),
+            ("2026-01-15 13:59:59", "2026-01-15 23:00", 60, False, "UTC", 15, 5),
+            ("2026-01-15 14:00:00", "2026-01-16 23:00", 15, True, "Europe/Berlin", 15, 5),
+            ("2026-01-15 14:00:00", "2026-01-16 23:45", 15, False, "UTC", 60, None),
+            ("2026-01-15 14:00:00", "2026-01-16 23:00", 60, False, "Europe/Berlin", 15, None),
+            ("2026-01-15 14:00:00", "2026-01-15 23:45", 15, True, "UTC", 15, None),
+            ("2026-03-28 14:00:00", "2026-03-29 23:45", 15, False, "Europe/Berlin", 60, None),
+            ("2026-03-28 14:00:00", "2026-03-29 23:30", 15, True, "UTC", 60, 5),
+            ("2026-10-24 14:00:00", "2026-10-25 23:45", 15, False, "Europe/Berlin", 60, 5),
+            ("2026-10-24 14:00:00", "2026-10-25 23:30", 15, True, "UTC", 15, 5),
         ],
     )
     async def test_update_data_refreshes_incomplete_published_intervals(
@@ -311,7 +320,13 @@ class TestElecPriceEnergyCharts:
         interval_minutes: int,
         needs_update: bool,
     ) -> None:
-        """Fetch missing source intervals without refreshing an already complete day."""
+        """Fetch missing source intervals without refreshing an already complete day.
+
+        The host zone, the older cadence and the number of recent points are spread over the
+        cases: each of their values occurs with both outcomes.
+
+        Variants: one per publication time, resolution and clock change, the expectation differs.
+        """
         set_other_timezone(host_timezone)
         provider.config.merge_settings_from_dict(
             {"general": {"latitude": 52.52, "longitude": 13.405}}
@@ -1002,3 +1017,141 @@ class TestExtrapolationHistory:
         history = predict.call_args.args[0]
         assert len(history) == 48
         assert history[-1] == pytest.approx(77.0 / 1_000_000)
+
+
+class TestMissingPrices:
+    """Energy-Charts returns ``null`` for slots without a published price."""
+
+    def test_slots_without_a_price_are_dropped(self, provider, sample_energycharts_json):
+        seconds = sample_energycharts_json["unix_seconds"]
+        prices = sample_energycharts_json["price"]
+        response = {**sample_energycharts_json, "price": [None, *prices[1:-1], None]}
+
+        data = provider._validate_data(json.dumps(response))
+
+        assert data.unix_seconds == seconds[1:-1]
+        assert data.price == prices[1:-1]
+
+    def test_invalid_prices_are_still_rejected(self, provider, sample_energycharts_json):
+        prices = sample_energycharts_json["price"]
+        response = {**sample_energycharts_json, "price": [None, "n/a", *prices[2:]]}
+
+        with pytest.raises(ValueError, match="Input should be a valid number"):
+            provider._validate_data(json.dumps(response))
+
+    @pytest.mark.asyncio
+    async def test_update_data_bridges_a_day_without_prices(self, provider):
+        """The bidding zone HR had no prices for a whole day (issue #1829)."""
+        start = to_datetime("2024-12-11 00:00:00", in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(start)
+        response = _hourly_prices("2024-12-08 00:00:00", 10.0, 96).model_dump()
+        response["price"][24:48] = [None] * 24
+        prices = provider._validate_data(json.dumps(response))
+        with (
+            patch.object(ElecPriceEnergyCharts, "_request_forecast", return_value=prices),
+            patch.object(
+                ElecPriceEnergyCharts, "_predict", side_effect=lambda history, slots, **_: np.zeros(slots)
+            ) as predict,
+        ):
+            await provider._update_data(force_update=True)
+
+        history = predict.call_args.args[0]
+        assert len(history) == 96
+        assert history == pytest.approx(10.0 / 1_000_000)
+
+
+class TestSourceDoesNotAnswer:
+    """Every attempt may block a run for minutes."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "provider_class, key",
+        [
+            (ElecPriceEnergyCharts, "elecprice_marketprice_raw_wh"),
+            (FeedInTariffEnergyCharts, "feed_in_tariff_raw_wh"),
+        ],
+    )
+    async def test_requests_pause_after_a_timeout(self, config_eos, provider_class, key):
+        start = to_datetime(in_timezone="Europe/Berlin").start_of("hour")
+        get_ems().set_start_datetime(start)
+        provider = provider_class()
+        provider._db_reset_state()
+        provider._held_market = provider._requested_market = None
+        provider._request_paused_until = None
+        await provider.key_from_series(
+            key, pd.Series(0.0001, index=[start.subtract(hours=hour) for hour in range(400, 0, -1)])
+        )
+        provider.highest_orig_datetime = start.subtract(hours=1)
+
+        async def requested(error, **kwargs):
+            with (
+                patch.object(provider, "_request_forecast", side_effect=error) as request,
+                patch.object(
+                    provider_class, "_predict_ets", side_effect=lambda h, **kw: np.zeros(kw["hours"])
+                ),
+            ):
+                await provider.update_data(force_enable=True, **kwargs)
+            return request.call_count == 1
+
+        timeout = requests.exceptions.ReadTimeout("boom")
+        # An error that comes at once does not pause the requests.
+        assert await requested(ValueError("schema"))
+        assert await requested(timeout)
+        assert not await requested(timeout)
+        assert await requested(timeout, force_update=True)
+        assert not await requested(timeout)
+        provider._request_paused_until = to_datetime().subtract(seconds=1)
+        assert await requested(timeout)
+        # Without prices there is nothing to plan with.
+        provider.highest_orig_datetime = None
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            await requested(timeout)
+        provider._request_paused_until = None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "provider_class, key",
+        [
+            (ElecPriceEnergyCharts, "elecprice_marketprice_raw_wh"),
+            (FeedInTariffEnergyCharts, "feed_in_tariff_raw_wh"),
+        ],
+    )
+    async def test_update_after_an_outage_replaces_the_missed_days(
+        self, config_eos, provider_class, key
+    ):
+        start = to_datetime("2024-12-10 00:00:00")
+        get_ems().set_start_datetime(start)
+        provider = provider_class()
+        provider._db_reset_state()
+        provider._held_market = provider._requested_market = None
+        provider._request_paused_until = None
+        last_original = start.subtract(days=3)
+        # The missed days hold extrapolated values.
+        history = pd.date_range(start=start.subtract(days=35), end=start, freq="1h")
+        await provider.key_from_series(key, pd.Series(0.0001, index=history))
+        provider.highest_orig_datetime = last_original
+
+        def published(start_date, **kwargs):
+            first = int(to_datetime(start_date).timestamp())
+            unix_seconds = list(range(first, int(start.add(days=1).timestamp()), 3600))
+            return EnergyChartsElecPrice(
+                license_info="",
+                unix_seconds=unix_seconds,
+                price=[200.0] * len(unix_seconds),
+                unit="EUR/MWh",
+                deprecated=False,
+            )
+
+        with (
+            patch.object(provider, "_request_forecast", side_effect=published) as request,
+            patch.object(
+                provider_class, "_predict_ets", side_effect=lambda h, **kw: np.zeros(kw["hours"])
+            ),
+        ):
+            await provider._update_data(force_update=False)
+
+        assert request.call_args.kwargs["start_date"] == last_original.format("YYYY-MM-DD")
+        missed = await provider.key_to_raw_series(
+            key=key, start_datetime=last_original.add(hours=1), end_datetime=start
+        )
+        assert missed.to_numpy() == pytest.approx(200.0 / 1_000_000)

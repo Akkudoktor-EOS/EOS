@@ -116,7 +116,7 @@ Each stationary battery needs an assigned inverter.
                     "nominal_power_w": 10000,
                     "max_ac_charge_power_w": 5000
                 },
-                "battery_id": "bat1"
+                "battery_id": "battery1"
             }
         }
     }
@@ -180,8 +180,8 @@ To keep other values, save an own inverter profile and select it.
     "devices": {
         "max_electric_vehicles": 1,
         "electric_vehicles": {
-            "ev1": {
-                "device_id": "ev1",
+            "ev11": {
+                "device_id": "ev11",
                 "battery_profile": "generic-ev",
                 "profile_adjustment": {
                     "nominal_capacity_wh": 50000,
@@ -192,12 +192,13 @@ To keep other values, save an own inverter profile and select it.
                 "max_soc_percentage": 80
             }
         }
-    },
-    "measurement": {
-        "electric_vehicle_soc_keys": ["ev1_soc"]
     }
 }
 ```
+
+EOS reads the state of charge from the measurement `<device_id>-soc-factor`, here `ev11-soc-factor`,
+as a factor from 0 to 1. Without a recent value, the vehicle is planned as empty. See
+[](#supplying-battery-and-ev-soc).
 
 #### Battery simulation configuration
 
@@ -383,19 +384,52 @@ The plan then:
   export and peak shaving stop at the reserve.
 
 The reserve only shapes the plan. The battery itself still discharges down to
-`min_soc_percentage`, so consumption the forecast does not contain is covered from the reserve. A
-slot in which the plan would only hold the battery at the reserve is sent as "discharge allowed"
-for that reason. The inverter cannot tell forecast from unplanned consumption, so in such a slot
-it covers all consumption from the reserve, also the part the plan expected from the grid; that is
-still cheap stored energy replacing expensive grid energy. When a run starts inside a window below
-the reserve (the reserve was used), the plan keeps the current state of charge and refills the
-reserve at the cheapest price: a later slot of the window needs the reserve again as soon as an
-earlier slot of the window could refill it for less than the later slot's import price, counting
-the round-trip losses of the battery (charging times discharging efficiency). With a time-of-use
-tariff, for example a cheap zone around noon and an expensive one in the evening, the reserve is
-refilled around noon for the evening; it is not refilled at the expensive prices themselves.
-Without a cheaper slot the window keeps the current state of charge, and the reserve is refilled
-for the next window.
+`min_soc_percentage`, so consumption the forecast does not contain is covered from the reserve.
+How the reserve is kept for that consumption depends on what controls the battery:
+
+- With threshold peak shaving (`adapter_supports_peak_shaving`: the adapter or flow applies
+  `peak_shaving_threshold_w` of the instructions), the instructions of the battery inside a reserve
+  window carry the grid import the plan expects in that time step as the threshold (`reserve_mode`
+  `"window"`). Where the reserve limits what the battery gives the house (the battery is at its
+  reserve, or the plan discharges it down to the reserve in that time step), the instruction holds
+  the battery (`NON_EXPORT`, or `IDLE` without PV charging) instead of letting it discharge for the
+  house. Kept at the threshold, the battery delivers what the plan discharges, stops at the reserve
+  by itself and covers from the reserve only what the house draws beyond the plan. The planned
+  consumption does not use the reserve. The plan and the series of the solution stay as simulated;
+  only the instructions differ.
+
+  Every watt beyond the planned import is consumption the plan does not contain, the ordinary
+  deviation of the load from its forecast included: where the instruction holds the battery, it
+  comes from the reserve. Where the instruction lets the battery discharge for the house, the
+  threshold changes nothing. Some time steps differ. In a time step in which the plan charges the
+  battery from the grid, the reserve sets no threshold: what the house draws there comes from the
+  grid, and the charge of the reserve is not cut for it. The same holds while a periodic full charge
+  is held, in which the battery must not discharge. A battery that starts a run inside a window at
+  its minimum SoC has no reserve left to keep: its time steps carry no threshold of the reserve
+  until the plan has refilled the reserve.
+
+  The threshold is a power, while the plan knows the energy of each time step. A vehicle that is
+  full after a part of the time step counts with its rated charge power at the planned level for
+  the whole time step. Whatever else changes its power within a time step counts with its mean:
+  while a heat pump or an appliance draws more than that, or after another battery has run empty,
+  a held battery covers the import above the threshold. Batteries with a reserve share the grid
+  meter: each gets the planned import of the site as its threshold, and what controls them has to
+  share the import above it. An export of the battery to the grid (direct marketing) is not held:
+  it goes on below the reserve until its time step ends.
+- Without it, an executor would ignore the threshold and could not use a held reserve at all. A
+  slot in which the plan would only hold the battery at the reserve is therefore sent as
+  "discharge allowed". The inverter cannot tell forecast from unplanned consumption, so in such a
+  slot it covers all consumption from the reserve, also the part the plan expected from the grid;
+  that is still cheap stored energy replacing expensive grid energy.
+
+When a run starts inside a window below the reserve (the reserve was used), the plan keeps the
+current state of charge and refills the reserve at the cheapest price: a later slot of the window
+needs the reserve again as soon as an earlier slot of the window could refill it for less than the
+later slot's import price, counting the round-trip losses of the battery (charging times discharging
+efficiency). With a time-of-use tariff, for example a cheap zone around noon and an expensive one in
+the evening, the reserve is refilled around noon for the evening; it is not refilled at the
+expensive prices themselves. Without a cheaper slot the window keeps the current state of charge,
+and the reserve is refilled for the next window.
 
 Unused reserve energy is not lost: it stays in the battery and is credited by the terminal value.
 The penalty `optimization.penalties.battery_reserve_miss` (default `10`, in EUR per percent point
@@ -461,6 +495,84 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
 }
 ```
 
+###### Reserve as a margin on the load forecast
+
+`reserve_mode` (default `"window"`) selects how the reserve of a battery is planned. With
+`"load_margin"` the reserve is not a state of charge the plan has to keep. The energy between
+`min_soc_percentage` and the reserve is treated as consumption the forecast may miss: it is added
+to the load forecast of the windows ahead, spread evenly over each window. A reserve of 50 % with
+a minimum of 10 % of a 10 kWh battery is 4 kWh; in the default window of 16 hours the plan counts
+250 W on top of the forecast load.
+
+The reserve is set as a state of charge, so the energy it stands for changes with the minimum and
+the capacity. To keep a given energy, set `reserve_soc_percentage` to the minimum plus that energy
+as a share of the capacity: for 15 kWh in a 29.4 kWh battery with a minimum of 10 %, that is
+10 % + 15 / 29.4 × 100 % ≈ 61 %.
+
+The reserve is charged before a window and free to use inside it:
+
+- Before a window the plan provides for the margin as for any other load. It charges for it
+  where that is cheaper than importing later, for example in a cheap night. With a flat price it
+  charges nothing for it, as buying earlier only adds the losses.
+- A window that has begun carries no margin. The plan follows the forecast there and keeps no
+  energy back for that window, so the battery covers the consumption as it comes, also
+  consumption the forecast did not contain. What is not consumed stays in the battery for the
+  plan to use.
+- A reserve that was used is not refilled inside the window. The next window is charged for
+  where the plan would charge for consumption anyway, never at a price above that of the import
+  it replaces.
+- The battery has no reserve floor and the objective no reserve penalty
+  (`battery_reserve_miss` does not apply). Nothing is carried from one run to the next.
+
+The same holds with threshold peak shaving (`adapter_supports_peak_shaving`): the instructions
+carry no threshold of the reserve and do not hold the battery for it. The reserve is cheap energy
+for the window, used for planned and unplanned consumption alike. Holding it for unplanned
+consumption alone costs the difference between the day price and the refill price for every
+kWh that stays in the battery while the house imports; to keep the reserve for unplanned
+consumption, use `"window"` with threshold peak shaving.
+
+The reserve of a window is bought before the window begins, so the cheap hours have to lie
+before its start. With the default window from 06:00 a cheap night does. A window that contains
+its cheapest hours gets less reserve or none: an all-day window, or a window from 06:00 when the
+cheapest hours of the day come at noon. Choose the windows accordingly, or use `"window"`.
+
+Every occurrence of a window that begins after the run stands for the reserve once, as far as it
+lies in the horizon: two windows of eight hours plan twice the energy of one window of sixteen
+hours. A window that does not start or end on a slot boundary gives a slot the share of the time
+it covers. Where windows overlap, the first one applies for the time they share.
+
+Ahead of a window the plan includes the margin: its load, grid import and costs are higher and
+its state of charge is lower in the slots of that window than what is to be expected. The value
+of the energy left at the end of the horizon and the tail after it follow the forecast without
+the margin.
+
+No state of charge is kept for a given time:
+
+- Inside a window nothing keeps the energy for the reserve. The plan may use it for planned
+  consumption and, with direct marketing, export it.
+- A battery that enters a window with less than the reserve is not held for that window.
+- The margin of the next window is in the plan as soon as that window is in the horizon. Where
+  no cheaper hour lies before it, the plan can keep energy for it and hold the battery in hours
+  of the running window.
+
+For a reserve the plan must not touch, for example for backup power, use `"window"`.
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_soc_percentage": 50,
+                "reserve_mode": "load_margin",
+                "adapter_supports_peak_shaving": true
+            }
+        }
+    }
+}
+```
+
 #### Home appliance simulation configuration
 
 **Example:**
@@ -468,18 +580,20 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
 ```json
 {
     "devices": {
-        "max_home_appliances": 1,
-        "home_appliances": [
-            {
-                "device_id": "washing machine",
+        "home_appliances": {
+            "washing_machine1": {
+                "device_id": "washing_machine1",
                 "consumption_wh": 600,
                 "duration_h": 3,
-                "time_windows": null,
+                "time_windows": null
             }
-        ]
+        }
     }
 }
 ```
+
+`max_home_appliances` is optional. If it is set, raise it when you add an appliance, otherwise the
+planning fails.
 
 The time windows the home appliance may run can be [configured](#configtimewindow-page) in several
 ways. See the [time window configuration](#configtimewindow-page) for details.
@@ -524,6 +638,8 @@ format):
 - **PUT** `/v1/measurement/dataframe`
 - **PUT** `/v1/measurement/series`
 - **PUT** `/v1/measurement/value`
+
+(supplying-battery-and-ev-soc)=
 
 ### Example: Supplying Battery and EV SoC
 
@@ -580,6 +696,24 @@ curl -X PUT "http://127.0.0.1:8503/v1/measurement/value?datetime=2025-09-26T16%3
 curl -X PUT "http://127.0.0.1:8503/v1/measurement/value?datetime=2025-09-26T16%3A39&key=ev11-soc-factor&value=0.22"
 ```
 
+#### Frequent measurements
+
+`PUT /v1/measurement/value` answers with all stored values of the key, which takes longer the more
+values are stored. If you send measurements often, use `PUT /v1/measurement/data`. It answers without
+the stored values and takes several keys in one request:
+
+```bash
+curl -X PUT "http://127.0.0.1:8503/v1/measurement/data" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start_datetime": "2025-09-26T16:39",
+    "battery1-soc-factor": [0.57],
+    "ev11-soc-factor": [0.22]
+  }'
+```
+
+The endpoint ignores a key that is not configured, as long as another key of the request is.
+
 ### Example: Supplying Load Data
 
 To provide your actual load measurements in Akkudoktor-EOS:
@@ -588,7 +722,7 @@ To provide your actual load measurements in Akkudoktor-EOS:
 
     ```json
     {
-        "measurements": {
+        "measurement": {
             "load_emr_keys": ["my_load_meter_reading", "my_other_load_meter_reading"]
         }
     }

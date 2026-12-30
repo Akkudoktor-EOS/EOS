@@ -309,7 +309,8 @@ class TestPriceBasisMigration:
         """Rebuild errors once from the new model while retaining unmodified Stage A weights."""
         local_day = to_datetime("2026-11-25", in_timezone="Europe/Berlin").date()
         month = core.month_start(local_day)
-        month_file = tmp_path / f"stage_a_{month:%Y-%m}.joblib"
+        engine = ResidualLoadEngine(tmp_path)
+        month_file = engine._models_path(month)
         saved_model = {(month, core.WEATHER_LEADS[0], core.STAGE_A_TARGETS[0]): "known fit"}
         joblib.dump(saved_model, month_file)
         compatible_fit = month_file.read_bytes()
@@ -340,7 +341,6 @@ class TestPriceBasisMigration:
             lambda inputs, curve, fc: {"day": fc.day.isoformat(), "n": {}},
         )
         with patch.object(core.StageA, "train_month", side_effect=AssertionError("retrained")):
-            engine = ResidualLoadEngine(tmp_path)
             engine.run_once(local_day)
             assert engine.stage_a.export_month(month) == saved_model
             assert engine.records == {
@@ -358,6 +358,20 @@ class TestPriceBasisMigration:
 
         assert month_file.read_bytes() == compatible_fit
         assert json.loads(old_history.read_text(encoding="utf-8")) == previous_history
+
+    @pytest.mark.parametrize("suffix", ["", "_sklearn_1.9.1"])
+    def test_incompatible_monthly_fit_is_left_for_older_installations(
+        self, tmp_path: Path, suffix: str
+    ) -> None:
+        """Ignore cached fits from an earlier scikit-learn version."""
+        month = to_datetime("2026-11-01", in_timezone="Europe/Berlin").date()
+        old_fit = tmp_path / f"stage_a_{month:%Y-%m}{suffix}.joblib"
+        model = {(month, core.WEATHER_LEADS[0], core.STAGE_A_TARGETS[0]): "old fit"}
+        joblib.dump(model, old_fit)
+        engine = ResidualLoadEngine(tmp_path)
+
+        assert not engine._load_models(month)
+        assert old_fit.is_file()
 
     def test_stale_calibration_policy_and_samples_are_ignored(self, tmp_path: Path) -> None:
         """Start a fresh raw archive even if old calibration is copied to the new path."""
@@ -1131,3 +1145,28 @@ class TestLoadCorrection:
             forecast.loc[rows, "load_mw"].to_numpy(),
             50000.0 + core.LOAD_ERROR_WEIGHT[3] * core.LOAD_ERROR_LIMIT_MW,
         )
+
+
+def test_a_month_is_available_once_all_its_models_are_trained(monkeypatch) -> None:
+    """A forecast during the training keeps using the previous month."""
+    month = dt.date(2026, 12, 1)
+    stage_a = core.StageA()
+    available = []
+
+    class Model:
+        def fit(self, _x: Any, _y: Any) -> "Model":
+            available.append(stage_a.has_month(month))
+            return self
+
+    monkeypatch.setattr(core, "_gbm", Model)
+    index = pd.date_range("2026-07-01", "2026-12-10", freq="1h", tz="UTC")
+    inputs = core.Inputs(
+        price=pd.Series(1.0, index),
+        meas=pd.DataFrame(1.0, index, list(core.STAGE_A_TARGETS)),
+        weather={
+            lead: pd.DataFrame(1.0, index, core.weather_columns()) for lead in core.WEATHER_LEADS
+        },
+    )
+    stage_a.train_month(inputs, month)
+    assert available and not any(available)
+    assert stage_a.has_month(month)

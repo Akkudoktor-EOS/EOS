@@ -8,9 +8,37 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612200653468350"
+    "version": "v0.4.3.dev2612300892778280"
   },
   "paths": {
+    "/v1/homeassistant/location": {
+      "get": {
+        "tags": [
+          "homeassistant"
+        ],
+        "summary": "Preview the Home Assistant location",
+        "description": "Preview the home coordinates from Home Assistant without changing EOS.\n\nUses the configured Home Assistant access or the add-on Supervisor, even when\nthe measurement adapter is inactive. Only the two coordinates are returned.",
+        "operationId": "get_homeassistant_location_v1_homeassistant_location_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationCoordinates"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Home Assistant did not provide valid coordinates"
+          },
+          "503": {
+            "description": "Home Assistant access is not configured"
+          }
+        }
+      }
+    },
     "/v1/measurement/battery-capacity/{battery_id}": {
       "post": {
         "tags": [
@@ -54,9 +82,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -105,9 +133,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -170,9 +198,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -248,9 +276,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -320,9 +348,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -386,9 +414,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -465,9 +493,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -508,9 +536,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -583,9 +611,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -630,9 +658,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -688,9 +716,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -757,9 +785,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -819,9 +847,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -894,9 +922,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -968,9 +996,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1203,7 +1231,7 @@
           "admin"
         ],
         "summary": "Fastapi Admin Server Restart Post",
-        "description": "Restart the server.\n\nRestart EOS properly by starting a new instance before exiting the old one.",
+        "description": "Restart the server.\n\nRestart EOS properly by starting a new instance before exiting the old one. As the main process\nof a container (PID 1) EOS restarts in the same process instead, so the container goes on.\n\nA container with an init process (`docker run --init`, `init: true` in Compose) ends at a\nrestart: there EOS is not the main process. It needs a restart policy to start again.",
         "operationId": "fastapi_admin_server_restart_post_v1_admin_server_restart_post",
         "responses": {
           "200": {
@@ -1271,7 +1299,7 @@
           "config"
         ],
         "summary": "Fastapi Config Reset Post",
-        "description": "Reset the configuration to the EOS configuration file.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after update.",
+        "description": "Reset the configuration to the EOS configuration file.\n\nIf the file holds an invalid value, the answer is 400 and the configuration stays as it is.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after update.",
         "operationId": "fastapi_config_reset_post_v1_config_reset_post",
         "responses": {
           "200": {
@@ -1320,7 +1348,7 @@
           "config"
         ],
         "summary": "Fastapi Config Revert Put",
-        "description": "Revert the configuration to a EOS configuration backup.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after revert.",
+        "description": "Revert the configuration to a EOS configuration backup.\n\nThe answer is 404 for an unknown backup, and 400 if the backup holds an invalid value.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after revert.",
         "operationId": "fastapi_config_revert_put_v1_config_revert_put",
         "parameters": [
           {
@@ -1349,9 +1377,131 @@
           "422": {
             "description": "Validation Error",
             "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/export": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Get",
+        "description": "Download the current configuration with passwords and tokens masked as ``***``.\n\n``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and\nentity IDs: read it before publishing it. It has the content of the EOS configuration file,\nwithout default values and without values that only come from the environment or the command\nline.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_get_v1_config_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/SettingsEOS-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/export/secrets": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Secrets Get",
+        "description": "Download a full backup of the current configuration, with readable passwords and tokens.\n\nLike ``GET /v1/config/export``, but the secrets are not masked. The answer is 403\nunless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_secrets_get_v1_config_export_secrets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEOS-Output"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Secrets Post",
+        "description": "Download a full backup of the current configuration, encrypted with a password.\n\nLike ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not\nthe endpoint: who requests the backup chooses the password. The answer is therefore 403 under the\nsame condition.\n\nReturns:\n    backup: The encrypted configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_secrets_post_v1_config_export_secrets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigEncryptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/restore": {
+      "put": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Restore Put",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,\nand a copy of it is kept.\n\nFor an encrypted backup, add its password to the content of the file as the field ``password``.\n\nThe answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or\nan invalid value. The configuration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
+        "operationId": "fastapi_config_restore_put_v1_config_restore_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Data",
+                "description": "Content of an exported configuration or its file."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRestoreResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1413,7 +1563,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SettingsEOS"
+                "$ref": "#/components/schemas/SettingsEOS-Input"
               }
             }
           },
@@ -1433,9 +1583,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1518,9 +1668,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1567,9 +1717,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1717,9 +1867,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1823,9 +1973,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1981,9 +2131,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2198,9 +2348,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2251,9 +2401,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2323,9 +2473,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2363,9 +2513,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2403,9 +2553,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2484,9 +2634,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2538,9 +2688,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2755,9 +2905,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2938,9 +3088,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3120,9 +3270,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3182,9 +3332,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3265,9 +3415,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3331,9 +3481,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3406,9 +3556,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3487,9 +3637,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3704,6 +3854,84 @@
         }
       }
     },
+    "/v1/energy-management/reports": {
+      "get": {
+        "tags": [
+          "energy-management"
+        ],
+        "summary": "Fastapi Energy Management Reports Get",
+        "description": "List retained EMS failure reports by UTC timestamp, newest first.",
+        "operationId": "fastapi_energy_management_reports_get_v1_energy_management_reports_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReportSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Fastapi Energy Management Reports Get V1 Energy Management Reports Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/energy-management/reports/{report_id}": {
+      "get": {
+        "tags": [
+          "energy-management"
+        ],
+        "summary": "Fastapi Energy Management Report Get",
+        "description": "Review a local EMS failure report or download it for manual sharing.",
+        "operationId": "fastapi_energy_management_report_get_v1_energy_management_reports__report_id__get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Download"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/energy-management/run": {
       "post": {
         "tags": [
@@ -3735,9 +3963,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3751,7 +3979,7 @@
           "prediction"
         ],
         "summary": "Fastapi Strompreis",
-        "description": "Deprecated: Electricity Market Price Prediction per Wh [amount/Wh].\n\nElectricity prices start at 00.00.00 today and are provided for 48 hours\nin 1-hour intervals. If no prices are available the missing ones at the\nstart of the series are filled with the first available price.\n\nNote:\n    Electricity price charges are added.\n\nNote:\n    Set ElecPriceAkkudoktor as provider, then update data with\n    '/v1/prediction/update'\n    and then request data with\n    '/v1/prediction/list?key=elecprice_marketprice_wh' or\n    '/v1/prediction/list?key=elecprice_marketprice_kwh' instead.",
+        "description": "Deprecated: Electricity Market Price Prediction per Wh [amount/Wh].\n\nElectricity prices start at 00.00.00 today and are provided for 48 hours\nin 1-hour intervals. If no prices are available the missing ones at the\nstart of the series are filled with the first available price.\n\nThe status is 503 if EOS has no electricity price for today and tomorrow.\n\nNote:\n    Electricity price charges are added.\n\nNote:\n    Set ElecPriceAkkudoktor as provider, then update data with\n    '/v1/prediction/update'\n    and then request data with\n    '/v1/prediction/list?key=elecprice_marketprice_wh' or\n    '/v1/prediction/list?key=elecprice_marketprice_kwh' instead.",
         "operationId": "fastapi_strompreis_strompreis_get",
         "responses": {
           "200": {
@@ -3808,9 +4036,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3857,9 +4085,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3920,9 +4148,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -4005,9 +4233,9 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -4200,8 +4428,7 @@
           "kind": {
             "type": "string",
             "const": "air",
-            "title": "Kind",
-            "default": "air"
+            "title": "Kind"
           },
           "air_capacity_j_per_k": {
             "type": "number",
@@ -4241,6 +4468,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "kind",
           "air_capacity_j_per_k",
           "air_temperature_bounds",
           "fan_levels",
@@ -4350,6 +4578,7 @@
           },
           "levelized_cost_of_storage_amt_kwh": {
             "type": "number",
+            "minimum": 0.0,
             "title": "Levelized Cost Of Storage Amt Kwh",
             "description": "Levelized cost of storage (LCOS), the average lifetime cost of delivering one kWh [\u20ac/kWh].",
             "default": 0.0,
@@ -4441,7 +4670,7 @@
           "adapter_supports_peak_shaving": {
             "type": "boolean",
             "title": "Adapter Supports Peak Shaving",
-            "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. Without a limit it changes nothing. Stationary batteries only.",
+            "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. With a reserve ('reserve_soc_percentage', 'reserve_mode' 'window'), the instructions inside the reserve windows carry the grid import the plan expects as the threshold (not while the plan charges it from the grid or holds a full charge) and hold the battery where the reserve limits the planned discharge: the reserve then covers only what the house draws beyond the plan. Without a limit and without such a reserve it changes nothing. Stationary batteries only.",
             "default": false,
             "examples": [
               false,
@@ -4600,7 +4829,7 @@
               }
             ],
             "title": "Min Soc Max Duration H",
-            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies.",
+            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies. The time starts again with every run: with periodic runs the charging can be put off again and again. Use 'min_soc_deadline_datetime' there.",
             "examples": [
               null,
               6.0
@@ -4784,7 +5013,7 @@
               }
             ],
             "title": "Reserve Soc Percentage",
-            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
+            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain: with 'adapter_supports_peak_shaving' it covers the grid import above the planned one from the reserve, otherwise a battery at its reserve is allowed to discharge and spends the reserve on the planned consumption as well. With 'reserve_mode' 'load_margin' the energy up to this state of charge is planned as additional consumption of the windows ahead instead. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
             "examples": [
               null,
               40
@@ -4829,6 +5058,23 @@
                   }
                 ]
               }
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_mode": {
+            "type": "string",
+            "enum": [
+              "window",
+              "load_margin"
+            ],
+            "title": "Reserve Mode",
+            "description": "How the reserve of a stationary battery is planned (ignored for electric vehicles). 'window': planned discharge stops at the reserve inside the windows, and the reserve is reached by each window start. 'load_margin': the reserve is no state of charge to keep. The energy between 'min_soc_percentage' and the reserve is added to the load forecast of the windows ahead, spread evenly over each window, so the plan charges for it before a window where that is cheaper than importing later. The cheap hours have to lie before the window start. A window that has begun carries no margin: the plan follows the forecast there and keeps no energy back for that window, so the battery covers the consumption as it comes, also with 'adapter_supports_peak_shaving' (no floor, no import threshold of the reserve). Ahead of a window the plan (load, grid import, costs, state of charge) includes the margin.",
+            "default": "window",
+            "examples": [
+              "window",
+              "load_margin"
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -4895,6 +5141,7 @@
           },
           "levelized_cost_of_storage_amt_kwh": {
             "type": "number",
+            "minimum": 0.0,
             "title": "Levelized Cost Of Storage Amt Kwh",
             "description": "Levelized cost of storage (LCOS), the average lifetime cost of delivering one kWh [\u20ac/kWh].",
             "default": 0.0,
@@ -4986,7 +5233,7 @@
           "adapter_supports_peak_shaving": {
             "type": "boolean",
             "title": "Adapter Supports Peak Shaving",
-            "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. Without a limit it changes nothing. Stationary batteries only.",
+            "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. With a reserve ('reserve_soc_percentage', 'reserve_mode' 'window'), the instructions inside the reserve windows carry the grid import the plan expects as the threshold (not while the plan charges it from the grid or holds a full charge) and hold the battery where the reserve limits the planned discharge: the reserve then covers only what the house draws beyond the plan. Without a limit and without such a reserve it changes nothing. Stationary batteries only.",
             "default": false,
             "examples": [
               false,
@@ -5145,7 +5392,7 @@
               }
             ],
             "title": "Min Soc Max Duration H",
-            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies.",
+            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies. The time starts again with every run: with periodic runs the charging can be put off again and again. Use 'min_soc_deadline_datetime' there.",
             "examples": [
               null,
               6.0
@@ -5329,7 +5576,7 @@
               }
             ],
             "title": "Reserve Soc Percentage",
-            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
+            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain: with 'adapter_supports_peak_shaving' it covers the grid import above the planned one from the reserve, otherwise a battery at its reserve is allowed to discharge and spends the reserve on the planned consumption as well. With 'reserve_mode' 'load_margin' the energy up to this state of charge is planned as additional consumption of the windows ahead instead. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
             "examples": [
               null,
               40
@@ -5374,6 +5621,23 @@
                   }
                 ]
               }
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_mode": {
+            "type": "string",
+            "enum": [
+              "window",
+              "load_margin"
+            ],
+            "title": "Reserve Mode",
+            "description": "How the reserve of a stationary battery is planned (ignored for electric vehicles). 'window': planned discharge stops at the reserve inside the windows, and the reserve is reached by each window start. 'load_margin': the reserve is no state of charge to keep. The energy between 'min_soc_percentage' and the reserve is added to the load forecast of the windows ahead, spread evenly over each window, so the plan charges for it before a window where that is cheaper than importing later. The cheap hours have to lie before the window start. A window that has begun carries no margin: the plan follows the forecast there and keeps no energy back for that window, so the battery covers the consumption as it comes, also with 'adapter_supports_peak_shaving' (no floor, no import threshold of the reserve). Ahead of a window the plan (load, grid import, costs, state of charge) includes the margin.",
+            "default": "window",
+            "examples": [
+              "window",
+              "load_margin"
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -6442,6 +6706,27 @@
         "title": "ConfigEOS",
         "description": "Singleton configuration handler for the EOS application.\n\nConfigEOS extends `SettingsEOS` with support for  default configuration paths and automatic\ninitialization.\n\n`ConfigEOS` ensures that only one instance of the class is created throughout the application,\nallowing consistent access to EOS configuration settings. This singleton instance loads\nconfiguration data from a predefined set of directories or creates a default configuration if\nnone is found.\n\nInitialization Process:\n  - Upon instantiation, the singleton instance attempts to load a configuration file in this order:\n    1. The directory specified by the `EOS_CONFIG_DIR` environment variable\n    2. The directory specified by the `EOS_DIR` environment variable.\n    3. A platform specific default directory for EOS.\n    4. The current working directory.\n  - The first available configuration file found in these directories is loaded.\n  - If no configuration file is found, a default configuration file is created in the platform\n    specific default directory, and default settings are loaded into it.\n\nAttributes from the loaded configuration are accessible directly as instance attributes of\n`ConfigEOS`, providing a centralized, shared configuration object for EOS.\n\nSingleton Behavior:\n  - This class uses the `SingletonMixin` to ensure that all requests for `ConfigEOS` return\n    the same instance, which contains the most up-to-date configuration. Modifying the configuration\n    in one part of the application reflects across all references to this class.\n\nRaises:\n    FileNotFoundError: If no configuration file is found, and creating a default configuration fails.\n\nExample:\n    To initialize and access configuration attributes (only one instance is created):\n    .. code-block:: python\n\n        config_eos = ConfigEOS()  # Always returns the same instance\n            print(config_eos.prediction.hours)  # Access a setting from the loaded configuration"
       },
+      "ConfigEncryptRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "format": "password",
+            "title": "Password",
+            "description": "Password to encrypt the backup with. EOS does not keep it: without it, the backup can not be restored.",
+            "writeOnly": true,
+            "examples": [
+              "correct horse battery staple"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "ConfigEncryptRequest",
+        "description": "Password for an encrypted backup of the configuration."
+      },
       "ConfigInverterParameters": {
         "properties": {
           "device_id": {
@@ -7060,6 +7345,82 @@
         "title": "ConfigReadiness",
         "description": "What EOS still needs before it can predict and optimize."
       },
+      "ConfigRestoreResult": {
+        "properties": {
+          "missing_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Secrets",
+            "description": "Paths of the passwords, tokens and URLs that were masked in the file and have no current value, or whose current value belongs to another address than the one in the file, e.g. another `host`. They have to be entered again, except those from environment variables: they stay in use, also with the other address.",
+            "examples": [
+              [
+                "adapter/mqtt/password"
+              ]
+            ]
+          },
+          "unknown_settings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Settings",
+            "description": "Paths in the file that are no settings of this version of EOS. They were left out. Unknown settings within a device are left out, too, but not named.",
+            "examples": [
+              [
+                "prediction/hourz"
+              ]
+            ]
+          },
+          "unusable_settings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable Settings",
+            "description": "Paths in the file that this system can not use. They were left out: `general/data_folder_path` if the directory can not be created, `server/run_as_user` if the user does not exist, the `import_file_path` of a provider if the file does not exist, and other ports in the Home Assistant add-on.",
+            "examples": [
+              [
+                "general/data_folder_path"
+              ]
+            ]
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Id",
+            "description": "ID of the backup of the configuration before, for `PUT /v1/config/revert`. None if it could not be backed up.",
+            "examples": [
+              "20261227100000"
+            ]
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "False if a restart loses the restored configuration, unless it is saved with `PUT /v1/config/file`: `general.config_save_mode` is `MANUAL`, or the configuration file can not be written.",
+            "examples": [
+              true
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing_secrets",
+          "unknown_settings",
+          "unusable_settings",
+          "backup_id",
+          "saved"
+        ],
+        "title": "ConfigRestoreResult",
+        "description": "Result of restoring the configuration from a file."
+      },
       "ConfigSaveMode": {
         "type": "string",
         "enum": [
@@ -7579,7 +7940,7 @@
         },
         "type": "object",
         "title": "CycleTimeWindowSequence",
-        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
+        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
       },
       "CycleTimeWindowSequence-Output": {
         "properties": {
@@ -7594,7 +7955,7 @@
         },
         "type": "object",
         "title": "CycleTimeWindowSequence",
-        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
+        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
       },
       "DDBCActuatorStatus": {
         "properties": {
@@ -7757,7 +8118,7 @@
               }
             ],
             "title": "Initial Load Window H",
-            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows.",
+            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows. The EOS server loads the full range at its start, whatever is set here.",
             "examples": [
               "48",
               "None"
@@ -7868,7 +8229,7 @@
               }
             ],
             "title": "Initial Load Window H",
-            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows.",
+            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows. The EOS server loads the full range at its start, whatever is set here.",
             "examples": [
               "48",
               "None"
@@ -7971,7 +8332,6 @@
               {
                 "bat0": {
                   "device_id": "bat0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 8000
                   }
@@ -8019,7 +8379,6 @@
               {
                 "ev0": {
                   "device_id": "ev0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 60000
                   }
@@ -8101,14 +8460,7 @@
                 "dishwasher": {
                   "consumption_wh": 1500,
                   "device_id": "dishwasher",
-                  "duration_h": 2.0,
-                  "ports": [
-                    {
-                      "bus_id": "bus_ac",
-                      "direction": "sink",
-                      "port_id": "p_ac"
-                    }
-                  ]
+                  "duration_h": 2.0
                 }
               }
             ],
@@ -8184,7 +8536,6 @@
               {
                 "bat0": {
                   "device_id": "bat0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 8000
                   }
@@ -8232,7 +8583,6 @@
               {
                 "ev0": {
                   "device_id": "ev0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 60000
                   }
@@ -8314,14 +8664,7 @@
                 "dishwasher": {
                   "consumption_wh": 1500,
                   "device_id": "dishwasher",
-                  "duration_h": 2.0,
-                  "ports": [
-                    {
-                      "bus_id": "bus_ac",
-                      "direction": "sink",
-                      "port_id": "p_ac"
-                    }
-                  ]
+                  "duration_h": 2.0
                 }
               }
             ],
@@ -8394,12 +8737,14 @@
           "kind": {
             "type": "string",
             "const": "direct",
-            "title": "Kind",
-            "default": "direct"
+            "title": "Kind"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "kind"
+        ],
         "title": "DirectDistributionSettings",
         "description": "Heat enters the room immediately, retaining the two-node building model."
       },
@@ -8653,12 +8998,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8673,7 +9018,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8688,12 +9033,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8708,7 +9053,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8730,12 +9075,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8750,7 +9095,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8765,12 +9110,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8785,7 +9130,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8974,12 +9319,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.34
                   }
@@ -9001,12 +9346,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.34
                   }
@@ -9259,7 +9604,7 @@
             "type": "number",
             "minimum": 60.0,
             "title": "Interval",
-            "description": "Intervall between EOS energy management runs [seconds].",
+            "description": "Interval between EOS energy management runs [seconds]. With a heat pump 'thermal.plan_ttl_seconds' must be longer.",
             "default": 300.0,
             "examples": [
               "300"
@@ -9306,7 +9651,7 @@
             "type": "number",
             "minimum": 60.0,
             "title": "Interval",
-            "description": "Intervall between EOS energy management runs [seconds].",
+            "description": "Interval between EOS energy management runs [seconds]. With a heat pump 'thermal.plan_ttl_seconds' must be longer.",
             "default": 300.0,
             "examples": [
               "300"
@@ -9716,7 +10061,7 @@
               }
             ],
             "title": "Peak Shaving Threshold W",
-            "description": "Grid import power [W] the site should not exceed while this instruction is active. Charging from the grid is reduced to stay within it, and where the operation mode holds the battery, the battery still discharges to cover the import above it (threshold peak shaving). Where the mode already discharges for the local load, it changes nothing. None means no threshold.",
+            "description": "Grid import power [W] the site should not exceed while this instruction is active: the grid import limit, or inside a reserve window of the battery the import the plan expects (not while the plan charges it from the grid or holds a full charge), whichever is lower. Charging from the grid is reduced to stay within it, and where the operation mode holds the battery, the battery still discharges to cover the import above it (threshold peak shaving). Where the mode already discharges for the local load, it changes nothing. None means no threshold.",
             "examples": [
               null,
               8000
@@ -9971,12 +10316,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.028
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.034
                   }
@@ -9998,12 +10343,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.028
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.034
                   }
@@ -10050,7 +10395,7 @@
             "title": "Import Json",
             "description": "JSON string, dictionary of feed in tariff forecast value lists.",
             "examples": [
-              "{\"fead_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
+              "{\"feed_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
             ]
           }
         },
@@ -10761,19 +11106,6 @@
         "title": "GridInterpolatorBackend",
         "description": "How the self-consumption tables are evaluated."
       },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "title": "HTTPValidationError"
-      },
       "HeatPumpCOPPoint": {
         "properties": {
           "outdoor_temperature_c": {
@@ -10838,6 +11170,7 @@
                   "aira_8",
                   "alpha_08",
                   "alpha_11",
+                  "hoval_ultrasource_b_comfort_c_17_measured",
                   "lambda_10L",
                   "lambda_13L",
                   "lambda_15L",
@@ -11542,7 +11875,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). When null, the appliance may start at any step and num_cycles must be set explicitly.",
+            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). Windows without a value are ignored. When null, the appliance may start at any step and num_cycles must be set explicitly.",
             "examples": [
               null,
               {
@@ -11589,7 +11922,7 @@
               }
             ],
             "title": "Cycles Completed Measurement Key",
-            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read by HomeApplianceDevice.setup_run via context.resolve_measurement. Defaults to '{device_id}.cycles_completed' when null.",
+            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read at the start of a planning. Defaults to '{device_id}.cycles_completed' when null.",
             "examples": [
               "dishwasher.cycles_completed",
               null
@@ -11752,7 +12085,7 @@
         },
         "type": "object",
         "title": "HomeApplianceCommonSettings",
-        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore inside ``HomeApplianceDevice.setup_run``.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
+        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore when the planning request is resolved.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
       },
       "HomeApplianceCommonSettings-Output": {
         "properties": {
@@ -11831,7 +12164,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). When null, the appliance may start at any step and num_cycles must be set explicitly.",
+            "description": "Per-cycle allowed scheduling time windows. Each window's value field specifies the cycle index (0-based). Windows without a value are ignored. When null, the appliance may start at any step and num_cycles must be set explicitly.",
             "examples": [
               null,
               {
@@ -11878,7 +12211,7 @@
               }
             ],
             "title": "Cycles Completed Measurement Key",
-            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read by HomeApplianceDevice.setup_run via context.resolve_measurement. Defaults to '{device_id}.cycles_completed' when null.",
+            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read at the start of a planning. Defaults to '{device_id}.cycles_completed' when null.",
             "examples": [
               "dishwasher.cycles_completed",
               null
@@ -12067,7 +12400,7 @@
           "measurement_keys"
         ],
         "title": "HomeApplianceCommonSettings",
-        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore inside ``HomeApplianceDevice.setup_run``.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
+        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore when the planning request is resolved.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
       },
       "HomeAssistantAdapterCommonSettings-Input": {
         "properties": {
@@ -12114,7 +12447,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\nA state such as on or off is only applied to a setting that is on or off.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -12320,7 +12653,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\nA state such as on or off is only applied to a setting that is on or off.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -14472,6 +14805,25 @@
         "title": "LoadVrmCommonSettings",
         "description": "Common settings for load forecast VRM API."
       },
+      "LocationCoordinates": {
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          }
+        },
+        "type": "object",
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "title": "LocationCoordinates",
+        "description": "A complete location in decimal degrees."
+      },
       "LoggingCommonSettings-Input": {
         "properties": {
           "api_level": {
@@ -14729,7 +15081,7 @@
               }
             ],
             "title": "Solution Keys",
-            "description": "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys of the solution are published (except 'date_time').",
+            "description": "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys of the solution are published (except 'date_time'). An empty list publishes none.",
             "examples": [
               [
                 "costs_amt",
@@ -14750,7 +15102,7 @@
               }
             ],
             "title": "Device Ids",
-            "description": "Device (resource) IDs whose instructions are published. If unset, the instructions of all devices are published.",
+            "description": "Device (resource) IDs whose instructions are published. If unset, the instructions of all devices are published. An empty list publishes none.",
             "examples": [
               [
                 "battery1",
@@ -15556,8 +15908,8 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Measurement Max Age Seconds",
-            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
-            "default": 300
+            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Set it to more than twice ems.interval, so that the last SoC still counts if a single run cannot read a new one. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
+            "default": 900
           },
           "tail_horizon_hours": {
             "type": "integer",
@@ -15672,8 +16024,8 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Measurement Max Age Seconds",
-            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
-            "default": 300
+            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Set it to more than twice ems.interval, so that the last SoC still counts if a single run cannot read a new one. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
+            "default": 900
           },
           "tail_horizon_hours": {
             "type": "integer",
@@ -15854,11 +16206,11 @@
           },
           "prediction": {
             "$ref": "#/components/schemas/PydanticDateTimeDataFrame",
-            "description": "Datetime data frame with time series prediction data per optimization interval:- pv_energy_wh: PV energy prediction (positive) in wh- elec_price_amt_kwh: Electricity price prediction in money per kwh- feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh- weather_temp_air_celcius: Temperature in \u00b0C- loadforecast_energy_wh: Load mean energy prediction in wh- loadakkudoktor_std_energy_wh: Load energy standard deviation prediction in wh- loadakkudoktor_mean_energy_wh: Load mean energy prediction in wh"
+            "description": "Datetime data frame with time series prediction data per optimization interval. The first interval holds the energy of the whole interval, also if the run started within it: - pvforecast_ac_energy_wh: PV energy prediction (positive) in wh - loadforecast_energy_wh: Load energy prediction in wh - elec_price_amt_kwh: Electricity price prediction in money per kwh - feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh - weather_air_temp_celcius: Outdoor temperature in \u00b0C (only with a planned heat source) - <source-id>_planned_heat_w, <source-id>_planned_electric_w: Planned heat and electric power of a heat source in w - <source-id>_room_temperature_c: Planned room temperature in \u00b0C - <source-id>_presence_probability, <source-id>_presence_comfort_weight: Chance of presence and weight of the comfort, only with a presence forecast."
           },
           "solution": {
             "$ref": "#/components/schemas/PydanticDateTimeDataFrame",
-            "description": "Datetime data frame with time series solution data per optimization interval:- load_energy_wh: Load of all energy consumers in wh- grid_energy_wh: Grid energy feed in (negative) or consumption (positive) in wh- costs_amt: Costs in money amount- revenue_amt: Revenue in money amount- losses_energy_wh: Energy losses in wh- <device-id>_operation_mode_id: Operation mode id of the device.- <device-id>_operation_mode_factor: Operation mode factor of the device.- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity.- <device-id>_energy_wh: Energy consumption (positive) of a device in wh."
+            "description": "Datetime data frame with time series solution data per optimization interval. The first interval holds only the energy from the start of the run on: - load_energy_wh: Load of all energy consumers in wh - grid_feedin_energy_wh: Energy fed into the grid in wh - grid_consumption_energy_wh: Energy drawn from the grid in wh - costs_amt: Costs in money amount - revenue_amt: Revenue in money amount - losses_energy_wh: Energy losses in wh - <device-id>_<mode>_op_mode: 1 if the operation mode of the device is active, else 0 - <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 - <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity at the start of the interval - <device-id>_pv_charge_limit_w: Limit of the PV charging power of a battery in w, only if its adapter can apply it - <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or home appliance in wh - genetic_...: Controls of the first devices in the form of the former optimizer."
           }
         },
         "type": "object",
@@ -18193,7 +18545,7 @@
           "message"
         ],
         "title": "PlanningWarning",
-        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power);\n``prediction_update_failed`` (a prediction provider failed on update; the plan uses the\npredictions held from earlier updates, ``message`` names the cause)."
+        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon, or none of its cycle windows has a value; an appliance\nwhose cycles do not fit is left out of the solution, a daily one without any start and one\nwithout a value stay in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit or no cycle window has a value; a run in progress is kept);\n``appliance_count_invalid`` (a report of the completed cycles of the home appliance is\ninvalid; a count above its cycles means that all are done, else the last valid count of the\nday is used, and without one only a run in progress is planned); ``appliance_rule_strict``\n(the home appliance has too many cycles, or there are too many home appliances, for the\nexact rule; a cycle that may already have been served is not planned). The other devices are\nplanned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power);\n``prediction_update_failed`` (a prediction provider failed on update; the plan uses the\npredictions held from earlier updates, ``message`` names the cause)."
       },
       "PowerMeasurement": {
         "properties": {
@@ -20010,6 +20362,7 @@
             "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Sample Max Age Seconds",
+            "description": "Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. An adapter reads once per energy management run (ems.interval): with the default EOS then recognizes no absence. To lower the heating during an absence, set it and thermal.presence_max_age_seconds to more than the time between two readings, with a sensor that stays on for longer than that.",
             "default": 90
           },
           "occupancy_hold_seconds": {
@@ -20117,6 +20470,69 @@
         ],
         "title": "PresenceZoneSettings",
         "description": "Bind any occupancy area to an existing typed EOS presence measurement."
+      },
+      "ProblemDetails": {
+        "description": "Body of an error response (RFC 7807, `application/problem+json`).",
+        "properties": {
+          "type": {
+            "examples": [
+              "/problems/validation"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "title": {
+            "examples": [
+              "Validation Error"
+            ],
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "examples": [
+              422
+            ],
+            "title": "Status",
+            "type": "integer"
+          },
+          "detail": {
+            "examples": [
+              "query.value: Field required"
+            ],
+            "title": "Detail",
+            "type": "string"
+          },
+          "instance": {
+            "examples": [
+              "/v1/measurement/value"
+            ],
+            "title": "Instance",
+            "type": "string"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Report of a failed energy management run, if EOS saved one.",
+            "title": "Report Id"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "instance"
+        ],
+        "title": "ProblemDetails",
+        "type": "object"
       },
       "ProfileEntry": {
         "properties": {
@@ -20265,6 +20681,27 @@
         "title": "PydanticDateTimeSeries",
         "description": "Pydantic model for validating pandas Series with datetime index in JSON format.\n\nThis model handles Series data serialized with orient='index', where the keys are\ndatetime strings and values are the series values. Provides validation and\nconversion between JSON and pandas Series with datetime index.\n\nAttributes:\n    data (Dict[str, Any]): Dictionary mapping datetime strings to values.\n    dtype (str): The data type of the series values.\n    tz (str | None): Timezone name if the datetime index is timezone-aware."
       },
+      "ReportSummary": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "timestamp"
+        ],
+        "title": "ReportSummary",
+        "description": "Public metadata of a retained EMS report."
+      },
       "SampleQuality": {
         "properties": {
           "status": {
@@ -20392,6 +20829,21 @@
             "description": "Enable debug output",
             "default": false
           },
+          "eos_public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eos Public Url",
+            "description": "Public EOS base URL for the link to EOS in the footer of EOSdash, including an optional proxy path prefix. Set this if browsers reach EOS by another address than EOSdash, e.g. behind a reverse proxy, or by a mapped port; it does not change the bind address or the address EOSdash uses to reach EOS. Without it, the link uses `host`, or the request host for a wildcard address, and `port`. Changes take effect after a restart of EOSdash.",
+            "examples": [
+              "https://eos.example.com"
+            ]
+          },
           "startup_eosdash": {
             "anyOf": [
               {
@@ -20437,6 +20889,49 @@
             "description": "Public EOSdash base URL for redirects and error-page links, including an optional proxy path prefix. Set this for reverse proxies or mapped ports; it does not change the bind address. Without it, direct access uses the request host and EOSdash port. Raw forwarded headers are not used.",
             "examples": [
               "https://energy.example.com/dashboard"
+            ]
+          },
+          "trusted_hosts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trusted Hosts",
+            "description": "Host names that EOS and EOSdash may be reached by, as protection against DNS rebinding. Defaults to None: no check. With a list, requests to any other host name are refused. IP addresses, localhost, the name of the computer or container EOS runs on, and the hosts of `host`, `eosdash_host`, `eos_public_url` and `eosdash_public_url` are always allowed. List all other names in use, e.g. the one of Home Assistant for Ingress, or a Docker service name. If a wrong list locks you out, open EOSdash by its IP address. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "homeassistant.local",
+                "eos"
+              ]
+            ]
+          },
+          "frame_ancestors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Ancestors",
+            "description": "Origins of the pages that may show EOS and EOSdash in a frame, as protection against clickjacking. Defaults to None: every page. With a list, browsers show the frame only in pages of the same origin, e.g. Home Assistant Ingress, and of the listed origins. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "http://homeassistant.local:8123"
+              ]
             ]
           },
           "eosdash_supervise_interval_sec": {
@@ -20511,7 +21006,7 @@
         "title": "ServerCommonSettings",
         "description": "Server Configuration."
       },
-      "SettingsEOS": {
+      "SettingsEOS-Input": {
         "properties": {
           "general": {
             "anyOf": [
@@ -20750,6 +21245,245 @@
         "title": "SettingsEOS",
         "description": "Settings for all EOS.\n\nOnly used to update the configuration with specific settings."
       },
+      "SettingsEOS-Output": {
+        "properties": {
+          "general": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeneralSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "General Settings"
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CacheCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cache Settings"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Database Settings"
+          },
+          "ems": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnergyManagementCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Energy Management Settings"
+          },
+          "logging": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoggingCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Logging Settings"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevicesCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Devices Settings"
+          },
+          "thermal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThermalCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional thermal planning settings; disabled by default."
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measurement Settings"
+          },
+          "optimization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optimization Settings"
+          },
+          "prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prediction Settings"
+          },
+          "presence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresenceCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional learned presence prediction settings"
+          },
+          "elecfee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElecFeeCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electricity Fee Settings"
+          },
+          "elecprice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElecPriceCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electricity Price Settings"
+          },
+          "feedintariff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedInTariffCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Feed In Tariff Settings"
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Load Settings"
+          },
+          "pvforecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PVForecastCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PV Forecast Settings"
+          },
+          "weather": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeatherCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weather Settings"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServerCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Server Settings"
+          },
+          "utils": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtilsCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Utilities Settings"
+          },
+          "adapter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdapterCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Adapter Settings"
+          },
+          "eosdash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EOSdashCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EOS-Dash Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SettingsEOS",
+        "description": "Settings for all EOS.\n\nOnly used to update the configuration with specific settings."
+      },
       "StorageControlLimits": {
         "properties": {
           "capacity_wh": {
@@ -20964,7 +21698,7 @@
           "battery_grid_export_factor"
         ],
         "title": "TailPlanSlot",
-        "description": "One slot of the optimal battery path inside the tail (diagnostic, never a control).\n\nThe fields are those of the tail plan of the former optimizer; ``hour_from_start`` counts\nfrom the start of the control horizon's slot 0."
+        "description": "One slot of the optimal battery path inside the tail (diagnostic, never a control).\n\nThe fields are those of the tail plan of the former optimizer; ``hour_from_start`` counts\nfrom the start of the control horizon's slot 0. ``load_wh`` includes the expected load of the\nappliances and of the planned heat pumps."
       },
       "TemperatureInterval": {
         "properties": {
@@ -21298,15 +22032,21 @@
           },
           "tracking": {
             "$ref": "#/components/schemas/ThermalTrackingSettings",
-            "description": "Separate disabled-by-default room-target pilot; never executes the full plan."
+            "description": "Not used yet: the setting has no effect. Separate disabled-by-default room-target pilot; never executes the full plan.",
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "planning_time_limit_seconds": {
             "type": "number",
             "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Planning Time Limit Seconds",
-            "description": "Cooperative total optimization budget, including all thermal planning stages; not a hard process timeout or the native-data resolver duration.",
-            "default": 60.0
+            "description": "Not used yet: the setting has no effect. Cooperative total optimization budget, including all thermal planning stages; not a hard process timeout or the native-data resolver duration.",
+            "default": 60.0,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "electric_power_block_seconds": {
             "anyOf": [
@@ -21320,38 +22060,50 @@
               }
             ],
             "title": "Electric Power Block Seconds",
-            "description": "Optional hard constant-electric-power blocks; null lets electricity follow the physical heat-pump map each slot. Not an actuator dwell time.",
-            "default": 1800
+            "description": "Not used yet: the setting has no effect. Optional hard constant-electric-power blocks; null lets electricity follow the physical heat-pump map each slot. Not an actuator dwell time.",
+            "default": 1800,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "solver_process_memory_limit_mb": {
             "type": "integer",
             "maximum": 8192.0,
             "minimum": 128.0,
             "title": "Solver Process Memory Limit Mb",
-            "description": "Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS.",
-            "default": 1024
+            "description": "Not used yet: the setting has no effect. Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS.",
+            "default": 1024,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "solver_process_grace_seconds": {
             "type": "number",
             "maximum": 30.0,
             "exclusiveMinimum": 0.0,
             "title": "Solver Process Grace Seconds",
-            "description": "Startup/transport allowance beyond the cooperative planning budget; then kill worker.",
-            "default": 5.0
+            "description": "Not used yet: the setting has no effect. Startup/transport allowance beyond the cooperative planning budget; then kill worker.",
+            "default": 5.0,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "pattern_polish_seconds": {
             "type": "number",
             "maximum": 60.0,
             "minimum": 0.0,
             "title": "Pattern Polish Seconds",
-            "description": "Seconds of the joint stage spent on exact local improvement of the heat-source on/off pattern (short pauses/bursts); 0 disables it (previous behaviour).",
-            "default": 0.0
+            "description": "Not used yet: the setting has no effect. Seconds of the joint stage spent on exact local improvement of the heat-source on/off pattern (short pauses/bursts); 0 disables it (previous behaviour).",
+            "default": 0.0,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "plan_ttl_seconds": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Plan Ttl Seconds",
-            "description": "Configured future plan lease in seconds.",
+            "description": "Validity of the thermal plan from the start of a run in seconds. Must be longer than 'ems.interval' plus the duration of two runs, as the next plan is there at the end of the next run; otherwise there is no valid thermal plan for a part of the time.",
             "default": 1800
           },
           "absence_delay_seconds": {
@@ -21365,14 +22117,14 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Measurement Max Age Seconds",
-            "description": "Maximum age of room measurements in seconds.",
-            "default": 180
+            "description": "Maximum age of the measurements of zones and heat sources [s]. A reading also counts this long in the room history, which has to be covered to 90 %. Set it to more than the time between two readings: an adapter reads once per energy management run (ems.interval).",
+            "default": 600
           },
           "presence_max_age_seconds": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Presence Max Age Seconds",
-            "description": "Maximum age of valid presence data in seconds.",
+            "description": "Maximum age of valid presence data [s]. The planning uses the lower of this value and presence.sample_max_age_seconds.",
             "default": 90
           }
         },
@@ -21807,7 +22559,10 @@
               }
             ],
             "title": "Recovery Max Heating Rate Kelvin Per Hour",
-            "description": "Optional: when the room starts below the comfort minimum, the initial recovery aims at a rise of at most this many kelvin per hour (raised automatically if the minimum could not be reached in time). Null keeps the immediate-target recovery at full available power."
+            "description": "Not used yet: the setting has no effect. Optional: when the room starts below the comfort minimum, the initial recovery aims at a rise of at most this many kelvin per hour (raised automatically if the minimum could not be reached in time). Null keeps the immediate-target recovery at full available power.",
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "comfort": {
             "anyOf": [
@@ -21882,6 +22637,10 @@
               {
                 "type": "null"
               }
+            ],
+            "description": "Not used yet: the setting has no effect.",
+            "x-scope": [
+              "UNUSED"
             ]
           },
           "distribution": {
@@ -22174,46 +22933,6 @@
         "type": "object",
         "title": "UtilsCommonSettings",
         "description": "Utils Configuration."
-      },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
-          },
-          "msg": {
-            "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
-          }
-        },
-        "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError"
       },
       "ValueTimeWindow-Input": {
         "properties": {
@@ -22555,8 +23274,7 @@
           "kind": {
             "type": "string",
             "const": "water",
-            "title": "Kind",
-            "default": "water"
+            "title": "Kind"
           },
           "emitter_type": {
             "type": "string",
@@ -22665,6 +23383,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "kind",
           "emitter_type",
           "water_capacity_j_per_k",
           "emitter_capacity_j_per_k",

@@ -6,14 +6,14 @@ humidity, cloud cover, and solar irradiance. The data is mapped to the `WeatherD
 format, enabling consistent access to forecasted and historical weather attributes.
 """
 
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union, override
 
 import numpy as np
 import pandas as pd
 import requests
 from loguru import logger
 
-from akkudoktoreos.prediction.predictionabc import cache_request
+from akkudoktoreos.prediction.predictionabc import REQUEST_CACHE_TTL, cache_request
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord, WeatherProvider
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
@@ -109,6 +109,7 @@ class WeatherOpenMeteo(WeatherProvider):
     """
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the Open-Meteo provider."""
         return "OpenMeteo"
@@ -162,10 +163,14 @@ class WeatherOpenMeteo(WeatherProvider):
             "timezone": self.config.general.timezone,
         }
 
-        # Calculate the number of days between start and end
-        start_dt = to_datetime(self.ems_start_datetime)
-        end_dt = to_datetime(self.end_datetime)
-        days_diff = (end_dt - start_dt).days + 1  # +1 for inclusive range
+        # Open-Meteo answers whole local days: count the days the horizon touches. It has
+        # prediction.hours full hours, also over a clock change. The response is reused for
+        # REQUEST_CACHE_TTL, also by a run whose horizon ends on the next day.
+        timezone = self.config.general.timezone
+        start_dt = to_datetime(self.ems_start_datetime, in_timezone=timezone)
+        horizon_end = start_dt.add(hours=self.config.prediction.hours or 0)
+        end_dt = horizon_end + to_duration(REQUEST_CACHE_TTL)
+        days_diff = (end_dt.date() - start_dt.date()).days + 1  # +1 for inclusive range
 
         # Open-Meteo has a maximum of 16 days
         forecast_days = min(days_diff, 16)
@@ -245,6 +250,7 @@ class WeatherOpenMeteo(WeatherProvider):
             raise ValueError(error_msg)
         await self.key_from_series(key, data)
 
+    @override
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the WeatherDataRecord format.
 

@@ -1,9 +1,10 @@
-from typing import Any, Optional
+from typing import Any, Optional, Union
+from unittest.mock import Mock
 
 import pandas as pd
 import pendulum
 import pytest
-from pydantic import BaseModel, Field, ValidationError, computed_field
+from pydantic import BaseModel, Field, ValidationError, computed_field, model_validator
 
 from akkudoktoreos.core.pydantic import (
     PydanticBaseModel,
@@ -69,6 +70,30 @@ class User(PydanticBaseModel):
     name: str
     addresses: Optional[list[Address]] = None
     settings: Optional[dict[str, str]] = None
+
+
+class Page(PydanticBaseModel):
+    """A model with a field that needs a value."""
+
+    lines: list[str]
+
+
+class Book(PydanticBaseModel):
+    """A model with a computed field that reads a field which needs a value."""
+
+    title: str
+    pages: Page
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def first_line(self) -> str:
+        return self.pages.lines[0]
+
+
+class Library(PydanticBaseModel):
+    """A model with an optional list of other models."""
+
+    books: Optional[list[Book]] = None
 
 
 class SampleNestedModel(PydanticBaseModel):
@@ -225,6 +250,37 @@ class TestPydanticModelNestedValueMixin:
         with pytest.raises(TypeError):
             PydanticModelNestedValueMixin._get_key_types(user_instance, "unknown_field")
 
+    @pytest.fixture
+    def library(self) -> Library:
+        """Fixture to initialize a library whose first book got a title, but no pages."""
+        library = Library()
+        library.set_nested_value("books/0/title", "B")
+        return library
+
+    @pytest.mark.parametrize("path", ["no_such_key", "books/0/no_such_key"])
+    def test_get_nested_value_of_a_missing_key_raises_key_error(
+        self, library: Library, path: str
+    ) -> None:
+        """A key that the model does not have raises KeyError, also below a model of a list."""
+        with pytest.raises(KeyError, match="no_such_key"):
+            library.get_nested_value(path)
+
+    def test_get_nested_value_of_a_field_without_a_value_raises_attribute_error(
+        self, library: Library
+    ) -> None:
+        """A field of the model that has no value raises AttributeError, as the path exists."""
+        with pytest.raises(AttributeError, match="pages"):
+            library.get_nested_value("books/0/pages")
+
+    def test_get_nested_value_of_a_computed_field(self, library: Library) -> None:
+        """A computed field gives its value, and raises AttributeError when its code fails."""
+        book = Book(title="C", pages=Page(lines=["first"]))
+
+        assert book.get_nested_value("first_line") == "first"
+
+        with pytest.raises(AttributeError, match="pages"):
+            library.get_nested_value("books/0/first_line")
+
     def test_set_nested_value_in_model(self, user_instance):
         """Test setting nested value in a model field (Address -> city)."""
         assert user_instance.addresses is None
@@ -292,6 +348,23 @@ class TestPydanticModelNestedValueMixin:
                 "addresses/0/city", 1234
             )  # city should be a string, not an integer
 
+    def test_a_member_of_a_dictionary_is_accepted_like_the_whole_dictionary(self) -> None:
+        """The first type of a union does not limit what is accepted. A model is set by its fields."""
+
+        class Prices(PydanticBaseModel):
+            by_name: dict[str, Union[float, int, str]] = {}
+            by_city: dict[str, Address] = {}
+
+        by_path, whole = Prices(), Prices()
+        for member in (8, "7.5"):
+            by_path.set_nested_value("by_name/a", member)
+            whole.set_nested_value("by_name", {"a": member})
+            assert by_path.model_dump() == whole.model_dump()
+        for refused in ({"city": "Rome"}, None):
+            with pytest.raises(TypeError, match="by_city"):
+                by_path.set_nested_value("by_city/a", refused)
+        assert by_path.model_dump() == whole.model_dump()
+
     def test_set_nested_value_with_model_initialization(self):
         """Test setting a value in a model that should initialize a missing model."""
         user = User(name="James", addresses=None)
@@ -317,6 +390,33 @@ class TestPydanticModelNestedValueMixin:
         assert user_instance.addresses is not None
         assert user_instance.addresses[0].city == "LA"
         assert callback_calls == [("addresses/0/city", "NY", "LA")]
+
+    @pytest.mark.parametrize(
+        "path, value",
+        [
+            ("rates/0", 2.0),
+            ("rates/4", 2.0),
+            ("rates/0", "nan"),
+            ("rates/0", True),
+            ("rates/0", 10**309),
+            ("rates/-1", 2.0),
+        ],
+    )
+    def test_refused_list_item_changes_nothing(self, path, value):
+        class Rates(PydanticBaseModel):
+            rates: list[float]
+
+            @model_validator(mode="after")
+            def check(self) -> "Rates":
+                if max(self.rates) > 1.0:
+                    raise ValueError("too high")
+                return self
+
+        model = Rates(rates=[0.0, 1.0])
+        before = model.model_dump()
+        with pytest.raises((ValueError, TypeError)):
+            model.set_nested_value(path, value)
+        assert model.model_dump() == before
 
     def test_track_nested_value_prefix_triggers(self, user_instance):
         user_instance.set_nested_value("addresses/0", Address(city="Berlin", postal_code="10000"))
@@ -483,6 +583,13 @@ class TestPydanticDateTimeData:
         ):
             PydanticDateTimeData.model_validate(data)
 
+    def test_only_none_in_all_lists_is_invalid(self) -> None:
+        data = {"values": [100, None], "missing": [None, None]}
+        assert PydanticDateTimeData.model_validate(data).root == data
+
+        with pytest.raises(ValidationError, match="Lists cannot contain only None values"):
+            PydanticDateTimeData.model_validate({"a": [None], "b": [None]})
+
 
 class TestPydanticDateTimeDataFrame:
     def test_valid_dataframe(self):
@@ -501,6 +608,30 @@ class TestPydanticDateTimeDataFrame:
             expected_dt = to_datetime(dt)
             result_dt = to_datetime(result.index[i])
             assert compare_datetimes(result_dt, expected_dt).equal
+
+    def test_datetime_columns_are_converted(self):
+        """Values of the named columns are read in the time zone of the data."""
+        model = PydanticDateTimeDataFrame(
+            data={"2026-07-01T00:00:00Z": {"start": "2026-07-01T10:00:00", "note": "a"}},
+            tz="Europe/Berlin",
+            datetime_columns=["start"],
+        )
+        (row,) = model.data.values()
+        assert row["start"] == to_datetime("2026-07-01T08:00:00Z")
+        assert row["note"] == "a"
+        with pytest.raises(ValidationError, match="Invalid datetime value"):
+            PydanticDateTimeDataFrame(
+                data={"2026-07-01T00:00:00Z": {"start": "soon"}}, datetime_columns=["start"]
+            )
+
+        # A missing value (NaT) is no invalid one, also not on the way through JSON.
+        df = pd.DataFrame(
+            {"start": [pd.Timestamp("2026-07-01T10:00:00Z"), pd.NaT]},
+            index=pd.date_range("2026-07-01", periods=2, tz="UTC"),
+        )
+        model = PydanticDateTimeDataFrame.from_dataframe(df)
+        restored = PydanticDateTimeDataFrame.model_validate_json(model.model_dump_json())
+        assert restored.to_dataframe()["start"].isna().tolist() == [False, True]
 
     def test_add_row(self):
         """Verify that a new row can be inserted with matching columns."""
@@ -701,6 +832,30 @@ class TestPydanticDateTimeSeries:
 
         assert model.tz == "Europe/Berlin"
         assert list(model.data) == ["2026-09-16T10:00:00+02:00", "2026-09-16T11:00:00+02:00"]
+
+    @pytest.mark.parametrize(
+        "start, freq, index_tz, tz",
+        [
+            ("2026-10-25T00:00Z", "30min", "Europe/Berlin", None),
+            ("2026-03-29T00:00Z", "30min", "UTC", "Europe/Berlin"),
+            ("2026-04-04T14:00Z", "15min", "Australia/Lord_Howe", None),
+            ("2026-09-16T08:00:00.25Z", "333ms", "Asia/Kolkata", "UTC"),
+            ("2026-09-16T08:00Z", "h", "UTC", "Etc/UTC"),
+            ("1880-01-01T00:00Z", "h", "Europe/Berlin", None),  # offset +00:53:28
+        ],
+    )
+    def test_from_series_converts_the_index_at_once(self, monkeypatch, start, freq, index_tz, tz):
+        """Not one timestamp after the other, with the same keys, which can be read again."""
+        index = pd.date_range(start, periods=8, freq=freq).tz_convert(index_tz)
+        expected = [to_datetime(dt, as_string=True, in_timezone=tz or index_tz) for dt in index]
+        convert = Mock(wraps=to_datetime)
+        monkeypatch.setattr("akkudoktoreos.core.pydantic.to_datetime", convert)
+
+        model = PydanticDateTimeSeries.from_series(pd.Series(range(8), index=index), tz=tz)
+
+        assert convert.call_count == 1
+        assert model.data == dict(zip(expected, range(8), strict=True))
+        assert list(model.to_series().index) == list(index)
 
     @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
     def test_index_follows_requested_tz(self, set_other_timezone, host_timezone):

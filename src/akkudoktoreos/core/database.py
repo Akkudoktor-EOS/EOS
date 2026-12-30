@@ -79,7 +79,8 @@ class DatabaseCommonSettings(SettingsBaseModel):
                 "If set to None, the full available range is loaded. "
                 "The window is centered around the current time by default, "
                 "unless a different center time is specified. "
-                "Different database namespaces may define their own default windows."
+                "Different database namespaces may define their own default windows. "
+                "The EOS server loads the full range at its start, whatever is set here."
             ),
             "examples": ["48", "None"],
         },
@@ -220,9 +221,9 @@ class LMDBDatabase(DatabaseBackendABC):
             self._ensure_dbi(namespace=namespace)
 
     def close(self) -> None:
-        """Close the LMDB environment and clear cached DBIs."""
+        """Force pending writes to disk, close LMDB, and clear cached DBIs."""
         if self.env:
-            self.env.sync()
+            self.env.sync(force=True)
             self.env.close()
         self.env = None
         self.connection = None
@@ -236,7 +237,8 @@ class LMDBDatabase(DatabaseBackendABC):
             raise ValueError(f"LMDB Environment is of wrong tpe `{type(self.env)}`.")
 
         with self.lock:
-            self.env.sync()
+            # A normal sync respects the environment's asynchronous write settings.
+            self.env.sync(force=True)
 
     # ------------------------------------------------------------------
     # Namespace helpers
@@ -616,12 +618,8 @@ class LMDBDatabase(DatabaseBackendABC):
             backup_dir.mkdir(parents=True, exist_ok=False)
             with self.lock:
                 self.env.copy(str(backup_dir), compact=True)
-            try:
-                self.close()
-            except Exception:
-                logger.exception(
-                    "Failed to close LMDB environment after copy; proceeding with replacement"
-                )
+            # Only replace files after the original environment has closed successfully.
+            self.close()
 
             try:
                 if orig_path.exists():
@@ -1218,14 +1216,15 @@ class Database(ConfigMixin, SingletonMixin):
 
     @classmethod
     def reset_instance(cls) -> None:
-        """Resets the singleton instance, forcing it to be recreated on next access."""
+        """Close the database and return the singleton instance to its initial state.
+
+        The instance itself stays, because `get_database()` keeps a reference to it.
+        """
         with cls._lock:
-            # Close current database backend
-            cls._db.close()
-            cls._db = NoDB()
-            # Remove current database instance
-            if cls in cls._instances:
-                del cls._instances[cls]
+            database = cls._instances.get(cls)
+            if database is not None:
+                database._db.close()
+                database._db = NoDB()
                 logger.debug(f"{cls.__name__} singleton instance has been reset.")
 
     def __init__(self) -> None:

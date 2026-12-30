@@ -10,7 +10,11 @@ Latest development documentation can be found at [Akkudoktor-EOS](https://akkudo
 
 ## Bug Reports
 
-Please report flaws or vulnerabilities in the [GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues) using the corresponding issue template.
+Please report bugs in the [GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues) using the corresponding issue template.
+
+Do not report vulnerabilities there, as issues are public.
+[Report them privately](https://github.com/Akkudoktor-EOS/EOS/security/advisories/new) instead, see the
+[security policy](https://github.com/Akkudoktor-EOS/EOS/blob/main/SECURITY.md).
 
 ## Ideas & Features
 
@@ -70,8 +74,8 @@ uv run --locked --extra dev pre-commit run --all-files
 
 ### Static typing
 
-Use `uv` on your `PATH` and the Python version pinned in `.python-version` (also used by the
-pre-commit CI job). The supported typing entry points are:
+Use `uv` on your `PATH` and Python 3.13, which `.python-version` requests. The pre-commit CI job
+pins an exact patch version of it. The supported typing entry points are:
 
 ```bash
 make mypy
@@ -133,6 +137,12 @@ enforce the [`Conventional Commits`](https://www.conventionalcommits.org) commit
 You may use [`commitizen`](https://commitizen-tools.github.io/commitizen) also to create a
 commit message and commit your change.
 
+### Changelog
+
+If users notice your change, describe it in a new file `changelog.d/<name>.<category>.md`, a
+changelog fragment. Do not edit `CHANGELOG.md`; the fragments are moved there when a release is
+prepared. See `changelog.d/README.md` for the categories and an example.
+
 ### AI-assisted contributions
 
 You may use coding agents, but you are the author of what you propose and must review the complete
@@ -142,9 +152,10 @@ change yourself. Pull requests that an agent wrote or co-wrote are checked by CI
   `Assisted-by: <tool> (<model id>)`, e.g. `Assisted-by: Claude Code (claude-opus-5-5)`.
 - Tick the "AI-assisted" box in the pull request template.
 - The pull request body ends with a `## Self-review` section from the agent's self-review. It names
-  the full SHA of the head commit it reviewed. Before every push, rerun the self-review and rewrite
-  the section, do not just edit the SHA; replace the body right after the push. Agents also add an
-  `Assisted-by:` line to the body, which marks the pull request as agent-assisted.
+  the full SHA of the head commit it reviewed. Before every push, run a bug review round for new
+  commits that change code, rerun the self-review and rewrite the section, do not just edit the
+  SHA; replace the body right after the push. Agents also add an `Assisted-by:` line to the body,
+  which marks the pull request as agent-assisted.
 
 CI checks that the section is present and names the current head commit; other problems are
 only noted. It cannot check the review itself. If the check fails, CI comments on the pull request

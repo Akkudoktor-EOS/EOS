@@ -115,7 +115,8 @@
                    "full_charge_hold_hours": null,
                    "full_charge_max_hold_hours": 12.0,
                    "reserve_soc_percentage": null,
-                   "reserve_soc_time_windows": null
+                   "reserve_soc_time_windows": null,
+                   "reserve_mode": "window"
                }
            },
            "max_batteries": 1,
@@ -185,7 +186,8 @@
                    "full_charge_hold_hours": null,
                    "full_charge_max_hold_hours": 12.0,
                    "reserve_soc_percentage": null,
-                   "reserve_soc_time_windows": null
+                   "reserve_soc_time_windows": null,
+                   "reserve_mode": "window"
                }
            },
            "max_electric_vehicles": 1,
@@ -356,7 +358,7 @@
        "optimization": {
            "interval_sec": 3600,
            "horizon_hours": 24,
-           "measurement_max_age_seconds": 300,
+           "measurement_max_age_seconds": 900,
            "tail_horizon_hours": 48,
            "terminal_value_mode": "AUTO",
            "terminal_value_euro_per_kwh": 0.0,
@@ -587,10 +589,13 @@
            "host": "127.0.0.1",
            "port": 8503,
            "verbose": false,
+           "eos_public_url": "https://eos.example.com",
            "startup_eosdash": true,
            "eosdash_host": "127.0.0.1",
            "eosdash_port": 8504,
            "eosdash_public_url": "https://energy.example.com/dashboard",
+           "trusted_hosts": null,
+           "frame_ancestors": null,
            "eosdash_supervise_interval_sec": 10,
            "run_as_user": null,
            "mdns_enabled": true,
@@ -625,7 +630,7 @@
            "pattern_polish_seconds": 0.0,
            "plan_ttl_seconds": 1800,
            "absence_delay_seconds": 1800,
-           "measurement_max_age_seconds": 180,
+           "measurement_max_age_seconds": 600,
            "presence_max_age_seconds": 90
        },
        "utils": {},

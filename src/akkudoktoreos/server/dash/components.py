@@ -35,12 +35,10 @@ from akkudoktoreos.server.dash.translation import translate as tr
 # ---------------------------------------------------------------------------
 # HTMX CONTEXT
 # ---------------------------------------------------------------------------
-# All HTMX requests MUST include these elements to preserve UI state.
-#
-# Currently includes:
-# - #config-search → keeps search/filter state across interactions
-#
-# If you add more global UI state (e.g. filters, toggles), include them here.
+# The forms of the Config page and of its configuration cards send these elements
+# with each request. Then the page keeps their values when htmx swaps the content.
+# The menu tabs and the footer do not include these elements. On the Config page they
+# would send its search text to every page and to the footer, which need none of it.
 # ---------------------------------------------------------------------------
 
 HTMX_STATE_ELEMENTS = [
@@ -100,6 +98,26 @@ def ScrollArea(
     )
 
 
+# Longest text that JsonView shows without syntax highlighting [characters].
+JSON_PLAIN_TEXT_MAX = 80
+
+
+def json_is_plain(data: Any) -> bool:
+    """Tell whether JSON data is too simple to gain from highlighting and a copy button.
+
+    Highlighting costs the browser time for every value, and the Config page shows hundreds.
+
+    Args:
+        data: Any JSON-serializable Python object.
+
+    Returns:
+        bool: True for null, numbers, booleans, short texts, and empty lists and objects.
+    """
+    if isinstance(data, str):
+        return len(data) <= JSON_PLAIN_TEXT_MAX
+    return not data or not isinstance(data, (dict, list, tuple))
+
+
 def JsonView(data: Any) -> Pre:
     """Render structured data as formatted JSON inside a styled <pre> block.
 
@@ -107,6 +125,7 @@ def JsonView(data: Any) -> Pre:
     UTF-8 characters are preserved. The JSON is wrapped in a <code> element
     with a JSON language class to support syntax highlighting, and then
     placed inside a <pre> container with MonsterUI-compatible styling.
+    Simple values, see ``json_is_plain()``, are left out of the highlighting.
 
     The JSON output is height-constrained and scrollable to safely display
     large payloads without breaking the page layout.
@@ -120,7 +139,7 @@ def JsonView(data: Any) -> Pre:
     """
     code_str = json.dumps(data, indent=2, ensure_ascii=False)
     return Pre(
-        Code(code_str, cls="language-json"),
+        Code(code_str, cls="nohighlight" if json_is_plain(data) else "language-json"),
         cls="rounded-lg bg-muted p-3 max-h-[30vh] overflow-y-auto overflow-x-hidden whitespace-pre-wrap",
     )
 
@@ -271,15 +290,57 @@ def Badge(icon: str, text: str, tone: str = "muted") -> Div:
     )
 
 
-def make_config_update_form() -> Callable[[str, str], Grid]:
+def config_element_id(config_name: str) -> str:
+    """Return the prefix of the ids and names of the form elements of a configuration value.
+
+    A configuration name can contain any text, e.g. the name of a device. The prefix is safe in
+    selectors and in JavaScript strings.
+
+    Args:
+        config_name: Dotted config key name.
+
+    Returns:
+        str: Letters, digits, ``-`` and ``_`` only.
+    """
+    return re.sub(
+        r"[^\w-]", lambda match: f"_{ord(match[0]):x}_", config_name.lower().replace(".", "-")
+    )
+
+
+# JSON text of a configuration value that does not exist, see ``create_config_details``.
+UNKNOWN_VALUE = json.dumps("<unknown>")
+
+
+def _shown_value(value: str) -> str:
+    """Return the ``shown`` property of the request of a select form, see ``config_update``."""
+    return "" if value == UNKNOWN_VALUE else f"shown: {json.dumps(value)},"
+
+
+def current_value_input(value: str) -> Any:
+    """Return the hidden input of a text form with the value it shows, see ``config_update``.
+
+    Args:
+        value: The current value of the configuration as JSON text.
+
+    Returns:
+        The hidden input, None if there is no value yet.
+    """
+    return None if value == UNKNOWN_VALUE else Input(value=value, type="hidden", id="current")
+
+
+def make_config_update_form(current: str = UNKNOWN_VALUE) -> Callable[[str, str], Grid]:
     """Factory for a form that sets a single configuration value.
+
+    Args:
+        current: The current value as JSON text. The text of the form can differ from it: after an
+            error it is the rejected value.
 
     Returns:
         A function (config_name: str, value: str) -> Grid
     """
 
     def ConfigUpdateForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         return Grid(
             DivRAligned(P(tr("update"))),
@@ -287,6 +348,7 @@ def make_config_update_form() -> Callable[[str, str], Grid]:
                 Form(
                     Input(value="update", type="hidden", id="action"),
                     Input(value=config_name, type="hidden", id="key"),
+                    current_value_input(current),
                     Input(value=value, type="text", id="value"),
                     hx_put=request_url_for("/eosdash/configuration"),
                     hx_target="#page-content",
@@ -300,10 +362,18 @@ def make_config_update_form() -> Callable[[str, str], Grid]:
     return ConfigUpdateForm
 
 
+def _decode_config_value(value: str) -> object:
+    """Decode a stored configuration value or return a plain pending edit."""
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
 def make_config_update_value_form(
     available_values: list[str],
 ) -> Callable[[str, str], Grid]:
-    """Factory for a form that sets a single configuration value with pre-set avaliable values.
+    """Factory for a form that sets a single configuration value from preset options.
 
     Args:
         available_values: Allowed values for the configuration
@@ -313,8 +383,15 @@ def make_config_update_value_form(
     """
 
     def ConfigUpdateValueForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
+        decoded = _decode_config_value(value)
+        # Some lists offer the literal JSON token "null" as an option.
+        current = decoded if isinstance(decoded, str) else value
+        if decoded is None and "null" not in available_values:
+            current = "None"
+        matching_option = current if current in available_values else None
 
+        select_id = f"{config_id}-value-select"
         return Grid(
             DivRAligned(P(tr("update value"))),
             DivHStacked(
@@ -325,24 +402,36 @@ def make_config_update_value_form(
                     hx_swap="innerHTML",
                     hx_vals=f"""js:{{
                         action: "update",
-                        key: "{config_name}",
+                        key: {json.dumps(config_name)},
+                        {_shown_value(value)}
                         value: document
                             .querySelector("[name='{config_id}_selected_value']")
                             .value
                     }}""",
                     hx_include=HTMX_INCLUDE,
+                    **{
+                        "hx-on::before-request": (
+                            f"const select = document.getElementById({json.dumps(select_id)}); "
+                            "if (!select.reportValidity()) event.preventDefault()"
+                        ),
+                    },
                 ),
                 Select(
-                    Option(tr("Select a value..."), value="", selected=True, disabled=True),
+                    Option(
+                        tr("Select a value..."),
+                        value="",
+                        selected=matching_option is None,
+                        disabled=True,
+                    ),
                     *[
                         Option(
                             val,
                             value=val,
-                            selected=(val == value),
+                            selected=(val == matching_option),
                         )
                         for val in available_values
                     ],
-                    id=f"{config_id}-value-select",
+                    id=select_id,
                     name=f"{config_id}_selected_value",
                     required=True,
                     cls="border rounded px-3 py-2 mr-2 col-span-4",
@@ -383,7 +472,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
         current_values = json.loads(value)
         if current_values is None:
             current_values = []
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         return Grid(
             DivRAligned(P(tr("update list"))),
@@ -397,7 +486,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 [...new Set([
@@ -429,7 +518,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 [...new Set([
@@ -474,16 +563,11 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
     """
 
     def ConfigUpdateLazySelectForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
         select_id = f"{config_id}-lazy-select"
         select_name = f"{config_id}_lazy_selected_value"
 
-        # value arrives JSON-encoded (e.g. '"SomeModule"') same as the
-        # other form factories receive it from ConfigCard.
-        try:
-            parsed = json.loads(value) if value else None
-        except (TypeError, ValueError):
-            parsed = value
+        parsed = _decode_config_value(value)
         current = "" if parsed is None else str(parsed)
 
         return Grid(
@@ -496,7 +580,8 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
                     hx_swap="innerHTML",
                     hx_vals=f"""js:{{
                         action: "update",
-                        key: "{config_name}",
+                        key: {json.dumps(config_name)},
+                        {_shown_value(value)}
                         value: document.querySelector("#{select_id}").value
                     }}""",
                     hx_include=HTMX_INCLUDE,
@@ -539,6 +624,10 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
     return ConfigUpdateLazySelectForm
 
 
+# HTML pattern of a text input that needs more than spaces.
+NOT_BLANK_PATTERN = r".*\S.*"
+
+
 def make_config_update_map_form(
     available_keys: list[str] | None = None,
     available_values: list[str] | None = None,
@@ -557,7 +646,10 @@ def make_config_update_map_form(
     def ConfigUpdateMapForm(config_name: str, value: str) -> Grid:
         """Creates a card with a form to add/update/delete entries in a map."""
         current_map: dict[str, str] = json.loads(value) or {}
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
+
+        # The button is in no form, so htmx does not check required fields by itself.
+        entry_fields = json.dumps(f"[name='{config_id}_set_key'], [name='{config_id}_set_value']")
 
         return Grid(
             DivRAligned(P(tr("update map"))),
@@ -571,7 +663,7 @@ def make_config_update_map_form(
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 Object.assign(
@@ -584,12 +676,20 @@ def make_config_update_map_form(
                             )
                         }}""",
                         hx_include=HTMX_INCLUDE,
+                        **{
+                            "hx-on::before-request": (
+                                f"const fields = [...document.querySelectorAll({entry_fields})]; "
+                                "if (!fields.every(field => field.reportValidity())) "
+                                "event.preventDefault()"
+                            ),
+                        },
                     ),
                     (
                         Select(
                             Option(tr("Select key..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_keys) or [])],
                             name=f"{config_id}_set_key",
+                            required=True,
                             cls="border rounded px-3 py-2 col-span-2",
                         )
                         if available_keys
@@ -597,6 +697,7 @@ def make_config_update_map_form(
                             name=f"{config_id}_set_key",
                             placeholder=tr("Key"),
                             required=True,
+                            pattern=NOT_BLANK_PATTERN,
                             cls="border rounded px-3 py-2 col-span-2",
                         ),
                     ),
@@ -605,6 +706,7 @@ def make_config_update_map_form(
                             Option(tr("Select value..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_values) or [])],
                             name=f"{config_id}_set_value",
+                            required=True,
                             cls="border rounded px-3 py-2 col-span-2",
                         )
                         if available_values
@@ -612,6 +714,7 @@ def make_config_update_map_form(
                             name=f"{config_id}_set_value",
                             placeholder=tr("Value"),
                             required=True,
+                            pattern=NOT_BLANK_PATTERN,
                             cls="border rounded px-3 py-2 col-span-2",
                         ),
                     ),
@@ -625,7 +728,7 @@ def make_config_update_map_form(
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 Object.fromEntries(
@@ -789,7 +892,7 @@ def make_config_update_time_windows_windows_form(
         return DivHStacked(*pills, cls="flex-wrap gap-1.5 ml-2")
 
     def ConfigUpdateTimeWindowsWindowsForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         try:
             parsed = json.loads(value)
@@ -825,7 +928,7 @@ def make_config_update_time_windows_windows_form(
                         hx_target="#page-content",
                         hx_swap="innerHTML",
                         hx_vals=(
-                            f'js:{{ action: "update", key: "{config_name}", '
+                            f'js:{{ action: "update", key: {json.dumps(config_name)}, '
                             f"shown: {json.dumps(value)}, value: {rem_json} }}"
                         ),
                         hx_include=HTMX_INCLUDE,
@@ -855,7 +958,7 @@ def make_config_update_time_windows_windows_form(
                 hx_swap="innerHTML",
                 hx_vals=f"""js:{{
                     action: "update",
-                    key: "{config_name}",
+                    key: {json.dumps(config_name)},
                     shown: {json.dumps(value)},
                     value: (() => {{
                         const start    = document.querySelector("[name='{wid}_start_time']").value.trim();
@@ -1034,7 +1137,7 @@ def make_config_update_time_windows_windows_form(
                 hx_swap="innerHTML",
                 hx_vals=f"""js:{{
                     action: "update",
-                    key: "{config_name}",
+                    key: {json.dumps(config_name)},
                     shown: {json.dumps(value)},
                     value: (() => {{
                         const start    = document.querySelector("[name='{add_wid}_start_time']").value.trim();
@@ -1135,9 +1238,11 @@ def ConfigCard(
         update_open = False
     if not update_form_factory:
         # Default update form
-        update_form = make_config_update_form()(config_name, update_value)
+        update_form = make_config_update_form(value)(config_name, update_value)
     else:
-        update_form = update_form_factory(config_name, update_value)
+        # After a rejected edit, the text field below keeps the input. The editor needs the current
+        # value: it builds the next one from it and may not be able to read the input.
+        update_form = update_form_factory(config_name, value if update_error else update_value)
     if deprecated:
         if isinstance(deprecated, bool):
             deprecated = "Deprecated"
@@ -1194,7 +1299,7 @@ def ConfigCard(
             if update_error
             else None,
             # Provide minimal update form on error if complex update_form is used
-            make_config_update_form()(config_name, update_value)
+            make_config_update_form(value)(config_name, update_value)
             if update_error and update_form_factory is not None
             else None,
             cls="space-y-4 gap-4",
@@ -1264,7 +1369,6 @@ def DashboardFooter(*c: Any, path: str) -> Card:
         hx_trigger="every 5s",
         hx_target="#footer-content",
         hx_swap="innerHTML",
-        hx_include=HTMX_INCLUDE,
     )
 
 
@@ -1304,8 +1408,10 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
                 hx_get=request_url_for(path),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
+                # A click puts the path of the tab into the address and adds no entry to the
+                # history. So a reload shows the tab, and **Back** goes to the page before it.
+                hx_replace_url="true",
                 hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
-                hx_include=HTMX_INCLUDE,
             ),
         )
         for menu, path in dashboard_items.items()

@@ -14,17 +14,25 @@ from akkudoktoreos.devices.heatpump import (
     evaluate_heat_pump,
     evaluate_heat_pump_electricity,
     get_heat_pump_operating_points,
+    get_heat_pump_preset,
     infer_thermal_power_from_electric,
 )
 from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.optimization.kernel import (
     Plan,
     PlanningProblem,
     simulate,
     simulate_batch,
 )
-from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
+from akkudoktoreos.optimization.objective import (
+    Objective,
+    ObjectiveSettings,
+    TerminalValueSettings,
+    expected_electric_w,
+)
+from akkudoktoreos.optimization.search import DeviceSearch, SearchSettings
 from akkudoktoreos.optimization.search.checks import check_plan, repair_plan
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.thermal.planninginput import build_thermal_device, steady_reference
@@ -99,7 +107,7 @@ def device(
     defaults.update(kwargs)
     return build_thermal_device(
         sc.HEAT_BUILDING,
-        DirectDistributionSettings() if direct else sc.HEAT_AIR,
+        DirectDistributionSettings(kind="direct") if direct else sc.HEAT_AIR,
         profile,
         **defaults,
     )
@@ -196,7 +204,7 @@ def test_temperatures_equal_the_distribution_step(kind: str, seed: int) -> None:
     plan.thermal_heat_w[0] = random_heat(unit, seed)
     result = simulate(problem, plan)
     assert result.thermal is not None
-    distribution = DirectDistributionSettings() if kind == "direct" else sc.HEAT_AIR
+    distribution = DirectDistributionSettings(kind="direct") if kind == "direct" else sc.HEAT_AIR
     temperature = np.array(unit.initial_temperature_c)
     worst = 0.0
     for slot in range(SLOTS):
@@ -260,7 +268,7 @@ def test_electricity_equals_the_heat_pump_accounting(kind: str, profile: str) ->
                 performance, heat if running else 0.0, 900.0, running, was_running, ELECTRICAL
             )
             fan, _ = distribution_electric_power_w(
-                DirectDistributionSettings() if kind == "direct" else sc.HEAT_AIR
+                DirectDistributionSettings(kind="direct") if kind == "direct" else sc.HEAT_AIR
             )
             expected = breakdown.total_energy_wh + (fan or 0.0) * 0.25
             if (
@@ -413,6 +421,7 @@ def test_modulating_a_running_compressor_up_is_no_start() -> None:
 def test_water_distribution_is_rejected_with_a_clear_message() -> None:
     """Water and buffer distributions (4-5 states) are not available yet."""
     water = WaterDistributionSettings(
+        kind="water",
         emitter_type="radiator",
         water_capacity_j_per_k=1e5,
         emitter_capacity_j_per_k=1e6,
@@ -777,3 +786,136 @@ def test_started_marks_the_switch_on_slots() -> None:
     result = simulate(house(running), plan)
     assert result.thermal is not None
     assert not result.thermal.started[0].any()
+
+
+class TestTemperaturesWithoutRating:
+    """A slot the profile has no data for leaves the heat pump out, with the cause."""
+
+    PANASONIC = "panasonic_vz12ske"
+
+    def test_the_operating_points_must_cover_every_slot(self) -> None:
+        profile = get_heat_pump_preset(self.PANASONIC)
+        rated = np.full(8, 7.0)
+        assert device("direct", profile, outdoor=rated).operating_count.tolist() == [2] * 8
+        outdoor = np.array([7.0, 3.4, *rated[2:]])
+        with pytest.raises(ValueError, match="slot 1 .3.4 C outdoor.*only exactly -35, .* -7, 2, 7, 12 C"):
+            device("direct", profile, outdoor=outdoor)
+        # A blocked slot needs no operating point.
+        unit = device("direct", profile, outdoor=outdoor, blocked=np.arange(8) == 1)
+        assert unit.operating_count.tolist() == [2, 0, 2, 2, 2, 2, 2, 2]
+
+    def test_the_declared_operating_range_bars_a_slot(self) -> None:
+        profile = OPERATING_PROFILE.model_copy(
+            update={"minimum_operating_outdoor_temperature_c": -10.0}
+        )
+        outdoor = np.array([-12.0, -5.0])
+        unit = device("direct", profile, outdoor=outdoor)
+        assert unit.operating_count[0] == 0 and unit.operating_count[1] > 0
+        with pytest.raises(ValueError, match="-10 to 10 C"):
+            device("direct", OPERATING_PROFILE, outdoor=outdoor)
+
+    def test_the_message_names_the_range_of_the_map(self) -> None:
+        profile = get_heat_pump_preset("aira_12")
+        with pytest.raises(ValueError, match="slot 0 .11.0 C outdoor.*-7 to 7 C .* at 35 C"):
+            device("direct", profile, outdoor=np.full(4, 11.0), delivery_temperature_c=35.0)
+
+
+class TestExpectedElectricPower:
+    """The heat pump goes on after the horizon; the energy left in the battery supplies it."""
+
+    def test_the_expected_heat_sets_the_power(self) -> None:
+        unit = device("direct", OPERATING_PROFILE, outdoor=np.zeros(SLOTS))
+        held = expected_electric_w(replace(unit, expected_heat_w=3000.0))
+        idle = expected_electric_w(replace(unit, expected_heat_w=-1.0))
+        assert idle == pytest.approx(float(np.mean(unit.arrays()[thm.D_FIXED_W])))
+        assert held - idle == pytest.approx(1000.0 + unit.running_auxiliary_power_w)
+
+    def test_without_a_slot_to_run_only_the_fixed_power_remains(self) -> None:
+        unit = device("direct", OPERATING_PROFILE)
+        barred = replace(unit, blocked=np.ones(SLOTS, dtype=bool))
+        fixed_w = float(np.mean(unit.arrays()[thm.D_FIXED_W]))
+        assert expected_electric_w(barred) == pytest.approx(fixed_w)
+
+    def test_the_plan_keeps_energy_for_the_heat_pump(self) -> None:
+        """The last four hours are cheap, the time after them is not."""
+        unit = device("direct")
+        price = np.full(SLOTS, 3.5e-4)
+        price[-16:] = 1.5e-4
+        base = np.full(SLOTS, 25.0)
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(SLOTS),
+            load_wh=base,
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(SLOTS),
+            batteries=(StorageParams(capacity_wh=10000, initial_soc_pct=20, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            tail_pv_wh=np.zeros(SLOTS),
+            tail_load_wh=base,
+            tail_import_price_per_wh=np.full(SLOTS, 3.5e-4),
+            tail_feed_in_tariff_per_wh=np.zeros(SLOTS),
+        )
+        final_soc_wh = []
+        for thermal in ((), (unit,)):
+            task = replace(problem, thermal=thermal)
+            terminal = TerminalValueSettings(mode="AUTO", lookahead=True, window_slots=SLOTS)
+            objective = Objective(task, ObjectiveSettings(terminal_value=terminal))
+            plan = DeviceSearch(task, objective, settings=SearchSettings()).solve().plan
+            final_soc_wh.append(float(simulate(task, plan).final_soc_wh[0]))
+        assert final_soc_wh[1] > final_soc_wh[0] + 2000.0
+
+    @pytest.mark.parametrize("barred", [False, True])
+    def test_the_break_even_price_counts_the_heat_pump(self, barred: bool) -> None:
+        """Without a forecast tail; the battery covers the base load, but not the heat pump."""
+        unit = device("direct")
+        if barred:
+            unit = replace(unit, blocked=np.ones(SLOTS, dtype=bool))
+        price = np.full(SLOTS, 4e-4)
+        price[:16] = 1.5e-4
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(SLOTS),
+            load_wh=np.full(SLOTS, 25.0),
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(SLOTS),
+            batteries=(StorageParams(capacity_wh=10000, initial_soc_pct=45, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            thermal=(unit,),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=False, window_slots=SLOTS)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        plan = DeviceSearch(problem, objective, settings=SearchSettings()).solve().plan
+        assert (float(plan.battery_grid_charge.sum()) > 0.0) is not barred
+
+    def test_the_break_even_price_counts_a_cold_day_before_a_mild_one(self) -> None:
+        """The battery covers the heat pump of the mild second day, but not of the cold first."""
+        day = 96
+        slots = 2 * day
+        outdoor = np.r_[np.full(day, -5.0), np.full(day, 16.0)]
+        unit = device("direct", outdoor=outdoor)
+        assert unit.expected_slot_heat_w is not None
+        assert unit.expected_slot_heat_w[0] > 4.0 * unit.expected_heat_w
+        assert unit.expected_slot_heat_w[-1] == pytest.approx(unit.expected_heat_w)
+        price = np.full(slots, 4e-4)
+        price[:16] = 1.5e-4
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(slots),
+            load_wh=np.full(slots, 25.0),
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(slots),
+            batteries=(StorageParams(capacity_wh=20000, initial_soc_pct=65, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            thermal=(unit,),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=False, window_slots=day)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        assert objective.break_even_cost_per_level(0)[0] == 0.0
+        flat = replace(problem, thermal=(replace(unit, expected_slot_heat_w=None),))
+        flat_objective = Objective(flat, ObjectiveSettings(terminal_value=terminal))
+        assert flat_objective.break_even_cost_per_level(0)[0] > 0.0
+
+    def test_the_expected_heat_is_the_same_in_every_slot_of_a_short_horizon(self) -> None:
+        """A horizon of up to 24 hours is one window, so its slots keep the value of the last 24 hours."""
+        unit = device("direct")
+        np.testing.assert_array_equal(unit.expected_slot_heat_w, unit.expected_heat_w)

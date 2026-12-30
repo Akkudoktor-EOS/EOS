@@ -30,7 +30,11 @@ from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.homeappliancesettings import (
     HomeApplianceCommonSettings,
 )
-from akkudoktoreos.optimization.forecast import bounded_forecast_array
+from akkudoktoreos.optimization.forecast import (
+    ForecastCoverageError,
+    ForecastCoverageWindow,
+    bounded_forecast_array,
+)
 from akkudoktoreos.optimization.kernel import (
     GridConnection,
     Plan,
@@ -267,6 +271,29 @@ class TestValueOfStoredEnergy:
         assert slot.battery_discharge_wh == pytest.approx(1000.0 * ceiling)
         assert slot.discharge_allowed == int(ceiling > 0.0)
 
+    @pytest.mark.parametrize("split", [False, True])
+    def test_an_inverter_without_battery_carries_pv_in_the_tail(self, split: bool) -> None:
+        """5 kW of PV reach house and grid through the 4 kW beside the 1 kW of the battery."""
+        inverters = (InverterParams(1000.0, 0), InverterParams(4000.0, None))
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(1),
+            load_wh=np.zeros(1),
+            import_price_per_wh=np.full(1, 3e-4),
+            feed_in_tariff_per_wh=np.full(1, 1e-4),
+            batteries=(battery(),),
+            inverters=inverters if split else (InverterParams(5000.0, 0),),
+            tail_pv_wh=np.array([5000.0]),
+            tail_load_wh=np.zeros(1),
+            tail_import_price_per_wh=np.full(1, 3e-4),
+            tail_feed_in_tariff_per_wh=np.full(1, 1e-4),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=True, window_slots=1)
+        curve = Objective(problem, ObjectiveSettings(terminal_value=terminal)).curve
+        assert curve.operating_eur[-1] == pytest.approx(0.5)
+        (slot,) = tail_plan(curve, 1000.0, 24.0)
+        assert slot.grid_export_wh == pytest.approx(5000.0)
+
     def test_the_tail_plan_explains_the_value(self) -> None:
         """From empty: charge 1 kWh at -0.10 EUR, then export it at 0.30 EUR."""
         curve = tail_curve()
@@ -308,6 +335,27 @@ class TestForecastCoverage:
             name: 1000.0 * number + np.arange(count)
             for number, name in enumerate(("pv", "load", "prices", "tariffs"), start=1)
         }
+
+    def test_coverage_counts_each_series_from_the_run_start(self) -> None:
+        start = to_datetime("2026-09-05T02:00:00+02:00", in_timezone=BERLIN)
+        grid = build_time_grid(
+            interval_seconds=3600,
+            horizon_hours=4,
+            tail_horizon_hours=2,
+            prediction_hours=6,
+            start=start,
+            observation=start,
+        )
+        pv = np.array([np.nan, np.nan, 10, np.nan, 10, 10, 10, 10])
+        load = np.array([np.nan, np.nan, 20, 20, 20, -1, np.inf])
+        prices = np.full(8, -0.01)
+        tariffs = np.full(6, -0.02)
+
+        with pytest.raises(ForecastCoverageError, match="Missing or invalid PV") as caught:
+            slice_forecasts(grid, pv, load, prices, tariffs)
+
+        assert caught.value.coverage.control == ForecastCoverageWindow(4, 3, 3, 4, 4)
+        assert caught.value.coverage.tail == ForecastCoverageWindow(2, 2, 0, 2, 0)
 
     @pytest.mark.parametrize(
         ("interval", "count", "prediction_hours", "tail_hours"),

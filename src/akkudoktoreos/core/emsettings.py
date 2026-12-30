@@ -11,6 +11,16 @@ from pydantic import Field, computed_field, field_validator
 from akkudoktoreos.config.configabc import SettingsBaseModel, is_home_assistant_addon
 
 
+class EnergyManagementStage(StrEnum):
+    """Enumeration of the main stages in the energy management lifecycle."""
+
+    IDLE = "IDLE"
+    DATA_ACQUISITION = "DATA_AQUISITION"
+    FORECAST_RETRIEVAL = "FORECAST_RETRIEVAL"
+    OPTIMIZATION = "OPTIMIZATION"
+    CONTROL_DISPATCH = "CONTROL_DISPATCH"
+
+
 class EnergyManagementMode(StrEnum):
     """Energy management mode."""
 
@@ -44,7 +54,10 @@ class EnergyManagementCommonSettings(SettingsBaseModel):
         default=300.0,
         ge=60.0,
         json_schema_extra={
-            "description": "Intervall between EOS energy management runs [seconds].",
+            "description": (
+                "Interval between EOS energy management runs [seconds]. With a heat pump "
+                "'thermal.plan_ttl_seconds' must be longer."
+            ),
             "examples": ["300"],
         },
     )

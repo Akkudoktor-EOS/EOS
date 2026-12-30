@@ -74,7 +74,8 @@ device schedules.
 - GENETIC0 used the battery wear cost as the value of the energy left at the end. OHMRAKEL42
   counts it as a cost of each discharge, not as a terminal value.
 - GENETIC0 used a state of charge of up to 24 hours ago, so measurement_max_age_seconds is 86400
-  for these systems. The newest valid value counts. GENETIC keeps 300 seconds.
+  for these systems. The newest valid value counts. GENETIC used 300 seconds: without a value of
+  yours, these systems now use the default of 900 seconds.
 
 ### Direct marketing
 
@@ -160,7 +161,10 @@ genome fields that have no OHMRAKEL42 equivalent are null where the response all
   read the threshold from the response JSON or from the battery instructions in
   `GET /v1/energy-management/plan`. The typed clients from 0.4.0rc3 and the intervening
   `main` ignore this additional field. The current Home Assistant and Node-RED adapters
-  pass it to the battery.
+  pass it to the battery. For a battery with a reserve (`reserve_soc_percentage`), only the
+  instructions carry the threshold of the reserve, per time step inside the reserve windows;
+  the response JSON has the import limit alone, and its discharge array allows discharging at
+  the reserve as before.
 - `.../GENETIC0` returns the newer of a successful hourly `POST /optimize` result and a
   published configuration-based run. Its controls start at local midnight and its results at
   the run's start hour. Quarter-hour slots can be combined when their controls agree within
@@ -208,7 +212,10 @@ PEAK_SHAVING and GRID_SUPPORT_IMPORT are no longer used for batteries. Keep
 GRID_SUPPORT_IMPORT for vehicles: it still means charging with its factor, and IDLE means no
 charging. Home appliances still use RUN and OFF. GENETIC0 used the same names for batteries, but
 not GRID_SUPPORT_EXPORT. With peak shaving (adapter_supports_peak_shaving), the mode stays and
-the instruction has peak_shaving_threshold_w in addition.
+the instruction has peak_shaving_threshold_w in addition. The exception is a battery with a
+reserve: inside its reserve windows the instruction is NON_EXPORT (IDLE without PV charging)
+instead of SELF_CONSUMPTION where the reserve limits the planned discharge, see
+[Automatic Optimization](optimauto.md).
 
 ## Platforms
 

@@ -122,7 +122,7 @@ class Time(pendulum.Time):
             if isinstance(tzinfo, str):
                 tzinfo = pendulum.timezone(tzinfo)
             # Convert datetime.tzinfo to pendulum timezone if needed
-            elif isinstance(tzinfo, datetime.tzinfo) and not isinstance(tzinfo, pendulum.Timezone):
+            elif not isinstance(tzinfo, (pendulum.Timezone, pendulum.FixedTimezone)):
                 # For standard datetime tzinfo, we need to handle conversion
                 # This is a simplified approach - you might need more sophisticated handling
                 tzinfo = pendulum.timezone(str(tzinfo))
@@ -777,7 +777,7 @@ def to_time(
                         utc_offset_total_seconds = 0.0
                     else:
                         utc_offset_total_seconds = utc_offset.total_seconds()
-                    timezone = pendulum.FixedTimezone(int(utc_offset_total_seconds // 60))
+                    timezone = pendulum.FixedTimezone(int(utc_offset_total_seconds))
             pdt = pendulum.instance(value).in_tz(timezone)
             return finalize(pdt.time())
 
@@ -854,9 +854,10 @@ def to_time(
 
 # ISO 8601 date-times that name one instant: an explicit "Z" or UTC offset, e.g.
 # "2024-10-13T15:30:00Z", "2024-10-13T15:30:00.250+02:00", or the basic form
-# "20241013T153000Z" of database timestamps.
+# "20241013T153000Z" of database timestamps. Offsets before standard time have seconds, e.g.
+# "1880-01-01T00:53:28+00:53:28" in Berlin.
 _ISO_INSTANT_EXTENDED = re.compile(
-    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})",
+    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2}(?::[0-5]\d)?)",
     re.ASCII,
 )
 _ISO_INSTANT_BASIC = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)", re.ASCII)
@@ -888,10 +889,10 @@ def _parse_iso_instant(value: str) -> Optional[pendulum.DateTime]:
     if offset == "Z":
         tzinfo = UTC
     else:
-        offset_minutes = int(offset[1:3]) * 60 + int(offset[4:6])
-        if offset_minutes >= 24 * 60:
+        offset_seconds = int(offset[1:3]) * 3600 + int(offset[4:6]) * 60 + int(offset[7:9] or 0)
+        if offset_seconds >= 24 * 3600:
             return None
-        tzinfo = pendulum.FixedTimezone((-1 if offset[0] == "-" else 1) * offset_minutes * 60)
+        tzinfo = pendulum.FixedTimezone((-1 if offset[0] == "-" else 1) * offset_seconds)
     try:
         # pendulum.datetime() is the factory pendulum.parse() uses, so the result also
         # keeps the fold attribute that the generic path returns.
@@ -1013,7 +1014,8 @@ def to_datetime(
 
     if isinstance(date_input, DateTime):
         dt = date_input
-    elif isinstance(date_input, Date):
+    elif isinstance(date_input, datetime.date) and not isinstance(date_input, datetime.datetime):
+        # A calendar day, also as Date of Pendulum: the day in the target timezone.
         dt = pendulum.datetime(
             year=date_input.year, month=date_input.month, day=date_input.day, tz=timezone
         )
@@ -1086,13 +1088,6 @@ def to_datetime(
         )
     elif isinstance(date_input, datetime.datetime):
         dt = pendulum.instance(date_input)
-    elif isinstance(date_input, datetime.date):
-        dt = pendulum.instance(
-            datetime.datetime.combine(
-                date_input,
-                datetime.datetime.max.time() if to_maxtime else datetime.datetime.min.time(),
-            )
-        )
     elif isinstance(date_input, (int, float)):
         dt = pendulum.from_timestamp(date_input, tz="UTC")
     else:
@@ -1106,8 +1101,15 @@ def to_datetime(
 
     # Represent in target timezone
     dt_in_tz = dt.in_timezone(timezone)
+    # Passed as arguments: nearly every conversion gets here, and the text is only built if the
+    # level is active.
     logger.trace(
-        f"\nTimezone adapted to: {timezone}\nfrom: {dt} tz={dt.timezone}\nto:   {dt_in_tz} tz={dt_in_tz.tz}"
+        "\nTimezone adapted to: {}\nfrom: {} tz={}\nto:   {} tz={}",
+        timezone,
+        dt,
+        dt.timezone,
+        dt_in_tz,
+        dt_in_tz.tz,
     )
     dt = dt_in_tz
 
@@ -1204,6 +1206,67 @@ def duration_to_iso8601(duration: pendulum.Duration) -> str:
     return "".join(parts)
 
 
+# Units of the duration strings EOS understands, in seconds.
+_DURATION_UNITS: dict[str, float] = {
+    **dict.fromkeys(("week", "weeks"), 604800),
+    **dict.fromkeys(("day", "days"), 86400),
+    **dict.fromkeys(("hour", "hours", "hr", "hrs", "h"), 3600),
+    **dict.fromkeys(("minute", "minutes", "min", "mins", "m"), 60),
+    **dict.fromkeys(("second", "seconds", "sec", "secs", "s"), 1),
+}
+
+
+def _parse_duration(text: str) -> Duration:
+    """Parse a duration string, see `to_duration`.
+
+    Only forms that name a duration are accepted. A date or a part that is not understood is an
+    error: guessing would silently change the duration.
+
+    Args:
+        text: The duration string without surrounding white space.
+
+    Returns:
+        The duration.
+
+    Raises:
+        ValueError: If the string is no duration.
+    """
+    try:
+        if text.startswith("P"):
+            parsed = pendulum.parse(text)
+            if not isinstance(parsed, pendulum.Duration):
+                raise ValueError("No duration")
+            return parsed
+        if re.fullmatch(r"[+-]?\d+(\.\d+)?", text):
+            return pendulum.duration(seconds=float(text))
+        if clock := re.fullmatch(r"T?(\d{1,2}):([0-5]\d)(?::([0-5]\d(?:[.,]\d+)?))?", text):
+            hours, minutes, seconds = clock.groups(default="0")
+            return pendulum.duration(
+                hours=int(hours), minutes=int(minutes), seconds=float(seconds.replace(",", "."))
+            )
+
+        # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds", and the ones
+        # Pendulum writes (`in_words()`), e.g. "1 week 1 day".
+        # Every part must be understood: one that is left out would change the duration.
+        # The words can not overlap, so the time to find them only grows with the length.
+        words = [
+            word for word in re.findall(r"[\d.]+|[^\W\d]+|[^\s,]", text.lower()) if word != "and"
+        ]
+        # A dot at the edge of a number is a separator that is not understood.
+        if not words or any(word[0] == "." or word[-1] == "." for word in words):
+            raise ValueError("No duration")
+        return pendulum.duration(
+            seconds=sum(
+                float(value) * _DURATION_UNITS[unit]
+                for value, unit in zip(words[::2], words[1::2], strict=True)
+            )
+        )
+    except (KeyError, OverflowError, ValueError) as ex:  # Overflow: "inf hours"
+        error_msg = f"Invalid time string format '{text}'"
+        logger.error(error_msg)
+        raise ValueError(error_msg) from ex
+
+
 @overload
 def to_duration(
     input_value: Union[
@@ -1237,8 +1300,9 @@ def to_duration(
 
             - `pendulum.Duration`: Returned unchanged unless formatting is requested.
             - `datetime.timedelta`: Converted based on total seconds.
-            - `str`: A duration expression (e.g., `"15 minutes"`, `"2 hours"`),
-              or a string parsed by Pendulum.
+            - `str`: A duration expression (e.g., `"15 minutes"`, `"2 hours"`), an ISO-8601
+              duration (`"PT15M"`), a clock time (`"HH:MM"`, `"HH:MM:SS"` or `"HH:MM:SS.f"`), or a
+              number of seconds (`"900"`).
             - `int` or `float`: Interpreted as a number of seconds.
             - `tuple` or `list`: Must be `(days, hours, minutes, seconds)`.
 
@@ -1314,54 +1378,14 @@ def to_duration(
         duration = pendulum.duration(days=days, hours=hours, minutes=minutes, seconds=seconds)
 
     elif isinstance(input_value, str):
-        # first try pendulum.parse
-        try:
-            parsed = pendulum.parse(input_value, strict=False)
-            if isinstance(parsed, pendulum.Duration):
-                duration = parsed  # Already a duration
-            else:
-                # It's a DateTime, calculate duration from start of day
-                parsed_datetime = cast(pendulum.DateTime, parsed)
-                duration = parsed_datetime - parsed_datetime.start_of("day")
-        except (pendulum.parsing.exceptions.ParserError, ArithmeticError) as e:
-            logger.trace(f"Invalid Pendulum time string format '{input_value}': {e}")
-
-            # Mitigate ReDoS vulnerability (#494) by checking input string length.
-            if len(input_value) > MAX_DURATION_STRING_LENGTH:
-                error_msg = (
-                    f"Input string exceeds maximum allowed length ({MAX_DURATION_STRING_LENGTH})."
-                )
-                logger.error(error_msg)
-                raise ValueError(error_msg)
-
-            # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds", and the ones
-            # Pendulum writes (`in_words()`), e.g. "1 week 1 day".
-            # Every part must be understood: one that is left out would change the duration.
-            # The short units were ignored before, next to a long one ("1 hour 30 min").
-            # The words can not overlap, so the time to find them only grows with the length.
-            time_units = {
-                **dict.fromkeys(("week", "weeks"), 604800),
-                **dict.fromkeys(("day", "days"), 86400),
-                **dict.fromkeys(("hour", "hours", "hr", "hrs", "h"), 3600),
-                **dict.fromkeys(("minute", "minutes", "min", "mins"), 60),
-                **dict.fromkeys(("second", "seconds", "sec", "secs", "s"), 1),
-            }
-            words = [
-                word for word in re.findall(r"[\d.]+|[^\W\d]+|[^\s,]", input_value) if word != "and"
-            ]
-            try:
-                # A dot at the edge of a number is a separator that is not understood.
-                if not words or any(word[0] == "." or word[-1] == "." for word in words):
-                    raise ValueError("No duration")
-                total_seconds = sum(
-                    float(value) * time_units[unit]
-                    for value, unit in zip(words[::2], words[1::2], strict=True)
-                )
-                duration = pendulum.duration(seconds=total_seconds)
-            except (KeyError, OverflowError, ValueError) as ex:  # Overflow: "inf hours"
-                error_msg = f"Invalid time string format '{input_value}'"
-                logger.error(error_msg)
-                raise ValueError(error_msg) from ex
+        # Mitigate ReDoS vulnerability (#494) by checking input string length.
+        if len(input_value) > MAX_DURATION_STRING_LENGTH:
+            error_msg = (
+                f"Input string exceeds maximum allowed length ({MAX_DURATION_STRING_LENGTH})."
+            )
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+        duration = _parse_duration(input_value.strip())
 
     else:
         error_msg = f"Unsupported input type: {type(input_value)}"
@@ -1658,7 +1682,7 @@ class DatetimesComparisonResult:
     @property
     def ge(self) -> bool:
         """Greater than or equal: True if `dt1` >= `dt2`."""
-        return self.equal or self.time_diff > 0
+        return self.equal or self.time_diff >= 0
 
     @property
     def gt(self) -> bool:
@@ -1668,7 +1692,7 @@ class DatetimesComparisonResult:
     @property
     def le(self) -> bool:
         """Less than or equal: True if `dt1` <= `dt2`."""
-        return self.equal or self.time_diff < 0
+        return self.equal or self.time_diff <= 0
 
     @property
     def lt(self) -> bool:
@@ -1774,7 +1798,7 @@ def compare_datetimes(
     dst_diff = dt1.is_dst() != dt2.is_dst()
 
     # Tolerance-based approximate equality
-    is_approximately_equal = time_diff <= tolerance_seconds
+    is_approximately_equal = abs(time_diff) <= tolerance_seconds
 
     return DatetimesComparisonResult(
         equal=is_equal,

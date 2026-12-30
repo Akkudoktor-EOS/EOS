@@ -16,6 +16,18 @@ on:
   # GITHUB_TOKEN does not trigger the push event above.
   workflow_dispatch:
 
+# A new commit in a pull request ends the run of the one before. A run on main that has
+# started always finishes. While it runs, only the newest waiting run for the same ref is
+# kept, so merges that follow each other closely share a run. A release tag is a ref of its own.
+# "Newest" means the run that started to wait last. That is not always the run of the newest
+# commit: GitHub does not guarantee the order of runs that start seconds apart, and a re-run
+# of an older run on main takes the place of a waiting run too. The image of main then comes
+# from the older commit. To publish the image of the newest commit, start a new run:
+# gh workflow run docker-build.yml --ref main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   DOCKERHUB_REPO: akkudoktor/eos
   GHCR_REPO: ghcr.io/akkudoktor-eos/eos
@@ -30,26 +42,7 @@ env:
 #  - conditionally don't push on pr
 #  - on pr just use amd64 platform
 jobs:
-  # Build platform matrix excludes. if-conditional with matrix on job level is not
-  # supported, see https://github.com/actions/runner/issues/1985
-  platform-excludes:
-    permissions: {}
-    runs-on: ubuntu-latest
-    outputs:
-      excludes: ${{ steps.excludes.outputs.matrix }}
-    steps:
-      - id: excludes
-        run: |
-          if ${{ github.event_name == 'pull_request' }}; then
-            echo 'matrix=[
-              {"platform": "linux/arm64"}
-            ]' | tr -d '[:space:]' >> $GITHUB_OUTPUT
-          else
-            echo 'matrix=[]' >> $GITHUB_OUTPUT
-          fi
-
   build:
-    needs: platform-excludes
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -59,13 +52,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform:
-          - linux/amd64
-          - linux/arm64
-        exclude: ${{ fromJSON(needs.platform-excludes.outputs.excludes) }}
+        # A pull request only builds for amd64.
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["linux/amd64"]' || '["linux/amd64", "linux/arm64"]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      # The image has no git history: a development version takes its date from this file, which
+      # otherwise holds the date of the last release. The file is not part of the version hash.
+      - name: Set the version date to the date of the commit
+        if: github.ref_type != 'tag'
+        run: |
+          TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format='VERSION_DATE = "%cd"' \
+            > src/akkudoktoreos/core/_version_date.py
 
       - name: Prepare
         run: |
@@ -80,13 +79,14 @@ jobs:
             ${{ env.DOCKERHUB_REPO }}
             ${{ env.GHCR_REPO }}
           # Use the same version for the installed package and the published manifest.
+          # 'latest' is not listed: metadata-action adds it for a stable release tag
+          # (flavor latest=auto), not for a release candidate or a branch.
           tags: &image-tags |
             type=ref,event=branch
             type=ref,event=pr
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=pep440,pattern={{version}},enable=${{ github.ref_type == 'tag' && contains(github.ref_name, 'rc') }}
-            type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
           annotations: |
@@ -169,6 +169,10 @@ jobs:
 
   merge:
     runs-on: ubuntu-latest
+    # Serialize release publishing across refs, including retries.
+    concurrency:
+      group: docker-build-publish-${{ github.ref_type == 'tag' && 'tags' || github.ref }}
+      queue: max
     permissions:
       contents: read
       packages: write
@@ -227,11 +231,56 @@ jobs:
 
       - name: Create manifest list and push
         working-directory: /tmp/digests
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.DOCKERHUB_REPO }}@sha256:%s ' *)
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.GHCR_REPO }}@sha256:%s ' *)
+          stable_tag_pattern='^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
+          stable_release=false
+          omit_latest=""
+          omit_series=""
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ $stable_tag_pattern ]]; then
+            stable_release=true
+            # Read tags after acquiring the publish slot. Release candidates are excluded.
+            stable_releases=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" |
+              awk -v stable="$stable_tag_pattern" '{ sub(/^refs\/tags\//, "", $2); if ($2 ~ stable) print $2 }' |
+              LC_ALL=C sort -V)
+            series=${GITHUB_REF_NAME%.*}
+            newest_release=$(tail -n 1 <<< "$stable_releases")
+            newest_in_series=$(awk -v prefix="$series." 'index($0, prefix) == 1 { latest = $0 } END { print latest }' <<< "$stable_releases")
+            if [[ -z "$newest_in_series" ]]; then
+              echo "No stable release tag found for ${series#v}" >&2
+              exit 1
+            fi
+            if [[ "$GITHUB_REF_NAME" != "$newest_release" ]]; then
+              omit_latest=latest
+            fi
+            if [[ "$GITHUB_REF_NAME" != "$newest_in_series" ]]; then
+              omit_series=${series#v}
+            fi
+          fi
+
+          for repository in "$DOCKERHUB_REPO" "$GHCR_REPO"; do
+            tags=()
+            while IFS= read -r tag; do
+              [[ "${tag%:*}" == "$repository" ]] || continue
+              tag_name=${tag##*:}
+              if [[ "$stable_release" == false && "$tag_name" =~ ^(latest|[0-9]+[.][0-9]+)$ ]]; then
+                echo "Only a stable vX.Y.Z tag may publish $tag" >&2
+                exit 1
+              fi
+              case "$tag_name" in
+                "$omit_latest"|"$omit_series") continue ;;
+              esac
+              tags+=(-t "$tag")
+            done <<< "$IMAGE_TAGS"
+
+            sources=()
+            for digest in *; do
+              sources+=("$repository@sha256:$digest")
+            done
+            docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          done
 
       - name: Inspect image
         run: |

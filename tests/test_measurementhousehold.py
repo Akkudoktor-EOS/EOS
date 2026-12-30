@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from akkudoktoreos.core.coreabc import get_database, get_measurement
 from akkudoktoreos.measurement.measurement import Measurement, MeasurementCommonSettings
-from akkudoktoreos.measurement.quality import MeasurementSample
+from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.server.rest.error import register_problem_handlers
 from akkudoktoreos.server.rest.measurement import router
 
@@ -49,7 +49,7 @@ async def write(measurement, key, points):
                 date_time=START + timedelta(seconds=t),
                 key=key,
                 value=value,
-                quality=quality if quality else {},
+                quality=SampleQuality.model_validate(quality or {}),
             )
             for t, value, quality in points
         ]

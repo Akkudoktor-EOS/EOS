@@ -24,6 +24,7 @@ from test_requestfixtures import (
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.measurement.quality import MeasurementSample
 from akkudoktoreos.optimization.kernel import Plan, simulate
+from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.request import PlanningRequest
 from akkudoktoreos.optimization.request.devices import DeviceResolver
 from akkudoktoreos.optimization.request.grid import build_time_grid
@@ -397,6 +398,73 @@ class TestPresenceComfortWeights:
         _, prediction = solution_frames(task, plan, simulate(task.problem, plan))
         assert prediction["hp1_presence_probability"].tolist() == probabilities
         assert prediction["hp1_presence_comfort_weight"].tolist() == weights
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("max_age, weight", [(None, 1.0), (600, 0.0)])
+    async def test_readings_once_per_run_lower_the_heating_only_with_higher_ages(
+        self,
+        config_eos: ConfigEOS,
+        thermal_world: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        max_age: int | None,
+        weight: float,
+    ) -> None:
+        """A sensor that only flashes is mostly read as absent, so the user has to opt in."""
+        provider = _real_presence(config_eos, thermal_world, monkeypatch)
+        monkeypatch.setattr(type(provider), "measurement", ThermalResolver.measurement)
+        spacing = config_eos.ems.interval + 60
+        thermal_world["series"]["away"] = [
+            (NOW.subtract(seconds=spacing * index), 0.0)
+            for index in reversed(range(int(8 * 86400 / spacing)))
+        ]
+        extra = THERMAL
+        if max_age is not None:
+            extra = {
+                **THERMAL,
+                "presence": {**THERMAL["presence"], "sample_max_age_seconds": max_age},
+                "thermal": {**THERMAL["thermal"], "presence_max_age_seconds": max_age},
+            }
+        task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, horizon=5, extra=extra)
+        np.testing.assert_allclose(task.thermal[0].presence_comfort_weight, weight, atol=0.01)
+
+    @pytest.mark.asyncio
+    async def test_the_end_of_the_horizon_does_not_set_the_value_of_stored_energy(
+        self, config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    ) -> None:
+        """The horizon ends at 10:00 with somebody at home, and at 14:00 with nobody.
+
+        The mean presence of its last 24 hours, 0.95 in 19 and 0.02 in 5 of them, sets the heat
+        after it. Only the end value of the heat follows the last slot.
+        """
+        flat = {
+            "pv_forecast_wh": [0.0] * 48,
+            "total_load": [300.0] * 48,
+            "electricity_price_per_wh": [3e-4] * 48,
+            "feed_in_tariff_per_wh": [0.0] * 48,
+        }
+        values = []
+        for horizon, last in ((24, 0.95), (28, 0.02)):
+            optimization = {
+                "algorithm": "OHMRAKEL42",
+                "horizon_hours": horizon,
+                "tail_horizon_hours": 6,
+                "terminal_value_mode": "AUTO",
+                "interval_sec": 3600,
+            }
+            extra = {**THERMAL, "optimization": optimization}
+            task = await resolve_task(
+                config_eos, DEVICES, {"bat1": 50}, forecasts=flat, extra=extra
+            )
+            unit = task.thermal[0].params
+            room_c = 17.5 + last * (21.0 - 17.5)
+            mean_c = 17.5 + (19 * 0.95 + 5 * 0.02) / 24 * (21.0 - 17.5)
+            assert unit.reference_temperature_c[0] == pytest.approx(room_c)
+            # The heat that holds a temperature grows with its distance to the 4 degC outside.
+            expected = unit.reference_heat_w * (mean_c - 4.0) / (room_c - 4.0)
+            assert unit.expected_heat_w == pytest.approx(expected)
+            values.append(Objective(task.problem, task.objective).curve.value_eur)
+        assert len(values[0]) > 1
+        np.testing.assert_allclose(values[0], values[1])
 
 
 @pytest.mark.asyncio

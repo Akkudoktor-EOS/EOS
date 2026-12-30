@@ -8,22 +8,29 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Iterator
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional, Union
+from typing import Any, Optional, Union
+from unittest.mock import AsyncMock, Mock
 
+import lmdb
 import psutil
 import pytest
 import requests
+import uvicorn
+import yaml
 from conftest import cleanup_eos_eosdash, is_owned_pid
 from loguru import logger
 from pydantic import ValidationError
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.core.dataabc import DataContainer
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.server import server as server_module
+from akkudoktoreos.server.retentionmanager import RetentionManager
 from akkudoktoreos.server.server import (
     ServerCommonSettings,
     fix_data_directories_permissions,
@@ -35,13 +42,16 @@ from akkudoktoreos.server.server import (
 )
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Directory symlinks require privileges on Windows")
-def test_temp_directory_alias_is_contained(tmp_path, is_in_test_dir):
+def test_temp_directory_alias_is_contained(
+    tmp_path: Path,
+    is_in_test_dir: Callable[[Path, str], bool],
+    symlink_or_skip: Callable[[Path, Path], None],
+) -> None:
     """Resolved path containment accepts aliases but rejects sibling directories."""
     target = tmp_path / "server"
     target.mkdir()
     alias = tmp_path / "alias"
-    alias.symlink_to(target, target_is_directory=True)
+    symlink_or_skip(alias, target)
 
     assert is_in_test_dir(alias / "config.json", str(target))
     assert is_in_test_dir(target / "config.json", str(alias))
@@ -285,11 +295,139 @@ def wait_for_eosdash(eosdash_server: str, timeout: float) -> int:
         time.sleep(0.5)
 
 
+class TestSaveEOSState:
+    """Saving EOS state flushes the active database after saving dirty records."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("database_open", [True, False])
+    async def test_flush_follows_database_saves(
+        self, database_open: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from akkudoktoreos.server import eos
+
+        calls: list[str] = []
+
+        async def record(action: str) -> None:
+            calls.append(action)
+
+        monkeypatch.setattr(
+            eos, "get_prediction", lambda: SimpleNamespace(save=lambda: record("prediction"))
+        )
+        monkeypatch.setattr(
+            eos, "get_measurement", lambda: SimpleNamespace(save=lambda: record("measurement"))
+        )
+        monkeypatch.setattr(
+            eos,
+            "get_database",
+            lambda: SimpleNamespace(is_open=database_open, flush=lambda: record("flush")),
+        )
+        monkeypatch.setattr(eos, "cache_save", lambda: calls.append("cache"))
+
+        await eos.save_eos_state()
+
+        flush = ["flush"] if database_open else []
+        assert calls == ["measurement", *flush, "prediction", *flush, "cache"]
+
+    @pytest.fixture
+    def measurement(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        """Measurements that only count their saves."""
+        from akkudoktoreos.server import eos
+
+        measurement = SimpleNamespace(save=AsyncMock())
+        monkeypatch.setattr(eos, "get_measurement", lambda: measurement)
+        return measurement
+
+    @pytest.fixture
+    def update_lock(self, monkeypatch: pytest.MonkeyPatch) -> asyncio.Lock:
+        """The lock an update of the predictions holds while the providers download their data."""
+        from akkudoktoreos.server import eos
+
+        class Predictions(DataContainer):
+            """Has no providers, and a lock of its own."""
+
+        predictions = Predictions()
+        monkeypatch.setattr(eos, "get_prediction", lambda: predictions)
+        return predictions._container_lock
+
+    @pytest.mark.asyncio
+    async def test_a_stop_does_not_wait_for_a_prediction_update(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        measurement: SimpleNamespace,
+        update_lock: asyncio.Lock,
+    ) -> None:
+        """A provider can take longer than the container has for its stop; the rest is saved."""
+        from akkudoktoreos.server import eos
+        from akkudoktoreos.server.rest.starteosdash import EOSDASH_STOP_TIMEOUT
+
+        addon = yaml.safe_load((Path(__file__).parents[1] / "config.yaml").read_text("utf-8"))
+        waits = eos.GRACEFUL_SHUTDOWN_SECONDS + eos.JOBS_SHUTDOWN_SECONDS
+        assert waits + 2 * eos.SAVE_TIMEOUT_SECONDS + EOSDASH_STOP_TIMEOUT < addon["timeout"]
+
+        cache_save = Mock()
+        monkeypatch.setattr(eos, "cache_save", cache_save)
+        monkeypatch.setattr(eos, "SAVE_TIMEOUT_SECONDS", 0.05)
+
+        async with update_lock:
+            await asyncio.wait_for(eos.save_eos_state(), timeout=1)
+
+        measurement.save.assert_awaited_once()
+        cache_save.assert_called_once()
+        assert "The save of the predictions did not end within" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_the_periodic_save_of_the_measurements_is_a_job_of_its_own(
+        self,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        measurement: SimpleNamespace,
+        update_lock: asyncio.Lock,
+    ) -> None:
+        """It ends during a prediction update: the manager starts no job again that still waits."""
+        from akkudoktoreos.server import eos
+
+        class JobsRegistered(Exception):
+            """Ends the startup after the part under test."""
+
+        jobs: list[Callable] = []
+
+        def run(manager: RetentionManager, **kwargs: Any) -> None:
+            for job in manager._jobs.values():
+                if job.interval_attr == "database/autosave_interval_sec":
+                    jobs.append(job.func)
+            raise JobsRegistered
+
+        monkeypatch.setattr(RetentionManager, "run", run)
+        monkeypatch.setattr(eos, "load_eos_state", AsyncMock())
+        monkeypatch.setattr(eos, "set_cache_folder", Mock())
+        with pytest.raises(JobsRegistered):
+            async with eos.lifespan(eos.app):
+                pass
+
+        async with update_lock:
+            tasks = [asyncio.create_task(job()) for job in jobs]
+            done, _ = await asyncio.wait(tasks, timeout=1, return_when=asyncio.FIRST_COMPLETED)
+            assert len(done) == 1
+            measurement.save.assert_awaited_once()
+        await asyncio.gather(*tasks)
+
+
 class TestShutdownTask:
     """The shutdown that the admin endpoints start in the background."""
 
     @pytest.mark.asyncio
-    async def test_it_ends_without_an_exception(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("flush_fails", "cache_fails"),
+        [(False, False), (True, False), (True, True)],
+    )
+    async def test_it_ends_without_an_exception(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        flush_fails: bool,
+        cache_fails: bool,
+    ) -> None:
         """The task saves, stops EOSdash and signals the process, then simply returns.
 
         An exception left in the task is logged as "Task exception was never retrieved".
@@ -304,14 +442,181 @@ class TestShutdownTask:
         async def no_wait(seconds: float) -> None:
             calls.append(f"sleep {seconds}")
 
-        monkeypatch.setattr(eos, "save_eos_state", lambda: record("save"))
+        async def flush() -> None:
+            await record("flush")
+            if flush_fails:
+                raise lmdb.DiskError("disk unavailable")
+
+        def save_cache() -> None:
+            calls.append("cache")
+            if cache_fails:
+                raise OSError("disk unavailable")
+
+        monkeypatch.setattr(
+            eos, "get_prediction", lambda: SimpleNamespace(save=lambda: record("prediction"))
+        )
+        monkeypatch.setattr(
+            eos, "get_measurement", lambda: SimpleNamespace(save=lambda: record("measurement"))
+        )
+        monkeypatch.setattr(eos, "get_database", lambda: SimpleNamespace(is_open=True, flush=flush))
+        monkeypatch.setattr(eos, "cache_save", save_cache)
         monkeypatch.setattr(eos, "stop_eosdash", lambda: record("stop eosdash"))
         monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
         monkeypatch.setattr(eos.asyncio, "sleep", no_wait)
 
         await eos.server_shutdown_task()
 
-        assert calls == ["save", "sleep 5", "stop eosdash", "terminate"]
+        assert calls == [
+            "measurement",
+            "flush",
+            "prediction",
+            "flush",
+            "cache",
+            "sleep 5",
+            "stop eosdash",
+            "terminate",
+        ]
+        assert ("Could not save EOS measurements" in caplog.text) == flush_fails
+        assert ("Could not save EOS predictions" in caplog.text) == flush_fails
+        assert ("Could not save EOS cache" in caplog.text) == cache_fails
+
+    @pytest.mark.asyncio
+    async def test_a_failed_save_does_not_prevent_the_rest(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Each part is saved on its own, and the process still ends."""
+        from akkudoktoreos.server import eos
+
+        calls: list[str] = []
+
+        class Storage:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            async def save(self) -> None:
+                calls.append(self.name)
+                raise RuntimeError("disk full")
+
+        async def no_wait(seconds: float) -> None:
+            """Do not wait."""
+
+        async def broken_stop() -> None:
+            raise RuntimeError("EOSdash does not stop")
+
+        monkeypatch.setattr(eos, "get_prediction", lambda: Storage("predictions"))
+        monkeypatch.setattr(eos, "get_measurement", lambda: Storage("measurements"))
+        monkeypatch.setattr(eos, "cache_save", lambda: calls.append("cache"))
+        monkeypatch.setattr(eos, "stop_eosdash", broken_stop)
+        monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
+        monkeypatch.setattr(eos.asyncio, "sleep", no_wait)
+
+        with pytest.raises(RuntimeError, match="EOSdash"):
+            await eos.server_shutdown_task()
+
+        assert calls == ["measurements", "predictions", "cache", "terminate"]
+        assert "Could not save EOS measurements" in caplog.text
+
+    @pytest.fixture
+    def main_process(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        """EOS is the main process of a Linux container (PID 1). The signal handlers are restored."""
+        from akkudoktoreos.server import eos
+
+        # Only for EOS: psutil also reads the PID, and Windows has no process 1.
+        container_os = {
+            "name": "posix",
+            "getpid": lambda: 1,
+            # Never send a signal to the real process 1.
+            "kill": lambda pid, sig: signal.raise_signal(sig),
+        }
+        monkeypatch.setattr(eos, "os", SimpleNamespace(**{**vars(os), **container_os}))
+        handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        yield
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stop", [None, "before", "after", "endpoint"])
+    async def test_a_stop_after_a_restart_request_stops(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        config_eos: ConfigEOS,
+        main_process: None,
+        stop: Optional[str],
+    ) -> None:
+        """The signal of the container comes before or after the one EOS sends to itself."""
+        from akkudoktoreos.server import eos
+
+        received: list[int] = []
+        restarts: list[Any] = []
+        signal.signal(signal.SIGTERM, lambda sig, frame: received.append(sig))
+        monkeypatch.setattr(eos, "_restart_environment", None)
+        monkeypatch.setattr(eos, "save_eos_state", AsyncMock())
+        monkeypatch.setattr(eos, "start_server_shutdown", Mock())
+        monkeypatch.setattr(eos.os, "execve", lambda *args: restarts.append(args))
+
+        await eos.fastapi_admin_server_restart_post()
+        if stop == "before":
+            signal.raise_signal(signal.SIGTERM)
+        elif stop == "endpoint":
+            await eos.fastapi_admin_server_shutdown_post()
+        eos.terminate_eos()
+        if stop == "after":
+            signal.raise_signal(signal.SIGTERM)
+        eos.restart_in_place()
+
+        assert len(restarts) == (stop is None)
+        assert len(received) == (2 if stop in ("before", "after") else 1)
+
+    @pytest.mark.usefixtures("main_process")
+    def test_the_main_process_ends_after_the_shutdown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Uvicorn raises the signal again at its end. Linux ignores it for PID 1 by default."""
+        from akkudoktoreos.server import eos
+
+        exits: list[int] = []
+        monkeypatch.setattr(eos.os, "_exit", exits.append)
+
+        eos.end_main_process_on_stop()
+        server = uvicorn.Server(uvicorn.Config(eos.app))
+        with server.capture_signals():
+            signal.raise_signal(signal.SIGTERM)
+            assert server.should_exit
+            assert exits == []  # Uvicorn shuts down first
+        assert exits == [0]
+
+    @pytest.mark.asyncio
+    async def test_the_main_process_of_a_container_restarts_in_place(
+        self, monkeypatch: pytest.MonkeyPatch, config_eos: ConfigEOS, main_process: None
+    ) -> None:
+        """A new process would end with the container, whose main process (PID 1) is EOS."""
+        from akkudoktoreos.server import eos
+
+        calls: list[Any] = []
+
+        async def no_save() -> None:
+            """Save nothing."""
+
+        monkeypatch.setattr(eos, "_restart_environment", None)
+        monkeypatch.setattr(eos, "save_eos_state", no_save)
+        monkeypatch.setattr(eos, "start_server_shutdown", lambda: calls.append("shutdown"))
+        monkeypatch.setattr(eos.subprocess, "Popen", lambda *args, **kwargs: calls.append("Popen"))
+        monkeypatch.setattr(eos.os, "execve", lambda *args: calls.append(args))
+        monkeypatch.setattr(sys, "argv", ["eos.py", "--host", "192.0.2.1"])
+
+        eos.restart_in_place()
+        assert calls == []
+
+        assert (await eos.fastapi_admin_server_restart_post())["pid"] == 1
+        eos.restart_in_place()
+
+        stop, (program, arguments, environment) = calls
+        assert stop == "shutdown"
+        assert (program, arguments) == (
+            sys.executable,
+            [sys.executable, "eos.py", "--host", "192.0.2.1"],
+        )
+        assert environment["EOS_CONFIG_DIR"] == str(config_eos.general.config_folder_path)
 
     @pytest.mark.parametrize(
         ("os_name", "expected"),
@@ -1124,3 +1429,27 @@ class TestEosdashRedirect:
     def test_invalid_public_url_rejected(self, config_eos, value):
         with pytest.raises(ValueError):
             config_eos.server.eosdash_public_url = value
+
+    @pytest.mark.parametrize(
+        ("header", "prefix"),
+        [(None, ""), ("/eos/", "/eos"), ("/v1", "/v1"), ("//evil.example", "")],
+    )
+    def test_api_docs_use_path_prefix_of_proxy(self, client, header, prefix):
+        """The API documentation, its server and the links to it keep a valid path prefix."""
+        headers = {"Host": "localhost:8503"}
+        if header:
+            headers["X-Forwarded-Prefix"] = header
+        assert f"url: '{prefix}/openapi.json'" in client.get("/docs", headers=headers).text
+        servers = client.get("/openapi.json", headers=headers).json().get("servers")
+        assert servers == ([{"url": prefix}] if prefix else None)
+        response = client.get("/site-map", headers=headers)
+        assert response.headers["location"] == f"{prefix}/docs"
+        assert client.get("/v1/health", headers=headers).status_code == HTTPStatus.OK
+        missing = client.get("/missing", headers=headers).text
+        assert f'href="{prefix}/docs"' in missing
+        assert f"http://localhost:8503{prefix}/missing" in missing
+
+    def test_invalid_eos_public_url_rejected(self, config_eos):
+        """Both public URLs share the validation, the error names the setting."""
+        with pytest.raises(ValueError, match="eos_public_url must be"):
+            config_eos.server.eos_public_url = "eos.example.com"

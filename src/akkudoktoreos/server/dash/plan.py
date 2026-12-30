@@ -1743,6 +1743,8 @@ def PlanChartCard(
     )
     plot.add_tools(
         HoverTool(
+            # Without the labels, which would show the same tooltip a second time
+            renderers=[bars_renderer],
             tooltips=(
                 f'<div style="{CHART_TOOLTIP_STYLE} line-height: 1.5;">'
                 '<div style="font-weight: bold;">@resource</div>'
@@ -1879,7 +1881,9 @@ def InstructionCard(
     if instruction.id is None:
         return Error(tr("Instruction without id encountered. Can not handle"))
     resource_id = instruction.resource_id
-    execution_time = to_datetime(instruction.execution_time, as_string=True)
+    execution_time = to_datetime(
+        instruction.execution_time, as_string=True, in_timezone=config_timezone(config)
+    )
     description = instruction.type
     summary = None
     # Search an icon that fits to device_id
@@ -2007,6 +2011,14 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
                     server=server,
                     err=err,
                     detail=detail,
+                )
+            )
+        except requests.exceptions.RequestException as err:
+            return Error(
+                tr(
+                    "Can not retrieve configuration from {value0}: {value1}",
+                    value0=server,
+                    value1=err,
                 )
             )
         eosstatus.eos_config = SettingsEOS(**result.json())

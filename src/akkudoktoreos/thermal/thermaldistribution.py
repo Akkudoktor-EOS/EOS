@@ -47,7 +47,7 @@ class DistributionTemperatureBounds(ThermalModel):
 class DirectDistributionSettings(ThermalModel):
     """Heat enters the room immediately, retaining the two-node building model."""
 
-    kind: Literal["direct"] = "direct"
+    kind: Literal["direct"]  # No default: the configuration file leaves defaults out, but needs it
 
 
 class AirFanLevel(ThermalModel):
@@ -72,7 +72,7 @@ class AirDistributionSettings(ThermalModel):
     unit's fan behavior while its thermostat is OFF is not inferred.
     """
 
-    kind: Literal["air"] = "air"
+    kind: Literal["air"]  # No default: the configuration file leaves defaults out, but needs it
     air_capacity_j_per_k: Positive
     air_temperature_bounds: DistributionTemperatureBounds
     fan_levels: tuple[AirFanLevel, ...] = Field(min_length=1, max_length=32)
@@ -129,7 +129,7 @@ class WaterDistributionSettings(ThermalModel):
     A scalar runtime flow override changes only the primary source flow.
     """
 
-    kind: Literal["water"] = "water"
+    kind: Literal["water"]  # No default: the configuration file leaves defaults out, but needs it
     emitter_type: Literal["radiator", "underfloor"]
     water_capacity_j_per_k: Positive
     emitter_capacity_j_per_k: Positive

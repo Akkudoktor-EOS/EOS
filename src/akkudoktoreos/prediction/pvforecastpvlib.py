@@ -1,24 +1,54 @@
 """Calculates pvforecast forecast data using PVLib."""
 
+import asyncio
 import bz2
+import hashlib
+import os
 import pickle
+import threading
+from functools import cache
+from importlib.metadata import version
 from pathlib import Path
-from typing import ClassVar, Literal, Optional, Union
+from statistics import median_low
+from typing import ClassVar, Literal, Optional, Union, override
 
 import numpy as np
 import pandas as pd
 from loguru import logger
+from pydantic import PrivateAttr
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import PredictionMixin, get_config
 from akkudoktoreos.prediction.pvforecastabc import PVForecastProvider
-from akkudoktoreos.utils.datetimeutil import to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    compare_datetimes,
+    to_datetime,
+    to_duration,
+)
 
-DeviceType = Literal["module", "inverter"]
+type DeviceType = Literal["module", "inverter"]
 
 
 # Memory cache for CEC databases
 _cec_cache: dict[Path, tuple[int, pd.DataFrame]] = {}
+
+# Databases checked against their sources by this process
+_cec_checked: set[Path] = set()
+
+# One build writes both databases, and the forecasts are calculated in worker threads.
+_cec_lock = threading.Lock()
+
+# Folder of the CSV files the CEC databases are built from
+_CEC_SOURCE_PATH = Path(__file__).parent.parent / "data"
+
+# CSV files the CEC databases are built from
+_CEC_SOURCES = (
+    "cec_modules.csv",
+    "cec_inverters.csv",
+    "emhass_modules.csv",
+    "emhass_inverters.csv",
+)
 
 
 def _cec_modules_path() -> Path:
@@ -39,6 +69,33 @@ def _cec_inverters_path() -> Path:
         return Path("inverters_invalid_dummy_path")
 
 
+def _cec_fingerprint_path(path: Path) -> Path:
+    """Provide path to the fingerprint of the sources the database at path was built from."""
+    return path.with_name(f"{path.name}.sources")
+
+
+@cache
+def _cec_sources_fingerprint() -> str:
+    """Fingerprint of the sources of the CEC databases: the CSV files and the PVLib version.
+
+    Modification times do not tell whether the sources changed: in a container image they are the
+    ones of the image build. PVLib counts because its bundled databases are merged as well.
+    """
+    digest = hashlib.sha256(f"pvlib {version('pvlib')}".encode())
+    for name in _CEC_SOURCES:
+        digest.update(hashlib.sha256((_CEC_SOURCE_PATH / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _cec_database_current(path: Path) -> bool:
+    """Whether the database at path exists and was built from the current sources."""
+    try:
+        fingerprint = _cec_fingerprint_path(path).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return path.exists() and fingerprint == _cec_sources_fingerprint()
+
+
 def _update_cec_database() -> None:
     """Build the EOS CEC module and inverter databases.
 
@@ -54,7 +111,7 @@ def _update_cec_database() -> None:
     """
     from pvlib.pvsystem import retrieve_sam
 
-    data_path = Path(__file__).parent.parent / "data"
+    data_path = _CEC_SOURCE_PATH
 
     logger.info("Reading original outdated database bundled with PVLib")
     cec_modules_old = retrieve_sam("CECMod")
@@ -133,23 +190,47 @@ def _update_cec_database() -> None:
     #
     # Save databases
     #
-    with bz2.BZ2File(_cec_modules_path(), "wb") as file:
-        pickle.dump(cec_modules, file)
-
-    with bz2.BZ2File(_cec_inverters_path(), "wb") as file:
-        pickle.dump(cec_inverters, file)
+    for path, database in (
+        (_cec_modules_path(), cec_modules),
+        (_cec_inverters_path(), cec_inverters),
+    ):
+        # Replace the file in one step: an interrupted write must not leave half a file.
+        partial_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            with bz2.BZ2File(partial_path, "wb") as file:
+                pickle.dump(database, file)
+            os.replace(partial_path, path)
+        finally:
+            partial_path.unlink(missing_ok=True)
+        # Written last: without it, the database is built again
+        _cec_fingerprint_path(path).write_text(_cec_sources_fingerprint())
 
     logger.info(f"CEC databases written: {_cec_modules_path()}, {_cec_inverters_path()}")
+
+
+def _read_cec_database(path: Path) -> pd.DataFrame:
+    """Read a CEC database file."""
+    with bz2.BZ2File(path, "rb") as f:
+        return pickle.load(f)  # noqa: S301
 
 
 def _load_cec_database(path: Path) -> pd.DataFrame:
     """Load a CEC database, reloading only if the file changed.
 
-    If database does not exists it is created.
+    If the database does not exist, its file is damaged or it was built from other source files,
+    e.g. by another version of EOS, it is created. If the build from other source files fails, the
+    existing database is used as it is.
     """
-    if not path.exists():
-        # Create databases
-        _update_cec_database()
+    if path not in _cec_checked or not path.exists():
+        if not _cec_database_current(path):
+            try:
+                _update_cec_database()
+            except Exception as e:
+                if not path.exists():
+                    raise
+                logger.warning(f"Can not update the CEC database {path}, using it as it is: {e}")
+        # Try a failed update again after the next start only, building takes a while
+        _cec_checked.add(path)
 
     mtime = path.stat().st_mtime_ns
 
@@ -159,8 +240,13 @@ def _load_cec_database(path: Path) -> pd.DataFrame:
         if cached_mtime == mtime:
             return database
 
-    with bz2.BZ2File(path, "rb") as f:
-        database = pickle.load(f)  # noqa: S301
+    try:
+        database = _read_cec_database(path)
+    except (EOFError, OSError, pickle.UnpicklingError) as e:
+        logger.warning(f"CEC database {path} is damaged, building it again: {e}")
+        _update_cec_database()
+        mtime = path.stat().st_mtime_ns
+        database = _read_cec_database(path)
 
     _cec_cache[path] = (mtime, database)
     return database
@@ -168,12 +254,14 @@ def _load_cec_database(path: Path) -> pd.DataFrame:
 
 def _cec_modules() -> pd.DataFrame:
     """Provide CEC modules database."""
-    return _load_cec_database(_cec_modules_path())
+    with _cec_lock:
+        return _load_cec_database(_cec_modules_path())
 
 
 def _cec_inverters() -> pd.DataFrame:
     """Provide CEC inverters database."""
-    return _load_cec_database(_cec_inverters_path())
+    with _cec_lock:
+        return _load_cec_database(_cec_inverters_path())
 
 
 class PVForecastPVLibCommonSettings(SettingsBaseModel):
@@ -187,7 +275,11 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
 
     _warned_features: ClassVar[set[str]] = set()
 
+    # End of the weather data that was last reported as too early.
+    _weather_end_reported: Optional[DateTime] = PrivateAttr(default=None)
+
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the PVForecastPVLib provider."""
         return "PVForecastPVLib"
@@ -463,6 +555,31 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         df["hour_cos"] = np.cos(2 * np.pi * fractional_hour / 24.0)
         return df
 
+    async def _weather_end(self, start_datetime: DateTime) -> DateTime:
+        """Return the end of the interval of the last weather value.
+
+        Args:
+            start_datetime: Start of the calculation.
+
+        Returns:
+            The end of the value that ends first, of those the calculation needs. It is
+            ``start_datetime`` if there is none since the day before.
+        """
+        ends = []
+        for key in ("weather_temp_air", "weather_ghi", "weather_dni", "weather_dhi"):
+            series = await self.prediction.key_to_raw_series(
+                key, start_datetime=start_datetime.subtract(days=1)
+            )
+            if series.empty:
+                return start_datetime
+            stamps = pd.DatetimeIndex(series.index).tz_convert("UTC").sort_values()
+            # The usual distance of the values: there may be a gap before the last one.
+            steps = stamps[1:] - stamps[:-1]
+            step = median_low(steps) if len(steps) else pd.Timedelta(hours=1)
+            ends.append(to_datetime(stamps[-1] + step, in_timezone=self.config.general.timezone))
+        return min(ends)
+
+    @override
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         # Both _sequence_lock and _record_lock are already held by the caller.
         # Use internal sync methods only — never await public async counterparts.
@@ -528,8 +645,36 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         if "wind_speed" in df_weather:
             df_weather["wind_speed"] = df_weather["wind_speed"] / 3.6
 
-        # Calculate th PV forecast
-        df_pvforecast = self._calculate_pvlib_power(df_weather)
+        # The weather is extrapolated to the end of the horizon with its last values, e.g. the
+        # irradiance of the night. That is no forecast: leave the time behind the weather data
+        # without PV power, so that the planning sees that it is missing.
+        if not df_weather.empty:
+            weather_end = await self._weather_end(start_datetime)
+            await self.key_delete_by_datetime("pvforecast_dc_power", start_datetime=weather_end)
+            await self.key_delete_by_datetime("pvforecast_ac_power", start_datetime=weather_end)
+            if compare_datetimes(weather_end, end_datetime).lt:
+                message = (
+                    f"PVForecastPVLib: the weather data of '{self.config.weather.provider}' end at "
+                    f"{weather_end}, before the end of the prediction at {end_datetime}. There is "
+                    "no PV forecast from then on."
+                )
+                if (
+                    self._weather_end_reported is not None
+                    and compare_datetimes(self._weather_end_reported, weather_end).equal
+                ):
+                    logger.debug(message)
+                else:
+                    self._weather_end_reported = weather_end
+                    logger.warning(message)
+                df_weather = df_weather[df_weather.index < pd.Timestamp(weather_end)].copy()
+                if df_weather.empty:
+                    raise ValueError(message)
+            else:
+                self._weather_end_reported = None
+
+        # Calculate the PV forecast. In a worker thread: the first use builds the CEC database,
+        # which takes seconds; on the event loop it would stop the REST API meanwhile.
+        df_pvforecast = await asyncio.to_thread(self._calculate_pvlib_power, df_weather)
 
         for row in df_pvforecast.itertuples():
             await self._update_value(row.Index, "pvforecast_dc_power", float(row.pv_dc_power))  # type: ignore

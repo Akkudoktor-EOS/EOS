@@ -35,7 +35,7 @@ from sphinx.util import logging
 logger = logging.getLogger(__name__)
 
 #: Sphinx version whose ``PythonDomain.find_obj`` this extension reproduces.
-VERIFIED_SPHINX_VERSION: tuple[int, int, int] = (9, 0, 4)
+VERIFIED_SPHINX_VERSION: tuple[int, int, int] = (9, 2, 0)
 
 
 class IndexedPythonDomain(PythonDomain):

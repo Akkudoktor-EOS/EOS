@@ -14,6 +14,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    Iterator,
     List,
     Optional,
     Set,
@@ -25,6 +26,7 @@ from typing import (
 )
 
 from loguru import logger
+from pydantic import ValidationError
 
 from akkudoktoreos.config.configabc import validating_with
 from akkudoktoreos.core.pydantic import BaseModel
@@ -58,9 +60,52 @@ _DEVICE_KEY_PREFIXES = {
 }
 
 
+class MigrationError(ValueError):
+    """The content of a configuration file can be read, but not be migrated."""
+
+
 # -----------------------------
 # Migration helpers
 # -----------------------------
+
+
+def _validation_errors(error: Exception, section: str = "") -> List[Tuple[str, str]]:
+    """Return the setting and the message of each validation error.
+
+    Without the values: one may be a credential.
+
+    Args:
+        error: The error of a validation or of `set_nested_value`.
+        section: The '/'-separated path of the validated model.
+
+    Returns:
+        List[Tuple[str, str]]: The errors, empty if the error does not come from a validation.
+    """
+    validation = error if isinstance(error, ValidationError) else error.__cause__
+    if not isinstance(validation, ValidationError):
+        return []
+    return [
+        (".".join(map(str, (*filter(None, section.split("/")), *detail["loc"]))), detail["msg"])
+        for detail in validation.errors(include_input=False, include_context=False)
+    ]
+
+
+@contextlib.contextmanager
+def _validating_section(section: str) -> Iterator[None]:
+    """Name the settings with their section in the errors of a validation.
+
+    Args:
+        section: The '/'-separated path of the validated model.
+
+    Raises:
+        ValueError: If the validation fails.
+    """
+    try:
+        yield
+    except Exception as e:
+        if not (errors := _validation_errors(e, section)):
+            raise
+        raise ValueError("\n".join(f"{name}: {message}" for name, message in errors)) from None
 
 
 def _device_key(item: Dict[str, Any], prefix: str, index: int) -> Any:
@@ -431,6 +476,34 @@ _ID_KEYED_MAPS = (
 )
 
 
+def _add_distribution_kinds(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Add the kind of a heat distribution that EOS up to 0.4.2 left out of its file.
+
+    Only air has fan levels, and only water has an emitter type. Both are required.
+
+    Args:
+        config_data (Dict[str, Any]): The configuration data to migrate.
+
+    Returns:
+        Dict[str, Any]: The configuration data, with the changed zones in a copy.
+    """
+    thermal = config_data.get("thermal")
+    zones = thermal.get("zones") if isinstance(thermal, dict) else None
+    if not isinstance(thermal, dict) or not isinstance(zones, dict):
+        return config_data
+    completed: Dict[Any, Any] = {}
+    for key, zone in zones.items():
+        distribution = zone.get("distribution") if isinstance(zone, dict) else None
+        if isinstance(distribution, dict) and "kind" not in distribution:
+            for field, kind in (("fan_levels", "air"), ("emitter_type", "water")):
+                if field in distribution:
+                    completed[key] = {**zone, "distribution": {"kind": kind, **distribution}}
+                    break
+    if not completed:
+        return config_data
+    return {**config_data, "thermal": {**thermal, "zones": {**zones, **completed}}}
+
+
 def _key_maps_by_id(config_data: Dict[str, Any]) -> Dict[str, Any]:
     """Key the device maps and the thermal zones by the id of their entries.
 
@@ -612,7 +685,7 @@ MIGRATION_MAP: Dict[
         "feedintariff/feedintarifffixed/feed_in_tariff_amt_kwh",
         lambda v: {
             "windows": [
-                {"start_time": "00:00", "duration": "24 hours", "value": float(v)},
+                {"start_time": "00:00", "end_time": "00:00", "value": float(v)},
             ],
         },
     ),
@@ -620,7 +693,7 @@ MIGRATION_MAP: Dict[
         "feedintariff/feedintarifffixed/feed_in_tariff_amt_kwh",
         lambda v: {
             "windows": [
-                {"start_time": "00:00", "duration": "24 hours", "value": float(v)},
+                {"start_time": "00:00", "end_time": "00:00", "value": float(v)},
             ],
         },
     ),
@@ -663,7 +736,8 @@ MIGRATION_MAP: Dict[
     "optimization/interval": None,
     "optimization/ev_available_charge_rates_percent": (
         "devices/electric_vehicles/ev0/charge_rates",
-        lambda v: [x / 100 for x in v],
+        # The defaults of 0.1.0 were fractions already, despite the name.
+        lambda v: [x / 100 for x in v] if max(v, default=0) > 1 else v,
     ),
     # pvforecast
     # ==========
@@ -743,7 +817,9 @@ def _site_settings(
 
 
 def migrate_config_data(
-    config_data: Dict[str, Any], overrides: Optional[List[Dict[str, Any]]] = None
+    config_data: Dict[str, Any],
+    overrides: Optional[List[Dict[str, Any]]] = None,
+    reject_invalid: bool = False,
 ) -> "SettingsEOSDefaults":
     """Migrate configuration data to the current version settings.
 
@@ -755,15 +831,23 @@ def migrate_config_data(
         overrides: Settings that override the data when it is loaded (environment, dotenv),
             highest priority first; they may name another site. None if the data overrides the
             environment, as a backup does: the environment then only supplies a missing site.
+        reject_invalid: Raise an error for an invalid value of a setting. By default, the value is
+            left out with a warning. Keys that are no settings are always left out.
 
     Returns:
         SettingsEOSDefaults: The migrated settings.
+
+    Raises:
+        ValueError: If a value is not valid and `reject_invalid` is set. The devices and the
+            planning settings are always checked.
     """
     with validating_with(_site_settings(config_data, overrides)):
-        return _migrate_config_data(config_data)
+        return _migrate_config_data(config_data, reject_invalid)
 
 
-def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
+def _migrate_config_data(
+    config_data: Dict[str, Any], reject_invalid: bool = False
+) -> "SettingsEOSDefaults":
     """Migrate configuration data within the context of its site, see ``migrate_config_data``."""
     global migrated_source_paths, mapped_count, auto_count, skipped_paths
 
@@ -792,6 +876,7 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     config_data = _convert_devices_before_profiles(config_data)
     # Before the device maps are validated: an entry may have another key than its device_id.
     config_data = _key_maps_by_id(config_data)
+    config_data = _add_distribution_kinds(config_data)
 
     new_config = SettingsEOSDefaults()
     if isinstance(optimization := config_data.get("optimization"), dict):
@@ -807,14 +892,16 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
                 "of the vehicle. Set optimization.horizon_hours to change the planning horizon."
             )
         # Validate the migrated settings together, including the entire penalties map.
-        planning = OptimizationCommonSettings.model_validate(optimization)
+        with _validating_section("optimization"):
+            planning = OptimizationCommonSettings.model_validate(optimization)
         new_config.set_nested_value("optimization", planning)
         migrated_source_paths.add("optimization")
         mapped_count += 1
     if isinstance(pv_settings, dict) and "akkudoktor" in pv_settings:
-        local_settings = PVForecastAkkudoktorLocalCommonSettings.model_validate(
-            pv_settings["akkudoktor"]
-        )
+        with _validating_section("pvforecast/akkudoktor"):
+            local_settings = PVForecastAkkudoktorLocalCommonSettings.model_validate(
+                pv_settings["akkudoktor"]
+            )
         new_config.set_nested_value("pvforecast/akkudoktor", local_settings)
         migrated_source_paths.add("pvforecast/akkudoktor")
         mapped_count += 1
@@ -824,7 +911,8 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     for path in ("measurement/channels", "presence/zones", "thermal/zones", "devices/heat_sources"):
         value = _get_json_nested_value(config_data, path)
         if value is not None:
-            new_config.set_nested_value(path, value)
+            with _validating_section(path.split("/")[0]):
+                new_config.set_nested_value(path, value)
             migrated_source_paths.add(path)
             mapped_count += 1
 
@@ -882,7 +970,13 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
         except Exception as e:
             if old_path in (f"devices/{group}" for group in _DEVICE_KEY_PREFIXES):
                 # Never lose the limits of the devices: no migration at all.
-                raise
+                with _validating_section("devices"):
+                    raise
+            if reject_invalid:
+                # The message of another error may hold the value, which may be a credential.
+                messages = [message for _, message in _validation_errors(e)]
+                reason = "; ".join(messages) or "The value is not valid."
+                raise ValueError(f"{old_path.replace('/', '.')}: {reason}") from None
             logger.opt(exception=True).warning(
                 f"Failed mapped migration '{old_path}' -> '{new_path}': {e}"
             )
@@ -891,6 +985,10 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     auto_count += _migrate_matching_fields(
         config_data, new_config, migrated_source_paths, skipped_paths
     )
+    rejected_paths = [path for path in skipped_paths if _is_setting(new_config, path)]
+    if reject_invalid and rejected_paths:
+        new_config = _with_rejected_values(new_config, config_data, rejected_paths)
+        rejected_paths = []
     SettingsEOSDefaults.model_validate(new_config)
 
     # 3) Ensure version
@@ -906,14 +1004,124 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     )
     if skipped_paths:
         logger.debug(f"Skipped paths: {', '.join(skipped_paths)}")
+    for path in rejected_paths:
+        # Without the value: it may be a credential.
+        logger.warning(
+            f"The value of '{path}' in the configuration file is not valid any more and was left "
+            "out. Set it again."
+        )
 
     logger.success(f"Configuration successfully migrated to version {__version__}.")
     return new_config
 
 
+def _is_setting(settings: "SettingsEOSDefaults", path: str) -> bool:
+    """Return whether a path is a setting of this version. Otherwise, nothing is lost with it."""
+    try:
+        settings._validate_path_structure(path)
+    except Exception:
+        return False
+    return True
+
+
+def _leaf_paths(value: Any, path: str) -> List[str]:
+    """Return the paths of all values below a path that are neither an object nor a list."""
+    if isinstance(value, dict):
+        items = list(value.items())
+    elif isinstance(value, list):
+        items = list(enumerate(value))
+    else:
+        return [path]
+    return [leaf for key, member in items for leaf in _leaf_paths(member, f"{path}/{key}")]
+
+
+def unknown_settings(config_data: Dict[str, Any]) -> List[str]:
+    """Return what the migration of configuration data leaves out, as it is no setting.
+
+    Settings of a former version that were removed on purpose are not included, nor are computed
+    values. Neither are the ones within a device: the migration converts a device as a whole, and
+    many of its former settings have another name now.
+
+    Args:
+        config_data: The configuration data.
+
+    Returns:
+        List[str]: The paths, e.g. ``"prediction/hourz"``. For a section without any setting, only
+            the path of the section.
+    """
+    from akkudoktoreos.config.config import SettingsEOSDefaults
+    from akkudoktoreos.optimization.optimization import normalize_optimization_settings
+
+    config_data = _strip_computed_fields(config_data, SettingsEOSDefaults)
+    settings = migrate_config_data(config_data, reject_invalid=True)
+    paths = list(skipped_paths)
+    # The migration validates these sections as a whole, which ignores unknown settings.
+    optimization = config_data.get("optimization")
+    paths += _leaf_paths(normalize_optimization_settings(optimization, False), "optimization")
+    for path in ("pvforecast/akkudoktor", "pvforecast/planes"):
+        paths += _leaf_paths(_get_json_nested_value(config_data, path), path)
+    unknown: List[str] = []
+    for path in paths:
+        if _get_json_nested_value(config_data, path) is None:
+            continue  # Without a value, nothing is lost
+        keys = path.split("/")
+        parts = ["/".join(keys[: end + 1]) for end in range(len(keys))]
+        first = next((part for part in parts if not _is_setting(settings, part)), None)
+        if first is None or first in unknown or first in MIGRATION_MAP:
+            continue
+        if first != "optimization/algorithms":  # A computed value of a former version
+            unknown.append(first)
+    return unknown
+
+
+def _with_rejected_values(
+    settings: "SettingsEOSDefaults", config_data: Dict[str, Any], paths: List[str]
+) -> "SettingsEOSDefaults":
+    """Return migrated settings with the values that could not be set one by one.
+
+    Some values are only valid together, e.g. a switch and what it needs. All of them are therefore
+    validated at once.
+
+    Args:
+        settings: The migrated settings without the values.
+        config_data: The data they were migrated from.
+        paths: The paths of the values.
+
+    Returns:
+        SettingsEOSDefaults: The settings with the values.
+
+    Raises:
+        ValidationError: If the settings are not valid with the values.
+    """
+    data = settings.model_dump(exclude_defaults=True, exclude_computed_fields=True)
+    for path in paths:
+        value = _get_json_nested_value(config_data, path)
+        if value is None:
+            continue  # Not set, the default applies
+        *parents, key = path.split("/")
+        section = data
+        for parent in parents:
+            if not isinstance(section.get(parent), dict):
+                section[parent] = {}
+            section = section[parent]
+        section[key] = value
+    return type(settings).model_validate(data)
+
+
 # Settings that mean something else when they are empty than when they are missing.
-# Battery rates: an empty list controls the plan.
-_MEANINGFUL_EMPTY_LISTS = frozenset({"discharge_rates", "grid_export_rates"})
+# Battery rates: an empty list controls the plan. Trusted hosts and frame ancestors: an empty list
+# allows only the own ones, a missing one allows all. MQTT filters: an empty list publishes nothing, a
+# missing one everything.
+_MEANINGFUL_EMPTY_LISTS = frozenset(
+    {
+        "discharge_rates",
+        "grid_export_rates",
+        "trusted_hosts",
+        "frame_ancestors",
+        "solution_keys",
+        "device_ids",
+    }
+)
 # Time windows: an empty sequence never allows a run, a missing one always does. Without its
 # default, the empty list of windows, the sequence is an empty dictionary.
 _MEANINGFUL_EMPTY_WINDOWS = frozenset(
@@ -925,14 +1133,15 @@ _SWITCHED_OFF_BY_NULL = (
     "database/compaction_interval_sec",
     "measurement/emr_max_gap_seconds",
     "thermal/electric_power_block_seconds",
+    "measurement/historic_hours",
 )
-_MEANINGFUL_NULLS = frozenset(path.rsplit("/", 1)[-1] for path in _SWITCHED_OFF_BY_NULL)
 
 
-def _is_meaningful(key: str, value: Any) -> bool:
-    """Return whether an empty value of a setting differs from a missing one."""
+def _is_meaningful(path: str, value: Any) -> bool:
+    """Return whether an empty value of the setting at a path differs from a missing one."""
     if value is None:
-        return key in _MEANINGFUL_NULLS
+        return path in _SWITCHED_OFF_BY_NULL
+    key = path.rsplit("/", 1)[-1]
     if value == []:
         return key in _MEANINGFUL_EMPTY_LISTS
     if value == {}:
@@ -968,13 +1177,21 @@ def settings_file_data(settings: "SettingsEOSDefaults") -> dict[str, Any]:
     return data
 
 
-def remove_empty(obj: Any) -> Any:
-    """Prune empty settings except those where empty differs from missing."""
+def remove_empty(obj: Any, path: str = "") -> Any:
+    """Prune empty settings except those where empty differs from missing.
+
+    Args:
+        obj (Any): The settings, or the part of them at `path`.
+        path (str): Path of the part, e.g. "measurement/". Empty for all settings.
+
+    Returns:
+        Any: The settings without the empty ones.
+    """
     if isinstance(obj, dict):
-        cleaned = {k: remove_empty(v) for k, v in obj.items()}
-        return {k: v for k, v in cleaned.items() if _is_meaningful(k, v)}
+        cleaned = {k: remove_empty(v, f"{path}{k}/") for k, v in obj.items()}
+        return {k: v for k, v in cleaned.items() if _is_meaningful(f"{path}{k}", v)}
     elif isinstance(obj, list):
-        cleaned_list = [remove_empty(v) for v in obj]
+        cleaned_list = [remove_empty(v, path) for v in obj]
         # Remove empty elements
         return [v for v in cleaned_list if v not in (None, {}, [])]
     else:
@@ -1052,9 +1269,22 @@ def write_config_file(config_file: Path, content: str) -> None:
         OSError: If the content can not be written.
     """
     if not config_file.exists():
-        config_file.write_text(content, encoding="utf-8", newline="\n")
+        try:
+            config_file.write_text(content, encoding="utf-8", newline="\n")
+        except OSError:
+            # The part that was written is no configuration. A symbolic link is kept.
+            config_file.resolve().unlink(missing_ok=True)
+            raise
         return
-    with tempfile.TemporaryDirectory() as backup_dir:
+    try:
+        temporary_directory = tempfile.TemporaryDirectory()
+    except OSError as e:
+        # No writable temporary directory, e.g. a container with a read-only root file system.
+        # The copy is only needed to write the file in place; replacing it works without.
+        logger.debug(f"No temporary copy of '{config_file}': {e}")
+        _replace_config_file(config_file, content, None)
+        return
+    with temporary_directory as backup_dir:
         copy = Path(backup_dir) / config_file.name
         backup_file: Optional[Path] = copy
         try:
@@ -1075,14 +1305,17 @@ def migrate_file_data(
         overrides: Settings that override the file, see ``migrate_config_data``.
 
     Raises:
-        Exception: If the content can not be migrated.
+        MigrationError: If the content can not be migrated.
     """
     from akkudoktoreos.config.config import SettingsEOSDefaults
 
-    new_config = migrate_config_data(
-        _strip_computed_fields(config_data, SettingsEOSDefaults), overrides or []
-    )
-    return remove_empty(settings_file_data(new_config))
+    try:
+        new_config = migrate_config_data(
+            _strip_computed_fields(config_data, SettingsEOSDefaults), overrides or []
+        )
+        return remove_empty(settings_file_data(new_config))
+    except Exception as e:
+        raise MigrationError(f"The configuration file could not be migrated: {e}") from e
 
 
 def migrate_config_file(

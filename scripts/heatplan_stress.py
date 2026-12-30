@@ -80,7 +80,7 @@ def reference_call() -> tuple[tuple[Any, ...], dict[str, Any]]:
             mass_capacity_ratio=4.0,
             heat_gain_kelvin_per_kwh=1.8,
         ),
-        DirectDistributionSettings(),
+        DirectDistributionSettings(kind="direct"),
         _profile(),
         outdoor_c=np.full(SLOTS, -3.0),
         comfort_bands=[

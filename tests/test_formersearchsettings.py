@@ -88,7 +88,7 @@ class TestRest:
             assert response.status_code == 200
             assert response.json() == "OHMRAKEL42"
         else:
-            assert response.status_code == 400
+            assert response.status_code == 404
 
     @pytest.mark.parametrize("path, value", VALID)
     def test_the_whole_configuration_changes_only_the_other_values(
@@ -135,7 +135,7 @@ class TestRest:
             assert config_eos.optimization.measurement_max_age_seconds == 120
         else:  # The section is replaced, so its values are the defaults
             answer = client.put("/v1/config/optimization", json=sent)
-            assert config_eos.optimization.measurement_max_age_seconds == 300
+            assert config_eos.optimization.measurement_max_age_seconds == 900
         assert answer.status_code == 200
         assert config_eos.optimization.penalties["ev_soc_miss"] == 9
 

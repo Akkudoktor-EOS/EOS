@@ -51,13 +51,40 @@ Follow steps from [Installation from Release Package (GitHub) (M2)](install-page
 
 ## Updating Docker Installation (M3)
 
+% At the first stable release after 0.4.2, remove this note and restore :latest below.
+Until the first stable release after 0.4.2, use the commands below to move an existing installation
+from `latest` to `main` or to update an installation already on `main`. If you run an older stable
+release, use `0.4.2` wherever these commands use `main`. If you already run `0.4.2`, wait for a
+newer stable release. See the [note in the install guide](#docker-latest-note).
+
+Your data is in the volume that is mounted at `/data`. Check its name before you remove the container:
+
 ```bash
-docker pull akkudoktor/eos:latest
-docker stop akkudoktoreos
+docker inspect --format '{{json .Mounts}}' akkudoktoreos
+```
+
+A long random name means that the container was started without `-v`. The next container would not use
+this volume and start without configuration and measurements. Copy the data to the volume `eos-data`
+once, before `docker rm`. Stop the container first: EOS saves its state at the stop, and a copy of a
+database in use can be inconsistent. `-t 60` gives EOS the time for it; without it Docker ends a
+container that was started without `--stop-timeout` after 10 seconds.
+
+```bash
+docker stop -t 60 akkudoktoreos
+docker run --rm --volumes-from akkudoktoreos -v eos-data:/new --user root \
+  akkudoktor/eos:main cp -a /data/. /new/
+```
+
+Then replace the container:
+
+```bash
+docker pull akkudoktor/eos:main
+docker stop -t 60 akkudoktoreos
 docker rm akkudoktoreos
 ```
 
-Then start the container again using your normal `docker run` command.
+Start the container again using your normal `docker run` command with `akkudoktor/eos:main` and the
+same volume or directory for `/data` as before. If you copied the data, use `-v eos-data:/data`.
 
 ## Updating Docker Compose Installation (M4)
 
@@ -74,6 +101,9 @@ Then start the container again using your normal `docker run` command.
    ```bash
    docker compose up --build
    ```
+
+   On Windows, use `docker compose build` and then `.\docker-compose.ps1`, which sets the data
+   directory of the host.
 
 ## Verify Docker Update (M3/M4)
 

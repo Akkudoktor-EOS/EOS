@@ -175,6 +175,7 @@ and can report a target and lower limit below protection.
 | `devices.batteries.<id>.adapter_supports_pv_charge_limit` | PV charge power limited per slot, default off |
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
 | `devices.batteries.<id>.reserve_soc_time_windows` | Active windows, see [Automatic Optimization](optimauto.md) |
+| `devices.batteries.<id>.reserve_mode` | `window` (default): a state of charge to keep; `load_margin`: more load ahead |
 | `optimization.penalties.battery_reserve_miss` | Price per percent point below the reserve and hour, default 10 |
 | `devices.grid_connection.import_limit_w`, `export_limit_w` | Limits at the grid connection point |
 | `devices.grid_connection.import_limit_penalty_eur_per_kwh` | Price of exceeding the import limit, default 10 |
@@ -192,9 +193,127 @@ scope label `OHMRAKEL42`.
 
 All configured batteries, vehicles and inverters take part; an inverter belongs to its battery by
 `battery_id`, an inverter without `battery_id` serves PV only. Every battery needs exactly one
-inverter. The state of charge comes from the request or from a fresh measurement
-(`optimization.measurement_max_age_seconds`); without either, a storage starts at **0 %**
+inverter, see [Several inverters at one battery](#several-inverters-at-one-battery).
+
+The state of charge comes from the request or from a fresh measurement
+(`optimization.measurement_max_age_seconds`, 900 s by default, so that a single energy management
+run without a reading still uses the last one); without either, a storage starts at **0 %**
 and a warning is logged and reported (`battery_soc_missing`, `vehicle_soc_missing`).
+
+### Several inverters at one battery
+
+If an inverter only serves PV, remove its `battery_id`: `PUT /v1/config/devices/inverters/<id>/battery_id` with `null`.
+
+Otherwise, keep one of the inverters, remove the others, and give it the values of all of them. The plan then treats
+them as one device and does not say how to split the power. If one of them has a temperature sensor, keep that one, its
+temperature then applies to all of them.
+
+Follow this order, otherwise old values can come back without a message:
+
+1. If values come from Home Assistant, remove the entries of the removed inverters from `config_entity_ids` and
+   `device_measurement_entity_ids`. Also remove the entries in `config_entity_ids` for every setting that you change in
+   the next steps, including `inverter_profile` and `battery_profile`, because they replace your value at every fetch.
+   `PUT /v1/config/adapter/homeassistant/config_entity_ids` and `.../device_measurement_entity_ids` replace all entries.
+2. Calculate the values, see the three cases below. They belong in the `profile_adjustment` of the inverter and in its
+   [profile](#inverter-profiles). Save an own profile under a new name and select it in the next step.
+3. Set the inverters with `PUT /v1/config/devices/inverters`. This replaces all of them, so include the inverters of
+   other batteries and those that only serve PV.
+4. Check `effective_max_charge_power_w` and `effective_max_discharge_power_w` of the battery with
+   `GET /v1/config/devices/batteries`. If they are lower than what the battery and the combined inverter can do, raise
+   `max_charge_power_w` and `max_discharge_power_w` in its `profile_adjustment`. If its profile holds the limit, save
+   an own profile with a higher one under a new name and select it. Without any limit, generic profiles like
+   `generic-lfp` use 5000 W. A single `charge_efficiency` or `discharge_efficiency` can depend on this power, see
+   [Using one known efficiency](#using-one-known-efficiency).
+
+`PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
+a combined value again, in W or kW with its unit, without a unit in the unit of the setting.
+
+There are three cases:
+
+#### Equal inverters
+
+If all of them have the same profile and the same settings, multiply these values by their number, where they are set:
+
+- `nominal_power_w`, `max_power_w` and `max_ac_charge_power_w` in the `profile_adjustment`,
+- `nominal_power_w`, `max_ac_charge_power_w` and `standby_power_w` in the profile (`generic-hybrid` has 13 W of standby
+  power).
+
+Leave everything else as it is. Power and limits are then exact at every temperature, the efficiencies if the inverters
+share the power equally.
+
+#### Different inverters without a temperature sensor
+
+EOS assumes 45 °C. Save an own profile with these values:
+
+| Field | Value |
+| --- | --- |
+| `nominal_power_w` | Sum of the nominal powers (from the `profile_adjustment`, otherwise from the profile) |
+| `standby_power_w` | Sum of the standby powers |
+| `dc_to_ac_efficiency`, `ac_to_dc_efficiency` | See [Efficiencies](#efficiencies-of-different-inverters) |
+| `ac_charge_limits_total_charge` | See [Charging from PV](#charging-from-pv-with-different-inverters) |
+| `max_ac_charge_power_w`, `power_derating` | Leave them out |
+
+Replace the `profile_adjustment` by `max_power_w`, the sum of `effective_max_power_w`, and `max_ac_charge_power_w`,
+the sum of `effective_max_ac_charge_power_w`. `GET /v1/config/devices/inverters` returns the `effective_*` values, read
+them before the change and count `null` as 0. The power and the limits are then exact.
+
+#### Different inverters with a temperature sensor
+
+Save the same profile, but with the limits at each temperature. Use 45 °C, which EOS assumes without a recent
+measurement, the highest temperature that the sensor reaches, and every lower `temperature_degC` of the profiles.
+`power_derating` needs at least two temperatures. Calculate for each inverter at each of them:
+
+- Power: nominal power × `power_fraction` (1 without `power_derating`), but at most the `max_power_w` of its
+  `profile_adjustment`.
+- AC charge power: the smallest of this power, the `max_ac_charge_power_w` of its profile × `power_fraction`, and the
+  `max_ac_charge_power_w` of its `profile_adjustment`. It is 0 if its `ac_to_dc_efficiency` is set to 0.
+
+| Field | Value |
+| --- | --- |
+| `power_derating` | At each temperature the sum of the powers ÷ the new `nominal_power_w` |
+| `max_ac_charge_power_w` | Sum of the AC charge powers ÷ the new `power_fraction`, the smallest over all temperatures |
+
+Remove the `profile_adjustment`. If no inverter may charge from the grid, leave `max_ac_charge_power_w` out of the
+profile and set it to 0 in the `profile_adjustment`. Otherwise leave out the temperatures at which the sum of the AC
+charge powers is 0 for this limit.
+
+The limit in the profile falls with the power in the heat. If the inverters have fixed limits in their
+`profile_adjustment`, a fixed limit can fit better: leave `max_ac_charge_power_w` out of the profile and set it in the
+`profile_adjustment` to the smallest of the sums that are not 0.
+
+The power is then exact at the temperatures used. In between, the plan uses at most what the inverters can do together.
+Charging from the grid is approximate, with both limits:
+
+- The plan can charge with less than possible, at all temperatures.
+- If the sum of the AC charge powers is 0 at a temperature, the plan can charge with more than possible there and up to
+  the next temperature used. With the limit in the profile, this needs another inverter that still has power there.
+
+(efficiencies-of-different-inverters)=
+
+#### Efficiencies of different inverters
+
+Use the average at each load fraction, weighted by the nominal power. For `ac_to_dc_efficiency`, use only the inverters
+that may charge from the grid, and multiply the load fractions of the result by the sum of their nominal powers ÷ the
+new `nominal_power_w`. If there are none, use the curve of any profile.
+
+Start with the curve of the profile. If the `profile_adjustment` of an inverter sets own efficiencies, use for it:
+
+- `dc_to_ac_efficiency_curve`: this curve.
+- A single value, if its profile does not set `scale_efficiency_curves`: this value at each load fraction.
+- A single value, if its profile sets `scale_efficiency_curves`: the curve of the profile with scaled losses, see
+  [Using one known efficiency](#using-one-known-efficiency). The value applies at the nominal power, capped by
+  `max_power_w`, and for charging also by both `max_ac_charge_power_w`, each without derating.
+
+The average is an approximation, because the losses depend on how the inverters split the power.
+`dc_to_ac_efficiency_reference_load_fraction` stays that of the inverter that you keep.
+
+(charging-from-pv-with-different-inverters)=
+
+#### Charging from PV with different inverters
+
+`ac_charge_limits_total_charge` comes from the `profile_adjustment`, otherwise from the profile. If it differs, there is
+no exact value: with `true`, PV and grid together charge with at most the planned grid charge power while the battery
+charges from the grid, for all inverters. With `false`, PV can add to it.
 
 ### Heat pump
 
@@ -241,6 +360,20 @@ left out: the batteries,
 vehicles and appliances are planned anyway, the log carries a warning, and the solution carries a
 `warnings` entry with the code `thermal_not_planned`, the heat source ids and the cause. Water and
 buffer distributions are not supported yet.
+
+The performance data must cover the outdoor (or source) temperature and the delivery temperature of
+every slot of the control horizon. EOS does not extend them beyond their edges. If a slot is outside,
+the heat pump is left out of the plan with the warning `thermal_not_planned`, which names the slot
+and the covered temperatures. The packaged presets cover little:
+
+| Preset | Delivery temperature | Outdoor temperature |
+|---|---|---|
+| `vaillant_105`, `viessmann_250A` | 35 °C | 2 to 7 °C |
+| `panasonic_vz12ske` | 20 °C (room air) | only exactly -35, -25, -15, -10, -7, 2, 7 and 12 °C |
+| All others | 35 °C | -7 to 7 °C |
+
+A heating curve rarely gives exactly 35 °C. For a whole heating season use a `custom_profile` with
+the data sheet values of the heat pump at the temperatures of your site.
 
 #### Defrost: `frost_physics`
 
@@ -320,6 +453,11 @@ adjusted; the log carries the same text.
 | `vehicle_target_unreachable` | The plan charges the vehicle as much as it can but does not reach its target by the deadline (or the end of the horizon). The message gives the state of charge reached and the shortfall. |
 | `vehicle_deadline_adjusted` | The deadline of the vehicle has passed or is shorter than one slot; the target is charged as early as possible. Or it is not after `charge_start_datetime`; the target then applies at the end of the horizon. |
 | `battery_soc_missing`, `vehicle_soc_missing` | Neither the request nor a fresh measurement gave the state of charge; the device is planned as 0 % (not a measurement). The message names the cause. |
+| `appliance_not_planned` | No run of the home appliance is planned, as none fits its windows, deadline and the horizon, or no window in `cycle_time_windows` has a `value`. |
+| `appliance_cycles_reduced` | Not all cycles of the home appliance are planned, as the others do not fit or no window in `cycle_time_windows` has a `value`. A run in progress is kept. |
+| `appliance_count_invalid` | A report of the completed cycles of the home appliance is invalid. A count above its cycles means that all are done; otherwise the last valid count of the day is used, and without one only a run in progress is planned. |
+| `appliance_rule_strict` | The home appliance has too many cycles, or there are too many home appliances, for the exact rule. A cycle that may already have been served is not planned. |
+| `inverter_no_power` | The profile of the inverter allows no power at its ambient temperature. The inverter is planned with 0 W AC power. |
 | `prediction_update_failed` | A prediction provider failed on update; the plan uses the predictions held from earlier updates. Missing values in the control horizon still stop the planning. The message names the cause. |
 <!-- pyml enable line-length -->
 
@@ -373,6 +511,11 @@ its last setpoint needs a local fallback if communication fails.
   not learned, it comes from the configuration.
 - The heat pump is planned in time steps of the grid (900 or 3600 s), the comfort band is checked
   at the start of a step.
+- After the control horizon a planned heat pump counts with a constant power when EOS values the
+  energy left in the battery: the power that holds the target room temperature at the mean outdoor
+  temperature of the last 24 hours of the horizon. With a presence area, the target is the mean
+  of the same 24 hours; in each slot the presence probability interpolates it between the target
+  during an absence and the occupied one. The outdoor temperature after the horizon is not used.
 - Households with several heat sources plan each source with its own zone.
 - Paired moves of a vehicle and a battery run after a pass of single devices found no better plan.
   Those of two batteries or two vehicles are off; they brought no gain in the measurements.

@@ -151,7 +151,7 @@ class TestPredictionProvider:
     @pytest.fixture
     def sample_start_datetime(self):
         """Fixture for a sample start datetime."""
-        return to_datetime(datetime(2024, 11, 1, 12, 0))
+        return to_datetime(datetime(2024, 11, 1, 12, 0), in_timezone="UTC")
 
     def create_test_record(self, date, value):
         """Helper function to create a test PredictionRecord."""
@@ -268,6 +268,13 @@ class TestPredictionProvider:
         assert provider.records[0].date_time == sample_start_datetime - to_duration("3 hours"), (
             "Unexpected record remains."
         )
+
+
+@pytest.mark.parametrize("historic_hours, expected", [(None, 48), (72, 72)])
+def test_db_initial_time_window(config_eos, historic_hours, expected):
+    config_eos.prediction.hours = 48
+    config_eos.prediction.historic_hours = historic_hours
+    assert DerivedPredictionProvider().db_initial_time_window() == to_duration(f"{expected} hours")
 
 
 @pytest.mark.asyncio
@@ -560,10 +567,17 @@ def _cached_requests() -> list[tuple[str, ast.FunctionDef, list[str], dict]]:
     return found
 
 
-# Inherited properties that read the configuration.
+# Inherited properties and methods that read the configuration.
 _INHERITED_CONFIG_READS = {
-    "end_datetime": "prediction/hours",
-    "keep_datetime": "prediction/historic_hours",
+    "end_datetime": {"prediction/hours"},
+    "keep_datetime": {"prediction/historic_hours"},
+    # PVForecastAkkudoktorLocal, also used by the adaptive provider
+    "_fetch_open_meteo": {
+        "general/latitude",
+        "general/longitude",
+        "prediction/hours",
+        "prediction/historic_hours",
+    },
 }
 
 
@@ -590,7 +604,7 @@ def _config_reads(method: ast.FunctionDef, methods: dict, seen: set) -> set[str]
             continue
         if isinstance(node.value, ast.Name) and node.value.id == "self":
             if node.attr in _INHERITED_CONFIG_READS:
-                reads.add(_INHERITED_CONFIG_READS[node.attr])
+                reads |= _INHERITED_CONFIG_READS[node.attr]
             if node.attr in methods and node.attr not in seen:
                 seen.add(node.attr)
                 reads |= _config_reads(methods[node.attr], methods, seen)
@@ -658,6 +672,10 @@ class TestBlockingRequests:
 
     @pytest.mark.parametrize("function", _async_functions())
     def test_update_does_not_call_the_request_directly(self, function):
+        """No ``_update_data`` calls a ``_request_*`` method itself.
+
+        Variants: one per ``_update_data`` of the prediction package.
+        """
         direct = [
             node.func.attr
             for node in ast.walk(function)

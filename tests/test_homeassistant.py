@@ -1,15 +1,19 @@
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Optional, cast
+from typing import Callable, Optional, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import yaml
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
-from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.homeassistant import (
+    HomeAssistantAdapter,
+    convert_to_expected_unit,
+)
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
+from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.core.ems import EnergyManagementStage
 
 
@@ -41,6 +45,21 @@ class TestHomeAssistantAddon:
         # Additional validation
         assert isinstance(cfg["arch"], list), "arch must be a list"
         assert len(cfg["arch"]) > 0, "arch list cannot be empty"
+
+        # The Supervisor matches the end of the host path, e.g. .../addons/data/<slug>/cache.
+        # EOS can create only the cache again. The output can hold the only PV learning archive.
+        data = PurePosixPath("/data/addons/data/a0d7b954_eos")
+        excluded = {
+            folder
+            for folder in ("cache", "config", "db", "options.json", "output")
+            if any((data / folder).match(pattern) for pattern in cfg["backup_exclude"])
+        }
+        # The Supervisor writes options.json at every start, with the resolved secrets.
+        assert excluded == {"cache", "options.json"}
+
+        assert cfg["options"] == {"env": []}
+        entry = cfg["schema"]["env"][0]
+        assert entry == {"name": f"match(^{SETTING_NAME.pattern}$)", "value": "password"}
 
         print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")
@@ -89,8 +108,9 @@ class TestHomeAssistantAddon:
 
     @pytest.mark.docker
     def test_docker_build_context_valid(self):
-        """Runs a Docker build using the root of the repo as Home Assistant supervisor would.
-        Fails if the build context is invalid or Dockerfile has syntax errors.
+        """Validate the build context and Python runtime in the resulting image.
+
+        This takes longer than one second because it builds and runs a real Docker image.
         """
         # Check if Docker is available
         try:
@@ -126,6 +146,30 @@ class TestHomeAssistantAddon:
                 f"Docker build failed with exit code {e.returncode}. "
                 "This simulates a Supervisor build failure."
             )
+
+        runtime = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "ha-addon-test:latest",
+                "python",
+                "-c",
+                "import platform, akkudoktoreos; print(platform.python_version())",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        python_version = next(
+            line.partition("=")[2].strip()
+            for line in (self.root / ".env").read_text(encoding="utf-8").splitlines()
+            if line.partition("=")[0].strip() == "PYTHON_VERSION"
+        )
+        assert runtime.stdout.strip() == python_version
+        assert python_version.startswith(
+            (self.root / ".python-version").read_text(encoding="utf-8").strip() + "."
+        )
 
     @pytest.mark.docker
     def test_addon_builder_validation(self, is_finalize: bool):
@@ -373,6 +417,7 @@ class _HomeAssistantAdapterHarness:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
+    _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
     )
@@ -397,7 +442,44 @@ class _HomeAssistantAdapterHarness:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda _entity_id: "0.75"
+        self.get_entity_state_and_unit: Callable[[str], tuple[str, Optional[str]]] = (
+            lambda _entity_id: ("0.75", None)
+        )
         self._legacy_device_measurement_key_warning_emitted = False
+
+
+class TestConvertToExpectedUnit:
+    @pytest.mark.parametrize(
+        "value, unit, expected_unit, result",
+        [
+            (85.0, "%", "factor", 0.85),
+            (0.85, None, "factor", 0.85),
+            (1.5, "kW", "W", 1500.0),
+            (2500.0, "Wh", "kWh", 2.5),
+            (3.0, "MWh", "kWh", 3000.0),
+            (68.0, "°F", "degC", 20.0),
+            (293.15, "K", "degC", 20.0),
+            (7.0, "", "W", 7.0),
+        ],
+    )
+    def test_converts(self, value, unit, expected_unit, result) -> None:
+        assert convert_to_expected_unit(value, unit, expected_unit) == pytest.approx(result)
+
+    def test_rejects_unknown_unit(self) -> None:
+        with pytest.raises(ValueError, match="cannot be converted"):
+            convert_to_expected_unit(1.0, "A", "W")
+
+    @pytest.mark.parametrize(
+        "key, expected",
+        [
+            ("battery1-soc-factor", "factor"),
+            ("battery1-charge-power-w", "W"),
+            ("battery1-temperature-degc", "degC"),
+            ("battery1-full-charge-completed", None),
+        ],
+    )
+    def test_expected_unit_of_key(self, key, expected) -> None:
+        assert HomeAssistantAdapter._expected_unit(key) == expected
 
 
 class TestHomeAssistantDeviceMeasurementKeys:
@@ -416,6 +498,17 @@ class TestHomeAssistantDeviceMeasurementKeys:
             adapter.ems.observation_datetime, "battery1-soc-factor", 0.75
         )
         assert adapter.ems.observation_datetime is not adapter.ems_start_datetime
+
+    @pytest.mark.asyncio
+    async def test_converts_legacy_key_with_unit_of_registered_key(self) -> None:
+        adapter = _HomeAssistantAdapterHarness("battery1_soc_factor", {"battery1-soc-factor"})
+        adapter.get_entity_state_and_unit = lambda _entity_id: ("75", "%")
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once_with(
+            adapter.ems.observation_datetime, "battery1-soc-factor", pytest.approx(0.75)
+        )
 
     @pytest.mark.asyncio
     async def test_warns_only_once_when_mapping_legacy_key(self, monkeypatch) -> None:
@@ -490,7 +583,20 @@ class TestHomeAssistantMeasurementEntities:
         )
         assert sensor["state_class"] == "measurement"
 
-    def _adapter(self, group: str, state: str) -> _HomeAssistantAdapterHarness:
+    def test_documented_operation_mode_template_accepts_text(self) -> None:
+        """Home Assistant rejects a text state of a sensor with a state class or a unit."""
+        root = Path(__file__).resolve().parents[1]
+        guide = root / "docs/akkudoktoreos/adapter/adapterhomeassistant.md"
+        section = guide.read_text(encoding="utf-8").split("##### Example: UI-usable", 1)[1]
+        block = section.split("```yaml", 1)[1].split("```", 1)[0]
+        sensor = yaml.safe_load(block)["template"][0]["sensor"][0]
+
+        assert sensor["name"] == "Battery1 Operation Mode"
+        assert not {"state_class", "unit_of_measurement"} & set(sensor)
+
+    def _adapter(
+        self, group: str, state: str, unit: Optional[str] = None
+    ) -> _HomeAssistantAdapterHarness:
         adapter = _HomeAssistantAdapterHarness("battery1-soc-factor", {"battery1-soc-factor"})
         homeassistant = adapter.config.adapter.homeassistant
         homeassistant.device_measurement_entity_ids = None
@@ -506,6 +612,7 @@ class TestHomeAssistantMeasurementEntities:
                 pv_production_emr_keys=None,
             )
         adapter.get_entity_state = lambda _entity_id: state
+        adapter.get_entity_state_and_unit = lambda _entity_id: (state, unit)
         return adapter
 
     @pytest.mark.asyncio
@@ -532,6 +639,43 @@ class TestHomeAssistantMeasurementEntities:
 
         adapter.measurement.update_value.assert_awaited_once()
         assert adapter.measurement.update_value.await_args.args[2] == 12.5
+        # Also a meter is stamped with its reading time, not with the start of the slot.
+        assert adapter.measurement.update_value.await_args.args[0] is (
+            adapter.ems.observation_datetime
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("group", "state", "unit", "stored"),
+        [
+            ("device_measurement_entity_ids", "85", "%", 0.85),
+            ("load_emr_entity_ids", "2500", "Wh", 2.5),
+            ("pv_production_emr_entity_ids", "1.5", "MWh", 1500.0),
+        ],
+    )
+    async def test_stores_reading_in_eos_unit(self, group, state, unit, stored) -> None:
+        adapter = self._adapter(group, state, unit)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once()
+        assert adapter.measurement.update_value.await_args.args[2] == pytest.approx(stored)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("group", "unit"), [("device_measurement_entity_ids", "A"), ("load_emr_entity_ids", "W")]
+    )
+    async def test_reports_unconvertible_unit(self, group, unit, monkeypatch) -> None:
+        adapter = self._adapter(group, "12.5", unit)
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_not_awaited()
+        mock_logger.error.assert_called_once()
+        assert "sensor.synthetic" in mock_logger.error.call_args.args[0]
+        assert f"'{unit}'" in mock_logger.error.call_args.args[0]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("state", ["playing", "on"])
@@ -569,7 +713,7 @@ class _ConfigEntityHarness:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
 
-    def __init__(self, config, states: dict[str, str]) -> None:
+    def __init__(self, config, states: dict[str, str], unit: Optional[str]) -> None:
         self.config = config
         self.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.DATA_ACQUISITION,
@@ -577,10 +721,12 @@ class _ConfigEntityHarness:
         )
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
-        self.get_entity_state = lambda entity_id: states[entity_id]
+        self.get_entity_state_and_unit = lambda entity_id: (states[entity_id], unit)
 
 
 class TestHomeAssistantConfigEntityIds:
+    BATTERY = "devices/batteries/battery1"
+
     @pytest.fixture(autouse=True)
     def cec_databases(self):
         """This adapter test needs no CEC reference-device data."""
@@ -597,15 +743,33 @@ class TestHomeAssistantConfigEntityIds:
                             "profile_adjustment": {"nominal_capacity_wh": 8000},
                             "min_soc_percentage": 10,
                         }
-                    }
-                }
+                    },
+                    "home_appliances": {
+                        "washer": {"device_id": "washer", "load_profile_power_w": [100, 200]}
+                    },
+                    "heat_sources": {
+                        "pump": {
+                            "device_id": "pump",
+                            "kind": "heat_pump",
+                            "max_electric_power_w": 3000,
+                            "heat_pump": {"preset": "aira_12"},
+                        }
+                    },
+                },
+                "pvforecast": {"planes": [{"inverter_paco": 5000}]},
             }
         )
         return config_eos
 
-    async def _sync(self, config, entity_ids: dict[str, str], states: dict[str, str]) -> None:
+    async def _sync(
+        self,
+        config,
+        entity_ids: dict[str, str],
+        states: dict[str, str],
+        unit: Optional[str] = None,
+    ) -> None:
         config.adapter.homeassistant.config_entity_ids = entity_ids
-        adapter = _ConfigEntityHarness(config, states)
+        adapter = _ConfigEntityHarness(config, states, unit)
         await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
 
     @pytest.mark.asyncio
@@ -620,14 +784,132 @@ class TestHomeAssistantConfigEntityIds:
         assert config.devices.batteries["battery1"].profile_adjustment.nominal_capacity_wh == 12000
 
     @pytest.mark.asyncio
-    async def test_applies_zero(self, config) -> None:
-        """0 is a value, not a missing state."""
-        await self._sync(
-            config,
-            {"devices/batteries/battery1/min_soc_percentage": "sensor.min_soc"},
-            {"sensor.min_soc": "0"},
-        )
-        assert config.devices.batteries["battery1"].min_soc_percentage == 0
+    @pytest.mark.parametrize(
+        "key, state, unit, stored",
+        [
+            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "2.0104", "kWh", 2010),
+            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "0.012", "MWh", 12000),
+            (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4600.1234", None, 4600.1234),
+            (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4.0205", "kW", 4020.5),
+            ("devices/home_appliances/washer/load_profile_power_w/1", "1.5", "kW", 1500),
+            # A list index may be negative (the last item); its unit is still the list's unit.
+            ("devices/home_appliances/washer/load_profile_power_w/-1", "0.0046", "MW", 4600),
+            ("pvforecast/planes/0/inverter_paco", "5.9999", "kW", 6000),
+            ("pvforecast/planes/0/peakpower", "0.0055", "MWp", 5.5),
+        ],
+    )
+    async def test_converts_unit(self, config, key, state, unit, stored) -> None:
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": state}, unit)
+        assert config.get_nested_value(key) == stored
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key, state, unit, stored",
+        [
+            ("pvforecast/planes/0/peakpower", "5100.3", "W", 5.1003),
+            ("pvforecast/planes/0/peakpower", "0.0055", "MW", 5.5),
+            ("pvforecast/planes/0/peakpower", "5.5", "kWp", 5.5),
+            ("pvforecast/adaptive/nominal_total_peakpower_kw", "9900", "Wp", 9.9),
+            ("load/loadakkudoktor/loadakkudoktor_year_energy_kwh", "5.5", "MWh", 5500),
+            ("devices/heat_sources/pump/heat_pump/defrost/frost_energy_per_defrost_kwh", "83", "Wh", 0.083),
+            ("pvforecast/adaptive/calibration_prior_kwh", "4000", "Wh", 4),
+            (f"{BATTERY}/levelized_cost_of_storage_amt_kwh", "5", "Wh", 5),
+        ],
+    )
+    async def test_converts_unit_to_kilo(
+        self, config, monkeypatch, key, state, unit, stored
+    ) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": state}, unit)
+        assert config.get_nested_value(key) == stored
+        mock_logger.warning.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key, before, state",
+        [
+            ("prediction/hours", 48, "on"),
+            ("general/latitude", 52.5, "off"),
+            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", 8000, "open"),
+            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", None, "home"),
+            (f"{BATTERY}/profile_adjustment/max_charge_power_w", 4000.0, "active"),
+            ("pvforecast/planes/0/peakpower", None, "idle"),
+            ("eosdash/plan/width/costs", 2, "detected"),
+            (f"{BATTERY}/charge_start_datetime", None, "on"),
+        ],
+    )
+    async def test_refuses_on_or_off_for_other_setting(
+        self, config, monkeypatch, key, before, state
+    ) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        config.set_nested_value(key, before)
+
+        await self._sync(config, {key: "switch.wrong"}, {"switch.wrong": state})
+
+        assert config.get_nested_value(key) == before
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args.args[0]
+        assert key in message and "switch.wrong" in message and f"'{state}'" in message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key, before, state, stored",
+        [
+            (f"{BATTERY}/full_charge_allow_grid", False, "on", True),
+            (f"{BATTERY}/full_charge_allow_grid", True, "closed", False),
+            ("pvforecast/planes/0/optimalangles", None, "home", True),
+            ("pvforecast/planes/0/optimalangles/", None, "off", False),  # as get_nested_value()
+            ("eosdash/plan/visible/costs", True, "off", False),
+        ],
+    )
+    async def test_applies_on_or_off(self, config, key, before, state, stored) -> None:
+        config.set_nested_value(key, before)
+        await self._sync(config, {key: "switch.value"}, {"switch.value": state})
+        assert config.get_nested_value(key) is stored
+
+    @pytest.mark.asyncio
+    async def test_keeps_value_and_warns_once_about_other_unit(self, config, monkeypatch) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        monkeypatch.setattr(homeassistant_module, "_reported_units", set())
+        power = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
+        paco = "pvforecast/planes/0/inverter_paco"
+        peak = "pvforecast/planes/0/peakpower"
+
+        for state in ("4600", "5000"):
+            await self._sync(
+                config,
+                {power: "sensor.power", paco: "sensor.paco", peak: "sensor.peak"},
+                {"sensor.power": state, "sensor.paco": state, "sensor.peak": state},
+                "VA",
+            )
+            assert config.get_nested_value(power) == float(state)
+            assert config.get_nested_value(paco) == int(state)
+            assert config.get_nested_value(peak) == float(state)
+
+        mock_logger.error.assert_not_called()
+        messages = [call.args[0] for call in mock_logger.warning.call_args_list]
+        assert len(messages) == 3
+        assert power in messages[0] and "sensor.power" in messages[0] and "'VA'" in messages[0]
+        assert paco in messages[1]
+        assert peak in messages[2] and "is in kW" in messages[2]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key, state, stored",
+        [
+            (f"{BATTERY}/min_soc_percentage", "0", 0),
+            (f"{BATTERY}/min_soc_percentage", "1.0", 1),
+            ("general/latitude", "0.0", 0),
+            ("general/latitude", "1", 1),
+        ],
+    )
+    async def test_applies_zero_and_one(self, config, key, state, stored) -> None:
+        """0 is a value, not a missing state, and 0 and 1 are numbers, not on and off."""
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": state})
+        assert config.get_nested_value(key) == stored
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("state", ["unavailable", "unknown"])
@@ -662,11 +944,26 @@ class TestHomeAssistantConfigEntityIds:
         mock_logger.error.assert_called_once()
         assert config_key in mock_logger.error.call_args.args[0]
 
+    @pytest.mark.asyncio
+    async def test_keeps_value_if_state_is_not_finite(self, config, monkeypatch) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        key = "devices/batteries/battery1/profile_adjustment/max_charge_power_w"
+        config.set_nested_value(key, 4000.0)
+
+        await self._sync(config, {key: "sensor.power"}, {"sensor.power": "inf"})
+
+        assert config.get_nested_value(key) == 4000
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args.args[0]
+        assert key in message and "sensor.power" in message
+
 
 class _ApiAccessHarness:
     """Provide the adapter settings needed to address the Home Assistant REST API."""
 
     _api_base_and_headers = HomeAssistantAdapter._api_base_and_headers
+    get_entity_state_and_unit = HomeAssistantAdapter.get_entity_state_and_unit
 
     def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None) -> None:
         self.config = SimpleNamespace(
@@ -719,6 +1016,19 @@ class TestHomeAssistantApiAccess:
         assert url == "http://ha:8123/api/states/switch.pump"
         assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer long-lived-token"
 
+    def test_get_entity_state_and_unit_reads_both_from_one_request(self, monkeypatch) -> None:
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        response = Mock(ok=True)
+        response.json.return_value = {
+            "state": "1.2",
+            "attributes": {"unit_of_measurement": "kW"},
+        }
+        get = Mock(return_value=response)
+        monkeypatch.setattr(homeassistant_module.requests, "get", get)
+        adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
+        assert HomeAssistantAdapter.get_entity_state_and_unit(adapter, "sensor.p") == ("1.2", "kW")
+        get.assert_called_once()
+
     def test_set_entity_state_posts_to_base_url(self, monkeypatch) -> None:
         monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
         post = Mock(return_value=Mock(status_code=200))
@@ -735,6 +1045,7 @@ class TestHomeAssistantAdapterDispatch:
         config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_costs_amt"]
         config_eos.adapter.homeassistant.device_instruction_entity_ids = ["sensor.eos_battery1"]
         ad = HomeAssistantAdapter()
+        ad._known_solution_keys = set()  # the provider is a singleton
         ems = MagicMock()
         ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
         object.__setattr__(ad, "ems", ems)
@@ -762,6 +1073,47 @@ class TestHomeAssistantAdapterDispatch:
             call("sensor.eos_costs_amt", 0.5),
             call("sensor.eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}),
         ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param({"costs_amt": None}, id="no-value-in-the-interval"),
+            pytest.param({"grid_wh": 1.0}, id="not-in-the-solution"),
+        ],
+    )
+    async def test_a_missing_value_replaces_the_last_one(self, adapter, values):
+        """E.g. the PV charge limit no longer applies."""
+        ad, set_state = adapter
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.active_solution_values",
+            return_value=values,
+        ):
+            await ad.update_data()
+        assert set_state.call_args_list[0] == call("sensor.eos_costs_amt", "unknown")
+
+    @pytest.mark.asyncio
+    async def test_a_name_no_solution_contained_is_warned_about_once(
+        self, adapter, config_eos, monkeypatch
+    ):
+        """A typing error looks like a value that does not apply, a dropped value is no error."""
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.solution_entity_ids = [
+            "sensor.eos_cost_amt",
+            "sensor.eos_costs_amt",
+        ]
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        for values in ({"costs_amt": 0.5}, {"grid_wh": 1.0}, {"grid_wh": 1.0}):
+            with patch(
+                "akkudoktoreos.adapter.homeassistant.active_solution_values",
+                return_value=values,
+            ):
+                await ad.update_data()
+        assert set_state.call_args_list.count(call("sensor.eos_cost_amt", "unknown")) == 3
+        assert set_state.call_args_list.count(call("sensor.eos_costs_amt", "unknown")) == 2
+        mock_logger.warning.assert_called_once()
+        assert "sensor.eos_cost_amt" in mock_logger.warning.call_args.args
 
     @pytest.mark.asyncio
     async def test_no_current_solution_keeps_last_values(self, adapter):

@@ -364,7 +364,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         if occupied is None:
             raise ValueError(f"Thermal zone {zone.zone_id!r} needs a comfort band (thermal.zones).")
         occupied = await self._occupied_band(zone, occupied)
-        distribution = zone.distribution or DirectDistributionSettings()
+        distribution = zone.distribution or DirectDistributionSettings(kind="direct")
         slots = grid.control_slots
         observation = grid.observation
         age = self.config.thermal.measurement_max_age_seconds
@@ -429,16 +429,16 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         raw_probability: tuple[float | None, ...] | None = None
         probability: np.ndarray | None = None
         weight: np.ndarray | None = None
-        reference_room: float | None = None
+        reference_room: np.ndarray | None = None
         if forecast is not None:
             raw_probability, probability, away_quarters = self._slot_presence(*forecast)
             weight = self._under_weight(probability, source)
             absence = reported_absence_band(
                 occupied, zone.unoccupied_comfort, zone.absence_minimum_temperature_c
             )
-            # Blend the two thermal references smoothly with the final slot's presence.
+            # Blend the two thermal references smoothly with the presence of each slot.
             away_target = min(occupied.target_temperature_c, absence.target_temperature_c)
-            reference_room = away_target + probability[-1] * (
+            reference_room = away_target + probability * (
                 occupied.target_temperature_c - away_target
             )
             floor = min(protection_floor, occupied.min_temperature_c)

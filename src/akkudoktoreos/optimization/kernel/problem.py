@@ -57,6 +57,9 @@ class PlanningProblem:
         slot_duration_h: Duration of a slot [h].
         pv_wh: PV generation per slot [Wh].
         load_wh: Base load per slot [Wh] (without appliances, vehicles and grid charging).
+        load_margin_wh: Part of ``load_wh`` that stands for battery reserves planned as a margin
+            on the load forecast [Wh]; empty without one. The plan provides for it as for the
+            rest of the load. The terminal value leaves it out, as the tail does.
         import_price_per_wh: Price of grid import per slot [EUR/Wh].
         feed_in_tariff_per_wh: Remuneration of grid export per slot [EUR/Wh].
         batteries: House batteries. Plan arrays follow this order.
@@ -95,6 +98,7 @@ class PlanningProblem:
     tail_load_wh: np.ndarray = field(default_factory=lambda: np.zeros(0))
     tail_import_price_per_wh: np.ndarray = field(default_factory=lambda: np.zeros(0))
     tail_feed_in_tariff_per_wh: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    load_margin_wh: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
     def __post_init__(self) -> None:
         """Validate the data and prepare the arrays of the compiled kernel."""
@@ -134,6 +138,11 @@ class PlanningProblem:
             != 1
         ):
             raise ValueError("The four tail series must have equal length.")
+        object.__setattr__(self, "load_margin_wh", _series(self.load_margin_wh, "load_margin_wh"))
+        if len(self.load_margin_wh) not in (0, slots):
+            raise ValueError(f"load_margin_wh must be empty or have {slots} values like pv_wh.")
+        if np.any(self.load_margin_wh < 0.0):
+            raise ValueError("load_margin_wh must not be negative.")
         if not self.slot_duration_h > 0.0:
             raise ValueError("slot_duration_h must be positive.")
         if not 0.0 < self.first_slot_fraction <= 1.0:

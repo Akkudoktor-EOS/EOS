@@ -7,7 +7,7 @@ authors = [
 description = "This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period."
 readme = "README.md"
 license = {file = "LICENSE"}
-requires-python = ">=3.11"
+requires-python = ">=3.13.5"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
@@ -16,38 +16,39 @@ classifiers = [
 dependencies = [
     "babel==2.19.0",
     "beautifulsoup4==4.15.0",
-    "cachebox==6.2.11",
-    "numpy==2.4.6",
+    "cachebox==6.2.12",
+    "numpy==2.5.5",
     "numba==0.68.1",
-    "scikit-learn==1.9.1",
-    "joblib==1.4.2",
+    "scikit-learn==1.10.0",
+    "joblib==1.6.0",
     "numpydantic==2.0.1",
-    "fastapi[standard-no-fastapi-cloud-cli]==0.168.0",
-    "fastapi_cli==0.0.34",
+    "fastapi[standard-no-fastapi-cloud-cli]==0.169.0",
+    "fastapi_cli==0.0.35",
     "rich-toolkit==0.20.6",
-    "python-fasthtml==0.15.2",
-    "MonsterUI==1.0.48",
-    "markdown-it-py==4.3.0",
-    "mdit-py-plugins==0.7.0",
-    "bokeh==3.9.2",
-    "uvicorn==0.54.0",
-    "scipy==1.17.1",
-    "tzfpy==2.1.2",
+    "python-fasthtml==0.15.15",
+    "monsterui==1.0.53",
+    "markdown-it-py==4.4.0",
+    "mdit-py-plugins==0.8.0",
+    "bokeh==3.10.2",
+    "uvicorn==0.58.0",
+    "scipy==1.18.1",
+    "tzfpy==2.2.0",
     "requests==2.34.2",
-    "pandas==3.1.1",
+    "pandas==3.1.2",
     "pendulum==3.3.0",
-    "platformdirs==4.14.9",
+    "platformdirs==4.16.0",
     "psutil==7.2.2",
-    "pvlib==0.16.1",
+    "pvlib==0.16.2",
     "pydantic==2.14.4",
     "pydantic_extra_types==2.11.2",
     "statsmodels==0.15.0",
-    "pydantic-settings==2.16.3",
-    "linkify-it-py==2.2.0",
+    "pydantic-settings==2.16.4",
+    "linkify-it-py==2.2.3",
     "loguru==0.8.0",
     "lmdb==3.0.0",
     "zeroconf==0.154.1",
-    "paho-mqtt==2.1.0",
+    "paho-mqtt==2.2.0",
+    "cryptography==51.0.1",
 ]
 
 [project.optional-dependencies]
@@ -62,37 +63,37 @@ dev = [
     #
     # !!! Sync .pre-commit-config.yaml with these dependencies !!!
     "pre-commit==4.7.0",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "types-requests==2.33.0.20261030", # for mypy
     "pandas-stubs==3.1.2.261202", # for mypy
     "tokenize-rt==6.2.0", # for mypy
-    "types-docutils==0.23.1.20261212", # for mypy
-    "types-PyYaml==6.0.12.20261103", # for mypy
-    "scipy-stubs==1.17.1.5", # for mypy
-    "types-psutil==7.2.2.20261122", # for mypy
-    "commitizen==4.19.4",
-    "deprecated==1.3.1", # for commitizen
+    "types-docutils==0.23.2.20261219", # for mypy
+    "types-pyyaml==6.0.12.20261229", # for mypy
+    "scipy-stubs==1.18.1.3", # for mypy
+    "types-psutil==7.2.2.20261223", # for mypy
+    "commitizen==4.21.2",
+    "deprecated==3.0.1", # for commitizen
 
     # Sphinx
-    "sphinx==9.0.4",
-    "sphinx_rtd_theme==3.1.0",
+    "sphinx==9.2.0",
+    "sphinx_rtd_theme==3.1.1",
     "sphinx-tabs==3.5.0",
     "GitPython==3.2.1",
-    "myst-parser==5.2.0",
-    "docutils==0.21.2",
+    "myst-parser==5.2.1",
+    "docutils>=0.23.1,<0.24",
     "sphinxcontrib-mermaid==2.1.1   ",
 
     # Pytest
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     "pytest-xprocess==1.0.2",
-    "coverage==7.16.2",
-    "pypdf==7.0.0",
+    "coverage==7.18.1",
+    "pypdf==7.4.2",
     # Browser tests of EOSdash (pytest --browser-test). The browser itself is installed
     # separately: uv run playwright install chromium
-    "playwright==1.65.2",
+    "playwright==1.66.1",
 ]
 
 [project.urls]
@@ -130,6 +131,7 @@ profile = "black"
 
 [tool.ruff]
 line-length = 100
+target-version = "py313"
 exclude = [
     "tests",
     "scripts",

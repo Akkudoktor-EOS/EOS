@@ -2,14 +2,14 @@ import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Any, ClassVar, List, Optional, Union
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pandas as pd
 import pendulum
 import pytest
 import pytest_asyncio
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, computed_field
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import get_ems
@@ -23,6 +23,7 @@ from akkudoktoreos.core.dataabc import (
 )
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
 from akkudoktoreos.core.types import FillMethod
+from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
 # Derived classes for testing
@@ -43,11 +44,17 @@ class DerivedRecord(DataRecord):
     """Date Record derived from base class DataRecord.
 
     The derived data record got the
-    - `data_value` field and the
+    - `data_value` field, the
+    - `data_value_k` field computed from it and the
     - `dish_washer_emr`, `solar_power`, `temp` configurable field like data.
     """
 
     data_value: Optional[float] = Field(default=None, description="Data Value")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def data_value_k(self) -> Optional[float]:
+        return None if self.data_value is None else self.data_value / 1000
 
     @classmethod
     def configured_data_keys(cls) -> Optional[list[str]]:
@@ -66,6 +73,10 @@ class DerivedSequence(DataSequence[DerivedRecord]):
 
     def db_namespace(self) -> str:
         return "DerivedSequence"
+
+
+class WeatherSequence(DataSequence[WeatherDataRecord]):
+    """Sequence of records with text fields."""
 
 
 class DerivedSequence2(DataSequence[DerivedRecord]):
@@ -88,6 +99,113 @@ class DerivedSequence2(DataSequence[DerivedRecord]):
 
 @pytest.mark.asyncio
 class TestDataSequence:
+    @pytest.mark.parametrize(
+        "key, fill_method, expected",
+        [
+            ("solar_power", None, [70, 80, 90]),
+            ("solar_power", "ffill", [50, 50, 90]),
+            ("data_value_k", None, [0.07, 0.08, 0.09]),
+        ],
+    )
+    async def test_key_to_series_context_skips_other_keys(
+        self,
+        sequence: DerivedSequence,
+        key: str,
+        fill_method: Optional[FillMethod],
+        expected: list[float],
+    ) -> None:
+        """Values before and after the window count, also behind records of another key."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for hours, value in ((10, 50.0), (14, 90.0)):
+            await sequence.update_value(
+                start.add(hours=hours), {"solar_power": value, "data_value": value}
+            )
+        await sequence.update_value(start.add(hours=11, minutes=59), "temp", 1.0)
+
+        series = await sequence.key_to_series(
+            key,
+            start_datetime=start.add(hours=12),
+            end_datetime=start.add(hours=15),
+            fill_method=fill_method,
+        )
+
+        assert series.tolist() == pytest.approx(expected)
+
+    async def test_key_to_series_passes_a_long_history_quickly(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Records between the window and its context are not read; that blocks the server."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.update_value(start, "solar_power", 50.0)
+        await sequence.update_value(start.add(hours=4), "solar_power", 90.0)
+        for minute in (*range(1, 51), *range(181, 231)):
+            await sequence.update_value(start.add(minutes=minute), "temp", 1.0)
+        key_lists = Mock(return_value=["solar_power", "temp"])
+        monkeypatch.setattr(DerivedRecord, "configured_data_keys", key_lists)
+
+        series = await sequence.key_to_series(
+            "solar_power", start_datetime=start.add(hours=1), end_datetime=start.add(hours=3)
+        )
+
+        assert series.tolist() == pytest.approx([60, 70])
+        assert key_lists.call_count < 10, "The keys are collected for each of the 100 records"
+
+    async def test_insert_by_datetime_merges_by_key(self, sequence: DerivedSequence) -> None:
+        """A second record of the same time adds its values and keeps the ones it lacks."""
+        when = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.insert_by_datetime(DerivedRecord(date_time=when, data_value=1.0, temp=5.0))
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=when, data_value=None, solar_power=2.0)
+        )
+
+        (record,) = sequence.records
+        assert record.data_value == 1.0
+        assert record.configured_data == {"temp": 5.0, "solar_power": 2.0}
+
+    async def test_delete_removes_the_records_of_the_range_only(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Deleting the end of a long series does not compare the older records."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for hour in range(6):
+            await sequence.update_value(start.add(hours=hour), "data_value", 1.0)
+
+        def compare(self: DerivedRecord, other: Any) -> bool:
+            raise AssertionError("Records are compared")
+
+        monkeypatch.setattr(DerivedRecord, "__eq__", compare)
+        assert (
+            await sequence.db_delete_records(DatabaseTimestamp.from_datetime(start.add(hours=4)))
+            == 2
+        )
+        assert [r.date_time for r in sequence.records] == [start.add(hours=h) for h in range(4)]
+
+    async def test_interval_mean_weights_values_by_duration(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each value counts until the next one, without a value for every second."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        # The value before the window is a year old.
+        for hours, value in ((-365 * 24, 10.0), (0.25, 20.0), (1.5, 40.0), (3, 0.0)):
+            await sequence.update_value(start.add(seconds=int(hours * 3600)), "data_value", value)
+        sizes = []
+        resample = pd.Series.resample
+
+        def recorded(self: pd.Series, rule: Any, **kwargs: Any) -> Any:
+            sizes.append(rule)
+            return resample(self, rule, **kwargs)
+
+        monkeypatch.setattr(pd.Series, "resample", recorded)
+        series = await sequence.key_to_series(
+            "data_value",
+            start_datetime=start,
+            end_datetime=start.add(hours=3),
+            resample_method="interval_mean",
+        )
+
+        assert series.tolist() == pytest.approx([17.5, 30.0, 40.0])
+        assert "1s" not in sizes
+
     async def test_date_time_is_no_deletable_value(self, sequence: DerivedSequence) -> None:
         """The index of the records must survive a delete or update by key."""
         when = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
@@ -118,6 +236,31 @@ class TestDataSequence:
         )
 
         assert array.tolist() == ["rain", "rain", "snow"]
+
+    @pytest.mark.parametrize(
+        ("sequence_class", "key", "expected"),
+        [
+            (WeatherSequence, "weather_frost_chance", ["10", None]),
+            (DerivedSequence, "dish_washer_emr", [15.0, None]),
+        ],
+    )
+    async def test_key_to_array_of_numbers_as_text(
+        self, sequence_class: type[DataSequence], key: str, expected: list
+    ) -> None:
+        """Numbers as text stay text in a text field, all other keys are resampled as numbers."""
+        sequence = sequence_class()
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for minutes, value in ((0, "10"), (30, "20")):
+            await sequence.update_value(start.add(minutes=minutes), key, value)
+
+        array = await sequence.key_to_array(
+            key,
+            start_datetime=start,
+            end_datetime=start.add(hours=2),
+            fill_method="none",  # type: ignore[arg-type]
+        )
+
+        assert array.tolist() == expected
 
     async def test_delete_key_only_dirties_changed_records(
         self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
@@ -1127,6 +1270,52 @@ class TestDataSequence:
         dates_keep, values_keep = await sequence.key_to_lists("data_value", dropna=False)
         assert len(values_keep) == 3
         assert pd.isna(values_keep[1])
+
+    @pytest.mark.parametrize("dropna", [True, False])
+    async def test_key_to_lists_resolves_the_key_once(self, sequence, dropna):
+        """`key_to_lists` must resolve the key once per call and skip out-of-range records."""
+        from unittest.mock import patch
+
+        t_before = to_datetime("2023-11-04T00:00:00Z", in_timezone="UTC")
+        t_start = to_datetime("2023-11-05T00:00:00Z", in_timezone="UTC")
+        t_unset = to_datetime("2023-11-06T00:00:00Z", in_timezone="UTC")
+        t_none = to_datetime("2023-11-07T00:00:00Z", in_timezone="UTC")
+        t_nan = to_datetime("2023-11-08T00:00:00Z", in_timezone="UTC")
+        t_end = to_datetime("2023-11-09T00:00:00Z", in_timezone="UTC")
+
+        await sequence.insert_by_datetime(DerivedRecord(date_time=t_before))
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=t_start, configured_data={"temp": 21.5})
+        )
+        await sequence.insert_by_datetime(DerivedRecord(date_time=t_unset))
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=t_none, configured_data={"temp": None})
+        )
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=t_nan, configured_data={"temp": float("nan")})
+        )
+        await sequence.insert_by_datetime(DerivedRecord(date_time=t_end))
+
+        with patch.object(
+            DerivedRecord,
+            "configured_data_keys",
+            wraps=DerivedRecord.configured_data_keys,
+        ) as spy:
+            dates, values = await sequence.key_to_lists(
+                "temp", start_datetime=t_start, end_datetime=t_end, dropna=dropna
+            )
+
+        # Only the call from _validate_key, none for the record without the key (t_unset).
+        assert spy.call_count == 1
+        if dropna:
+            assert dates == [t_start]
+            assert values == [21.5]
+        else:
+            assert dates == [t_start, t_unset, t_none, t_nan]
+            assert values[0] == 21.5
+            assert values[1] is None
+            assert values[2] is None
+            assert pd.isna(values[3])
 
     async def test_raw_none_record_keeps_forecast_gap_and_true_interval_length(self, sequence):
         from akkudoktoreos.optimization.forecast import bounded_forecast_array

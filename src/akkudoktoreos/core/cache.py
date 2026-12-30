@@ -337,6 +337,8 @@ def cache_clear(clear_all: Optional[bool] = None) -> None:
         CacheFileStore().clear(clear_all=True)
     else:
         CacheFileStore().clear(before_datetime=to_datetime())
+    # Without its entry in the saved store, a cache file is never removed after a hard stop.
+    CacheFileStore().save_store()
 
 
 def cache_load() -> dict:
@@ -556,7 +558,7 @@ class CacheFileStore(ConfigMixin, SingletonMixin):
                     )
 
                 logger.debug(
-                    f"Search: ttl:{ttl_duration}, until:{until_datetime}, at:{at_datetime}, before:{before_datetime} -> hit: {generated_key == cache_file_key}, item: {cache_item.cache_file.seek(0), cache_item.cache_file.read()[:10]}..."
+                    f"Search: ttl:{ttl_duration}, until:{until_datetime}, at:{at_datetime}, before:{before_datetime} -> hit: {generated_key == cache_file_key}"
                 )
 
                 if generated_key == cache_file_key:
@@ -772,7 +774,7 @@ class CacheFileStore(ConfigMixin, SingletonMixin):
                 (23:59:59) if not provided. Defaults to tommorow start of day.
         """
         if until_datetime or until_date:
-            until_datetime = self._until_datetime_by_options(
+            until_datetime, _ttl_duration = self._until_datetime_by_options(
                 until_datetime=until_datetime, until_date=until_date
             )
         elif before_datetime:

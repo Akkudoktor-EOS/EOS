@@ -501,6 +501,12 @@ class TestToTime:
         assert result.minute == 30
         assert result.second == 45
 
+    def test_to_time_keeps_the_clock_of_a_fixed_offset(self):
+        """The offset of a standard datetime is no reason to fail or to shift the time."""
+        offset = datetime.timezone(datetime.timedelta(hours=2))
+        result = to_time(datetime.datetime(2026, 7, 1, 14, 30, tzinfo=offset))
+        assert (result.hour, result.minute) == (14, 30)
+
     def test_to_time_time_object_input(self):
         """Test to_time with Time object input."""
         t = Time(14, 30, 45)
@@ -999,8 +1005,9 @@ def test_to_datetime_iso_instant_matches_generic_parser(value: str, in_timezone:
         "2024-02-30T12:00:00+01:00",
         "20241327T000000Z",
         "2024-01-01T00:00:00+24:00",
+        "2024-01-01T00:00:00+01:00:60",
     ],
-    ids=["month-13", "february-30", "basic-month-13", "offset-24h"],
+    ids=["month-13", "february-30", "basic-month-13", "offset-24h", "offset-60-seconds"],
 )
 def test_to_datetime_iso_instant_out_of_range_raises(value: str) -> None:
     """An ISO 8601 instant with an out-of-range field is still rejected."""
@@ -1457,6 +1464,7 @@ class TestToDuration:
     def test_as_string_true_iso8601(self, input_value, expected):
         """Test ISO-8601 duration strings for various inputs."""
         assert to_duration(input_value, as_string=True) == expected
+        assert to_duration(expected) == to_duration(input_value)
 
     # ------------------------------------------------------------------
     # Human readable (`as_string="human"`)
@@ -1522,6 +1530,27 @@ class TestToDuration:
         with pytest.raises(ValueError):
             to_duration(input_value)
 
+    @pytest.mark.parametrize(
+        "text, seconds",
+        [
+            ("1 Hour", 3600),
+            ("900", 900),  # was 0
+            ("0.5", 0.5),
+            ("00:15", 900),
+            ("0:00:01.5", 1.5),
+            ("1,5 hours", None),  # was 5 hours
+            ("-1 hour", None),  # was 1 hour
+            ("2024-01-01 05:00", None),  # was 5 hours
+        ],
+    )
+    def test_text_is_read_as_meant_or_refused(self, text: str, seconds: float | None):
+        """A text that names no duration (None) is an error, not another duration."""
+        if seconds is None:
+            with pytest.raises(ValueError, match="Invalid time string format"):
+                to_duration(text)
+        else:
+            assert to_duration(text).total_seconds() == seconds
+
     # ------------------------------------------------------------------
     # Invalid as_string values
     # ------------------------------------------------------------------
@@ -1571,6 +1600,43 @@ class TestToDuration:
 # -----------------------------
 # to_timezone
 # -----------------------------
+
+
+class TestCompareDatetimes:
+    def test_tolerance_counts_in_both_directions(self):
+        early = to_datetime("2026-01-01T00:00:00Z")
+        late = early.add(seconds=10)
+        for first, second in ((early, late), (late, early)):
+            assert not compare_datetimes(first, second, tolerance=9).approximately_equal
+            assert compare_datetimes(first, second, tolerance=10).approximately_equal
+
+    def test_moments_of_one_second_are_ordered(self):
+        """Two moments that differ by a fraction of a second are neither before nor after."""
+        moment = to_datetime("2026-01-01T00:00:00Z")
+        result = compare_datetimes(moment, moment.add(microseconds=5))
+        assert result.same_instant and result.le and result.ge
+        assert not (result.lt or result.gt)
+
+
+class TestToDatetime:
+    @pytest.mark.parametrize("zone", ["America/New_York", "Europe/Berlin"])
+    def test_a_date_is_the_day_in_the_target_zone(self, zone: str, set_other_timezone):
+        set_other_timezone("UTC")
+        day = datetime.date(2024, 10, 13)
+        start = to_datetime(day, in_timezone=zone)
+        end = to_datetime(day, in_timezone=zone, to_maxtime=True)
+        assert (start.date(), start.hour) == (day, 0)
+        assert (end.date(), end.hour) == (day, 23)
+
+    def test_the_log_text_is_only_built_on_demand(self) -> None:
+        """Building it takes longer than the conversion, and trace logging is usually off."""
+        with patch("akkudoktoreos.utils.datetimeutil.logger.trace") as trace:
+            to_datetime("2026-10-05T00:00:00Z", in_timezone="Europe/Berlin")
+
+        trace.assert_called_once()
+        message, *values = trace.call_args.args
+        assert "2026" not in message
+        assert "2026-10-05 02:00:00+02:00" in message.format(*values)
 
 
 class TestToTimezone:
