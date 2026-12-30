@@ -161,7 +161,15 @@ class TestHomeAssistantAddon:
             capture_output=True,
             text=True,
         )
-        assert runtime.stdout.strip() == (self.root / ".python-version").read_text().strip()
+        python_version = next(
+            line.partition("=")[2].strip()
+            for line in (self.root / ".env").read_text(encoding="utf-8").splitlines()
+            if line.partition("=")[0].strip() == "PYTHON_VERSION"
+        )
+        assert runtime.stdout.strip() == python_version
+        assert python_version.startswith(
+            (self.root / ".python-version").read_text(encoding="utf-8").strip() + "."
+        )
 
     @pytest.mark.docker
     def test_addon_builder_validation(self, is_finalize: bool):

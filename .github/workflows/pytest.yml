@@ -32,6 +32,8 @@ env:
   # tracer: the report stays the same, the tracing overhead mostly goes away.
   # Branch coverage (--cov-branch) needs Python 3.14 with this core.
   COVERAGE_CORE: sysmon
+  # Primary CI tests the exact patch; .python-version stays on the 3.13 minor pin for uv users.
+  UV_PYTHON: "3.13.18"
 
 jobs:
   test-shard:
@@ -52,7 +54,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version-file: .python-version
+          python-version: "3.13.18"
 
       - name: Install uv
         run: |
@@ -111,7 +113,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version-file: .python-version
+          python-version: "3.13.18"
 
       - name: Install uv
         run: |
@@ -154,7 +156,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version-file: .python-version
+          python-version: "3.13.18"
 
       - name: Install uv
         run: |
@@ -238,7 +240,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version-file: .python-version
+          python-version: "3.13.18"
 
       - name: Install uv
         run: |
@@ -302,7 +304,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version-file: .python-version
+          python-version: "3.13.18"
 
       - name: Install uv
         run: |

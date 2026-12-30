@@ -71,6 +71,8 @@ jobs:
     name: Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      UV_PYTHON: "3.13.18"
     strategy:
       fail-fast: false
       matrix:
