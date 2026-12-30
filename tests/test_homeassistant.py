@@ -834,7 +834,7 @@ class TestHomeAssistantConfigEntityIds:
             (f"{BATTERY}/full_charge_allow_grid", False, "on", True),
             (f"{BATTERY}/full_charge_allow_grid", True, "closed", False),
             ("pvforecast/planes/0/optimalangles", None, "home", True),
-            ("pvforecast/planes/0/optimalangles", None, "off", False),
+            ("pvforecast/planes/0/optimalangles/", None, "off", False),  # as get_nested_value()
             ("eosdash/plan/visible/costs", True, "off", False),
         ],
     )
