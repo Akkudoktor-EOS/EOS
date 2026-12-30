@@ -14,6 +14,7 @@ from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.pydantic import deep_merge
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.eos import app
 
 BATTERY: dict[str, Any] = {
@@ -396,6 +397,116 @@ def test_an_incomplete_item_of_a_list_is_refused(file: Path) -> None:
     assert "set the whole list" in answer.json()["detail"]
     assert client.get(path).json() == before
     assert client.put(path, json=inputs).status_code == 200
+
+
+def test_a_part_of_the_household_after_the_household_was_set(file: Path) -> None:
+    """Setting a part of the household keeps the fields the household was set with."""
+    config = get_config(init=True)
+    client = TestClient(app)
+    root = "/v1/config"
+    inputs = [
+        {"key": key, "branch": key, "role": role}
+        for key, role in {"g": "grid", "p": "pv", "p2": "pv"}.items()
+    ]
+    keys = {"grid_import_emr_keys": ["g"], "pv_production_emr_keys": ["p", "p2"]}
+    household = {"topology": "separate_ac", "inputs": inputs[:2]}
+    assert client.put(root, json={"measurement": keys}).status_code == 200
+    assert client.put(f"{root}/measurement/household", json=household).status_code == 200
+    path = f"{root}/measurement/household/inputs"
+    assert client.put(path, json=inputs).status_code == 200
+
+    answer = client.put(root, json={"prediction": {"hours": 42}})
+
+    assert answer.status_code == 200, answer.text
+    assert config.prediction.hours == 42
+    assert config.measurement.household is not None
+    assert config.measurement.household.topology == "separate_ac"
+    assert [item.key for item in config.measurement.household.inputs] == ["g", "p", "p2"]
+
+
+def test_a_part_of_the_household_in_a_whole_update(file: Path) -> None:
+    """``PUT /v1/config`` with a part of the household keeps its other fields, too."""
+    config = get_config(init=True)
+    keys = {"grid_import_emr_keys": ["g"], "pv_production_emr_keys": ["p", "p2"]}
+    inputs = [
+        {"key": key, "branch": key, "role": role}
+        for key, role in {"g": "grid", "p": "pv", "p2": "pv"}.items()
+    ]
+    config.merge_settings_from_dict({"measurement": keys})
+    path = "measurement/household"
+    config.set_nested_value(path, {"topology": "separate_ac", "inputs": inputs[:2]})
+    config.merge_settings_from_dict(nested(f"{path}/inputs", inputs))
+    before = config.get_nested_value(path)
+    assert before.topology == "separate_ac"
+    assert len(before.inputs) == 3
+
+    with pytest.raises(ValueError, match="do not match the selected AC topology"):
+        config.merge_settings_from_dict(nested(f"{path}/inputs", [{**inputs[1], "role": "site"}]))
+
+    config.merge_settings_from_dict({"prediction": {"hours": 42}})
+    assert config.get_nested_value(path) == before
+
+
+@pytest.mark.parametrize(
+    "path, whole, part, kept",
+    [
+        (
+            "thermal/zones/z/comfort",
+            {"min_temperature_c": 19, "target_temperature_c": 20, "max_temperature_c": 22},
+            ("max_temperature_c", 23),
+            ("min_temperature_c", 19),
+        ),
+        (
+            "thermal/tracking",
+            {"lease_seconds": 120, "max_increase_c": 0.4},
+            ("max_increase_c", 0.3),
+            ("lease_seconds", 120),
+        ),
+    ],
+)
+def test_a_part_of_another_plain_model_after_the_whole(
+    path: str, whole: dict[str, Any], part: tuple[str, Any], kept: tuple[str, Any], file: Path
+) -> None:
+    """The other settings that are no setting model keep their fields like the household."""
+    config = get_config(init=True)
+    config.set_nested_value(path, whole)
+    config.set_nested_value(f"{path}/{part[0]}", part[1])
+
+    config.merge_settings_from_dict({"prediction": {"hours": 42}})
+
+    assert config.get_nested_value(f"{path}/{part[0]}") == part[1]
+    assert config.get_nested_value(f"{path}/{kept[0]}") == kept[1]
+
+
+def test_another_kind_of_heat_distribution_replaces_the_former_one(file: Path) -> None:
+    """The settings of the former kind do not fit the new one."""
+    config = get_config(init=True)
+    config.merge_settings_from_dict(deepcopy(THERMAL))
+    path = "thermal/zones/living/distribution"
+    air = {
+        "kind": "air",
+        "air_capacity_j_per_k": 100000.0,
+        "air_temperature_bounds": {"min_temperature_c": 5.0, "max_temperature_c": 60.0},
+        "fan_levels": [{"level_id": "low", "conductance_w_per_k": 100.0}],
+        "default_fan_level_id": "low",
+    }
+    config.set_nested_value(path, air)
+    config.merge_settings_from_dict(nested(path, {"kind": "direct"}))
+    assert config.get_nested_value(path).kind == "direct"
+    # The parameters of the building have no kind, only other names
+    path = "thermal/zones/living/model_parameters"
+    parameters = config.get_nested_value(path).model_dump()
+    parameters["electric_gain_kelvin_per_kwh"] = parameters.pop("heat_gain_kelvin_per_kwh")
+    config.set_nested_value(path, parameters)
+    parameters["heat_gain_kelvin_per_kwh"] = parameters.pop("electric_gain_kelvin_per_kwh")
+    config.merge_settings_from_dict(nested(path, parameters))
+    assert config.get_nested_value(path).heat_gain_kelvin_per_kwh > 0
+
+
+def test_eosdash_shows_one_card_for_the_whole_household() -> None:
+    """Its fields depend on each other, so it can only be created or removed as a whole."""
+    details = create_config_details(ConfigEOS, {"measurement": {"household": None}})
+    assert [key for key in details if "household" in key] == ["measurement.household"]
 
 
 @pytest.mark.parametrize(
