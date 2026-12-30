@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.5.1
+
+### Fixes
+
+- **Adaptive PV forecast after startup.** Fill missing power values at the beginning of the current planning slot so an hourly plan can start without waiting for the next hour ([#2028](https://github.com/Akkudoktor-EOS/EOS/issues/2028)).
+- **Copy buttons in EOSdash after Back.** The copy buttons of the JSON values on the Config page copy
+  again after **Back** in the browser. Before, they were visible but did nothing
+  ([#2031](https://github.com/Akkudoktor-EOS/EOS/issues/2031)).
+
 ## 0.5.0
 
 ### Breaking changes
