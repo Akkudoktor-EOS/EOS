@@ -370,6 +370,28 @@ class TestMeasurement:
 
         assert response.status_code == 500
 
+    @pytest.mark.parametrize(
+        "args, kwargs, stored",
+        [
+            (({"load0_mr": 2.0},), {"load0_mr": float("inf")}, None),
+            (("load0_mr", 2.0), {"load0_mr": float("-inf")}, None),
+            (("load0_mr", np.float32("inf")), {}, None),
+            (({"load0_mr": float("inf")},), {"load0_mr": 2.0}, 2.0),
+        ],
+    )
+    async def test_update_value_checks_the_value_it_stores(
+        self, measurement_eos, args, kwargs, stored
+    ):
+        """An infinite value is refused in every form, but only if it would be stored."""
+        when = datetime(2030, 1, 1)
+        if stored is None:
+            with pytest.raises(ValueError, match="not a finite number"):
+                await measurement_eos.update_value(when, *args, **kwargs)
+        else:
+            await measurement_eos.update_value(when, *args, **kwargs)
+        record = await measurement_eos.get_by_datetime(when)
+        assert (record and record["load0_mr"]) == stored
+
     async def test_interval_count(self, measurement_eos):
         """Test interval count calculation."""
         start = to_datetime("2023-01-01T00:00:00")
