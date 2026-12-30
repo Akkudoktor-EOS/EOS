@@ -800,11 +800,48 @@ class TestHomeAssistantConfigEntityIds:
         mock_logger.warning.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_does_not_convert_on_state(self, config) -> None:
-        key = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
-        config.set_nested_value(f"{self.BATTERY}/min_charge_power_w", 1.0)  # not above the 1 W of "on"
-        await self._sync(config, {key: "sensor.value"}, {"sensor.value": "on"}, "kW")
-        assert config.get_nested_value(key) == 1
+    @pytest.mark.parametrize(
+        "key, before, state",
+        [
+            ("prediction/hours", 48, "on"),
+            ("general/latitude", 52.5, "off"),
+            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", 8000, "open"),
+            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", None, "home"),
+            (f"{BATTERY}/profile_adjustment/max_charge_power_w", 4000.0, "active"),
+            ("pvforecast/planes/0/peakpower", None, "idle"),
+            ("eosdash/plan/width/costs", 2, "detected"),
+            (f"{BATTERY}/charge_start_datetime", None, "on"),
+        ],
+    )
+    async def test_refuses_on_or_off_for_other_setting(
+        self, config, monkeypatch, key, before, state
+    ) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        config.set_nested_value(key, before)
+
+        await self._sync(config, {key: "switch.wrong"}, {"switch.wrong": state})
+
+        assert config.get_nested_value(key) == before
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args.args[0]
+        assert key in message and "switch.wrong" in message and f"'{state}'" in message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key, before, state, stored",
+        [
+            (f"{BATTERY}/full_charge_allow_grid", False, "on", True),
+            (f"{BATTERY}/full_charge_allow_grid", True, "closed", False),
+            ("pvforecast/planes/0/optimalangles", None, "home", True),
+            ("pvforecast/planes/0/optimalangles/", None, "off", False),  # as get_nested_value()
+            ("eosdash/plan/visible/costs", True, "off", False),
+        ],
+    )
+    async def test_applies_on_or_off(self, config, key, before, state, stored) -> None:
+        config.set_nested_value(key, before)
+        await self._sync(config, {key: "switch.value"}, {"switch.value": state})
+        assert config.get_nested_value(key) is stored
 
     @pytest.mark.asyncio
     async def test_keeps_value_and_warns_once_about_other_unit(self, config, monkeypatch) -> None:
@@ -834,14 +871,19 @@ class TestHomeAssistantConfigEntityIds:
         assert peak in messages[2] and "is in kW" in messages[2]
 
     @pytest.mark.asyncio
-    async def test_applies_zero(self, config) -> None:
-        """0 is a value, not a missing state."""
-        await self._sync(
-            config,
-            {"devices/batteries/battery1/min_soc_percentage": "sensor.min_soc"},
-            {"sensor.min_soc": "0"},
-        )
-        assert config.devices.batteries["battery1"].min_soc_percentage == 0
+    @pytest.mark.parametrize(
+        "key, state, stored",
+        [
+            (f"{BATTERY}/min_soc_percentage", "0", 0),
+            (f"{BATTERY}/min_soc_percentage", "1.0", 1),
+            ("general/latitude", "0.0", 0),
+            ("general/latitude", "1", 1),
+        ],
+    )
+    async def test_applies_zero_and_one(self, config, key, state, stored) -> None:
+        """0 is a value, not a missing state, and 0 and 1 are numbers, not on and off."""
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": state})
+        assert config.get_nested_value(key) == stored
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("state", ["unavailable", "unknown"])
