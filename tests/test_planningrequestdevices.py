@@ -435,6 +435,24 @@ class TestApplianceThatDoesNotFit:
             run_planning(task, changed_devices=["dryer"])
 
     @pytest.mark.asyncio
+    async def test_windows_without_a_cycle_index_are_reported(
+        self, config_eos: ConfigEOS, fake_measurement: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A window without a cycle index is ignored, so windows that carry none plan nothing."""
+        windows = {"windows": [{"start_time": "12:00", "duration": "5 hours"}]}
+        task = await resolve_task(
+            config_eos, self.devices(cycle_time_windows=windows), SOC_BATTERIES
+        )
+        assert task.appliance_ids == ("dishwasher",)
+        assert [(w.code, w.devices) for w in task.warnings] == [
+            ("appliance_not_planned", ["washer"])
+        ]
+        message = task.warnings[0].message
+        assert "none of its cycle time windows carries a cycle index" in message
+        assert message.endswith("See devices/home_appliances/washer/cycle_time_windows.")
+        assert "washer is left out" in caplog.text
+
+    @pytest.mark.asyncio
     async def test_runs_the_cycles_that_fit(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:

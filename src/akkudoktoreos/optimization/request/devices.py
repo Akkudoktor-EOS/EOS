@@ -964,6 +964,20 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         devices are planned.
         """
         grid = self.grid
+        name = device.device_id
+        # A window without a cycle index is ignored, so windows that carry none at all leave
+        # the appliance with zero cycles: it is never planned and nothing says why.
+        if device.cycle_time_windows is not None and device.effective_num_cycles == 0:
+            message = (
+                f"Home appliance {name} is left out of the plan: none of its cycle time "
+                "windows carries a cycle index. See "
+                f"devices/home_appliances/{name}/cycle_time_windows."
+            )
+            logger.error(message)
+            self.warnings.append(
+                PlanningWarning(code=APPLIANCE_NOT_PLANNED, message=message, devices=[name])
+            )
+            return None
         started = await self._run_started(device, grid.observation)
         starts, reports, finished = await self._run_starts(device, grid.observation)
         num_cycles = device.effective_num_cycles
@@ -993,7 +1007,6 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             return not planned.missing_runs and not daily_run_has_no_room(planned, grid.start)
 
         planned = plan()
-        name = device.device_id
         if invalid is not None:
             if count is not None:
                 used = f"{count} completed cycles are assumed"
