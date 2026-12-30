@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Callable, Optional, cast
+from typing import Any, Callable, Optional, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
@@ -15,6 +15,7 @@ from akkudoktoreos.adapter.homeassistant import (
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.core.ems import EnergyManagementStage
+from akkudoktoreos.measurement.measurement import MeasurementChannelSettings
 
 
 class TestHomeAssistantAddon:
@@ -417,6 +418,7 @@ class _HomeAssistantAdapterHarness:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
+    _warn_wrong_channel_unit = HomeAssistantAdapter._warn_wrong_channel_unit
     _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
@@ -434,18 +436,22 @@ class _HomeAssistantAdapterHarness:
         self.config = _NestedNamespace(
             adapter=SimpleNamespace(homeassistant=homeassistant),
             devices=SimpleNamespace(measurement_keys=list(registered_keys)),
+            measurement=SimpleNamespace(channels={}),
         )
         self.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.DATA_ACQUISITION,
             observation_datetime=object(),
         )
         self.ems_start_datetime = object()
-        self.measurement = SimpleNamespace(update_value=AsyncMock())
+        self.measurement = SimpleNamespace(
+            update_value=AsyncMock(), measurement_channel=Mock(side_effect=ValueError)
+        )
         self.get_entity_state = lambda _entity_id: "0.75"
         self.get_entity_state_and_unit: Callable[[str], tuple[str, Optional[str]]] = (
             lambda _entity_id: ("0.75", None)
         )
         self._legacy_device_measurement_key_warning_emitted = False
+        self._reported_measurement_units: set[tuple[str, str, str, str]] = set()
 
 
 class TestConvertToExpectedUnit:
@@ -700,6 +706,160 @@ class TestHomeAssistantMeasurementEntities:
             cast(HomeAssistantAdapter, adapter), "sensor.synthetic"
         )
         assert value == expected
+
+
+CHANNELS: dict[str, dict[str, Any]] = {
+    "W": {"quantity": "power", "unit": "W", "integration_method": "hold", "max_gap_seconds": 600},
+    "kW": {"quantity": "power", "unit": "kW", "integration_method": "hold", "max_gap_seconds": 600},
+    "Wh": {"quantity": "cumulative_energy", "unit": "Wh"},
+    "kWh": {"quantity": "cumulative_energy", "unit": "kWh"},
+    "degC": {"quantity": "temperature", "unit": "degC"},
+    "1": {"quantity": "presence", "unit": "1"},
+}
+
+
+class TestDeviceMeasurementUnit:
+    """A reading that is not stored in the unit of its measurement channel is reported once."""
+
+    @pytest.fixture(autouse=True)
+    def cec_databases(self):
+        """This adapter test needs no CEC reference-device data."""
+        yield None
+
+    @pytest.fixture
+    def warnings(self, monkeypatch) -> Mock:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        return mock_logger.warning
+
+    @pytest.fixture
+    def adapter(self, config_eos) -> HomeAssistantAdapter:
+        config_eos.merge_settings_from_dict(
+            {
+                "measurement": {"load_emr_keys": ["load0_emr"]},
+                "devices": {
+                    "heat_sources": {
+                        "pump": {
+                            "device_id": "pump",
+                            "kind": "heat_pump",
+                            "max_electric_power_w": 3000,
+                            "electric_power_measurement_key": "hp-power",
+                            "heat_pump": {
+                                "preset": "aira_12",
+                                "delivery_temperature_measurement_key": "hp-flow",
+                            },
+                        }
+                    }
+                },
+            }
+        )
+        adapter = HomeAssistantAdapter()
+        adapter._reported_measurement_units.clear()  # the adapter is a singleton
+        return adapter
+
+    def _read(self, adapter, key, channel_unit, state, unit) -> Optional[float]:
+        """Read an entity for a key, with a channel of its own unless ``channel_unit`` is None."""
+        channels = {}
+        if channel_unit is not None:
+            channels[key] = MeasurementChannelSettings(**CHANNELS[channel_unit])
+        adapter.config.measurement.channels = channels
+        with patch.object(
+            HomeAssistantAdapter, "get_entity_state_and_unit", return_value=(state, unit)
+        ):
+            return adapter._read_measurement_value(
+                "sensor.synthetic", adapter._expected_unit(key), key
+            )
+
+    @pytest.mark.parametrize(
+        "key, channel_unit, unit, choose_channel_unit",
+        [
+            ("heater-power", "W", "kW", True),
+            ("heater-energy", "kWh", "Wh", True),
+            # A channel cannot have these units
+            ("heater-power", "W", "MW", False),
+            ("room", "degC", "°F", False),
+            ("presence", "1", "%", False),
+            # The optimization reads the power of a heat source in W
+            ("hp-power", "W", "kW", False),
+            # A meter has to stay in kWh
+            ("load0_emr", "kWh", "Wh", False),
+        ],
+    )
+    def test_warns_once_about_the_unit_of_the_entity(
+        self, adapter, warnings, key, channel_unit, unit, choose_channel_unit
+    ) -> None:
+        for _run in range(2):
+            assert self._read(adapter, key, channel_unit, "1.2", unit) == 1.2
+        warnings.assert_called_once()
+        message = warnings.call_args.args[0]
+        assert "'sensor.synthetic'" in message
+        assert f"'{key}'" in message
+        assert f"'{unit}'" in message
+        assert ("set the unit of the channel" in message) is choose_channel_unit
+
+    @pytest.mark.parametrize(
+        "key, unit, expected", [("hp-power", "kW", "W"), ("hp-flow", "°F", "degC"), ("load0_emr", "Wh", "kWh")]
+    )
+    def test_warns_for_a_key_without_a_channel_of_its_own(
+        self, adapter, warnings, key, unit, expected
+    ) -> None:
+        """EOS knows the units of heat source sensors and meters from their settings."""
+        assert self._read(adapter, key, None, "1.2", unit) == 1.2
+        warnings.assert_called_once()
+        assert f"Convert the value to '{expected}'" in warnings.call_args.args[0]
+
+    @pytest.mark.parametrize("unit, stored", [("kW", 1200.0), ("W", 1.2), (None, 1.2)])
+    def test_warns_when_the_end_of_the_key_is_not_the_channel_unit(
+        self, adapter, warnings, unit, stored
+    ) -> None:
+        for _run in range(2):
+            assert self._read(adapter, "heater-power-w", "kW", "1.2", unit) == stored
+        warnings.assert_called_once()
+        assert "Set the channel to 'W'" in warnings.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        "key, channel_unit, unit",
+        [
+            ("heater-power", "W", "W"),
+            ("heater-power", "W", None),
+            ("room", "degC", "°C"),
+            ("presence", "1", "1"),
+            ("hp-power", "kW", "kW"),
+            # Converted to the unit of the end of the key
+            ("heater-power-w", "W", "kW"),
+            ("room-degc", "degC", "°F"),
+            ("battery1-soc-factor", "1", "%"),
+        ],
+    )
+    def test_no_warning(self, adapter, warnings, key, channel_unit, unit) -> None:
+        assert self._read(adapter, key, channel_unit, "1.2", unit) is not None
+        warnings.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "key, unit",
+        [
+            ("battery1-soc-factor", "%"),
+            ("hp-power", "W"),
+            ("hp-flow", "°C"),
+            ("load0_emr", "kWh"),
+            # EOS knows no unit for this key
+            ("washer.cycles_completed", "kW"),
+        ],
+    )
+    def test_no_warning_without_a_channel_of_its_own(self, adapter, warnings, key, unit) -> None:
+        assert self._read(adapter, key, None, "1.2", unit) is not None
+        warnings.assert_not_called()
+
+    def test_no_warning_without_a_value(self, adapter, warnings) -> None:
+        assert self._read(adapter, "heater-power", "W", "unavailable", "kW") is None
+        warnings.assert_not_called()
+
+    def test_warns_for_each_key_and_channel_unit(self, adapter, warnings) -> None:
+        """An entity can be mapped to several keys, and the channel can be corrected wrongly."""
+        self._read(adapter, "heater-power", "W", "1.2", "kW")
+        self._read(adapter, "other-power", "W", "1.2", "kW")
+        self._read(adapter, "heater-power", "Wh", "1.2", "kW")
+        assert warnings.call_count == 3
 
 
 class _ConfigEntityHarness:

@@ -385,6 +385,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
 
 class HomeAssistantAdapter(AdapterProvider):
     _legacy_device_measurement_key_warning_emitted: bool = PrivateAttr(default=False)
+    # (measurement key, entity ID, stored unit, channel unit) that were already reported.
+    _reported_measurement_units: set[tuple[str, str, str, str]] = PrivateAttr(default_factory=set)
     # Solution keys a solution contained since the start of EOS, or that were warned about
     _known_solution_keys: set[str] = PrivateAttr(default_factory=set)
     # (monotonic expiry, entity IDs) of the last request for the entity IDs.
@@ -753,8 +755,76 @@ class HomeAssistantAdapter(AdapterProvider):
             return "W"
         return None
 
+    def _warn_wrong_channel_unit(
+        self,
+        measurement_key: str,
+        entity_id: str,
+        unit: Optional[str],
+        expected_unit: Optional[str],
+    ) -> None:
+        """Warn once when a device measurement is not stored in the unit of its channel.
+
+        A key with a unit suffix is stored in the unit of the suffix, any other key as read. EOS
+        reads the value in the unit of the measurement channel, so a stored value of another
+        scale is wrong (e.g. kW on a channel in W). A unit of the same scale (``°C`` for
+        ``degC``) is fine.
+
+        Args:
+            measurement_key: The key the reading is stored under.
+            entity_id: The Home Assistant entity ID that was read.
+            unit: The ``unit_of_measurement`` of the entity, ``None`` if it has none.
+            expected_unit: The unit the reading was converted to, ``None`` if it was not.
+        """
+        stored_unit = expected_unit or unit
+        if not stored_unit:
+            return
+        try:
+            channel = self.measurement.measurement_channel(measurement_key)
+        except ValueError:
+            return  # EOS defines no unit for this key
+        if stored_unit == channel.unit:
+            return
+        try:
+            channel_unit = "factor" if channel.unit == "1" else channel.unit
+            if convert_to_expected_unit(1.0, stored_unit, channel_unit) == 1.0:
+                return
+        except ValueError:
+            pass  # Another quantity or an unknown unit
+        report = (measurement_key, entity_id, stored_unit, channel.unit)
+        if report in self._reported_measurement_units:
+            return
+        self._reported_measurement_units.add(report)
+        if expected_unit:
+            logger.warning(
+                f"The reading of entity '{entity_id}' is stored in '{stored_unit}', because this "
+                f"is the unit of the end of the measurement key '{measurement_key}', but the "
+                f"measurement channel of the key is in '{channel.unit}': the value will be "
+                f"wrong. Set the channel to '{stored_unit}', or use a key with another end."
+            )
+            return
+        advice = f"Convert the value to '{channel.unit}' in Home Assistant"
+        # Only W/kW and Wh/kWh can be chosen. A meter of the *_emr_keys has to stay in kWh, and
+        # the optimization reads the power of a heat source in W.
+        if (
+            {stored_unit, channel.unit} in ({"W", "kW"}, {"Wh", "kWh"})
+            and measurement_key not in self.config.devices.measurement_keys
+            and not any(
+                measurement_key in (getattr(self.config.measurement, keys_name) or [])
+                for _entity_ids, keys_name in self._meter_groups()
+            )
+        ):
+            advice += f", or set the unit of the channel to '{stored_unit}'"
+        logger.warning(
+            f"Entity '{entity_id}' has the unit '{stored_unit}', but the measurement key "
+            f"'{measurement_key}' is in '{channel.unit}': the value is stored unconverted and "
+            f"will be wrong. {advice}."
+        )
+
     def _read_measurement_value(
-        self, entity_id: str, expected_unit: Optional[str] = None
+        self,
+        entity_id: str,
+        expected_unit: Optional[str] = None,
+        measurement_key: Optional[str] = None,
     ) -> Optional[float]:
         """Read the state of an entity as a numeric measurement value.
 
@@ -765,6 +835,8 @@ class HomeAssistantAdapter(AdapterProvider):
             entity_id: The Home Assistant entity ID to read.
             expected_unit: The unit EOS stores (see :func:`convert_to_expected_unit`). The
                 reading is converted from the unit of the entity. ``None``: no conversion.
+            measurement_key: The key the reading is stored under, to warn once if the value is
+                not in the unit of its measurement channel. ``None``: no check.
 
         Returns:
             The measurement value, or ``None`` when the entity has no state, or is
@@ -783,12 +855,14 @@ class HomeAssistantAdapter(AdapterProvider):
             return None
         if isinstance(value, (bool, str)):
             raise ValueError(f"State '{state}' of entity '{entity_id}' is not a number.")
-        if expected_unit is None:
-            return value
-        try:
-            return convert_to_expected_unit(value, unit, expected_unit)
-        except ValueError as e:
-            raise ValueError(f"Entity '{entity_id}': {e}") from e
+        if expected_unit is not None:
+            try:
+                value = convert_to_expected_unit(value, unit, expected_unit)
+            except ValueError as e:
+                raise ValueError(f"Entity '{entity_id}': {e}") from e
+        if measurement_key:
+            self._warn_wrong_channel_unit(measurement_key, entity_id, unit, expected_unit)
+        return value
 
     @override
     async def _update_data(self) -> None:
@@ -869,6 +943,7 @@ class HomeAssistantAdapter(AdapterProvider):
                             self._read_measurement_value,
                             entity_id,
                             self._expected_unit(measurement_key),
+                            measurement_key,
                         )
                         if measurement_value is not None:
                             await self.measurement.update_value(
