@@ -98,6 +98,12 @@ ARM_ANSWER = """() => {
 }"""
 ANSWERED = "() => window.eosdashAnswered === true"
 CLIPBOARD = "() => navigator.clipboard.readText()"
+# The scripts of the page highlight the JSON values that show, and give each a copy button with a
+# text. A slow browser does that after the network is idle. A value that is highlighted without a
+# button counts as ready, so that a test can find the missing button.
+HIGHLIGHTED = """() => document.readyState === 'complete'
+    && [...document.querySelectorAll('pre code:not(.nohighlight):not([data-highlighted])')]
+        .every(block => !block.checkVisibility())"""
 
 
 class DashPage:
@@ -142,7 +148,8 @@ class DashPage:
         return self.page.inner_html(PAGE_CONTENT_SELECTOR)
 
     def page_text(self) -> str:
-        """Return the text of the page content area."""
+        """Return the text of the page content area, with the texts of the copy buttons."""
+        self.page.wait_for_function(HIGHLIGHTED)
         return self.page.inner_text(PAGE_CONTENT_SELECTOR)
 
     def address(self) -> str:
@@ -554,7 +561,10 @@ class TestEOSdashInBrowser:
         assert dash.errors == []
 
     def test_config_highlights_a_value_when_its_section_opens(self, dash: DashPage) -> None:
-        """A closed section costs no highlighting. An open one highlights what it shows."""
+        """A closed section costs no highlighting. An open one highlights what it shows.
+
+        The case needs about 2 seconds, because it loads the Config page twice.
+        """
         assert dash.open_tab("/eosdash/configuration") == 200
         # The section of the last change comes back open
         closed = "#config-sections > details:not([open])"
@@ -576,6 +586,7 @@ class TestEOSdashInBrowser:
             if (document.readyState === 'interactive') document.dispatchEvent(new Event('toggle'))
         })""")
         dash.page.reload(wait_until="networkidle")
+        dash.page.wait_for_function(HIGHLIGHTED)
         highlighted = dash.page.locator("#config-sections pre:has(code[data-highlighted])")
         assert highlighted.count() > 0
         assert highlighted.locator(".hljs-copy-button").count() == highlighted.count()
