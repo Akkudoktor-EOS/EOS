@@ -502,14 +502,16 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         if unit.capacity_wh <= 0.0:
             return [0.0] * slots
         slot_h = self.grid.interval_seconds / 3600.0
-        # The self-discharge at the start SoC, the highest that matters while it is only held.
-        rate = 1.0 - (1.0 - unit.self_discharge_per_day) ** (slot_h / 24.0)
-        loss = (
-            unit.standby_power_w * slot_h / unit.capacity_wh * 100.0 + unit.initial_soc_pct * rate
-        )
-        losses = [loss] * slots
+
+        def loss(hours: float) -> float:
+            # The self-discharge at the start SoC, the highest that matters while it is only held.
+            rate = 1.0 - (1.0 - unit.self_discharge_per_day) ** (hours / 24.0)
+            standby_wh = unit.standby_power_w * hours
+            return standby_wh / unit.capacity_wh * 100.0 + unit.initial_soc_pct * rate
+
+        losses = [loss(slot_h)] * slots
         if losses:
-            losses[0] *= self.grid.first_slot_fraction
+            losses[0] = loss(slot_h * self.grid.first_slot_fraction)
         return losses
 
     def _reserve(

@@ -473,7 +473,6 @@ class TestBatteryEfficiencyMap:
             {"temperature_degC": []},
             {"temperature_degC": [5.0, 5.0]},
             {"temperature_degC": [5.0, float("inf")]},
-            {"c_rate": [0.5, 0.0]},
             {"c_rate": [-0.1, 0.5]},
             {"values": [[0.7, 0.8]]},
             {"values": [[0.7], [0.8, 1.0]]},

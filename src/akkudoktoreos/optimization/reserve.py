@@ -293,11 +293,12 @@ def reserve_targets(
         in_window: Window flag per slot from the current slot on, see ``reserve_window_mask``.
         start_soc_percent: State of charge at the start of the current slot [%].
         import_price_per_wh: Import price per slot from the current slot on [EUR/Wh]. Used only
-            when the run starts inside a window below the reserve, to refill it at the cheapest
-            price; None (or too short) keeps the start SoC for that window.
+            when the run starts inside a window, to refill the reserve at the cheapest price;
+            None (or too short) keeps the start SoC for that window.
         round_trip_efficiency: Charging times discharging efficiency of the battery, (0, 1].
         passive_loss_percent: Standby and self-discharge of each slot in percent points of the
-            capacity, None for none. Slots that only hold the start SoC may lose this much.
+            capacity, None for none. In the window the run starts in, the start SoC may fall by
+            them until a cheaper slot refills the reserve or the window ends.
 
     Returns:
         The targets. The SoC at the start of the current slot is measured, so it is never
@@ -312,41 +313,48 @@ def reserve_targets(
             raise ValueError("reserve_percent needs one value per slot")
     floor = [percent[slot] if inside else 0.0 for slot, inside in enumerate(in_window)]
 
+    window_end = 0  # end of the window the run starts in
+    while window_end < slots and in_window[window_end]:
+        window_end += 1
+    # Refill at the cheapest price: a later slot of this window needs the reserve again if an
+    # earlier slot of the window was cheaper by more than the round-trip losses.
+    refill = [False] * slots
+    prices = list(import_price_per_wh) if import_price_per_wh is not None else []
+    efficiency = round_trip_efficiency if 0.0 < round_trip_efficiency <= 1.0 else 1.0
+    if len(prices) >= window_end:
+        cheapest = float("inf")
+        for slot in range(window_end):
+            price = float(prices[slot])
+            if not math.isfinite(price):
+                continue
+            refill[slot] = slot > 0 and cheapest / efficiency < price
+            cheapest = min(cheapest, price)
+
     # Started inside a window below the reserve: hold the start SoC, refill where it pays.
     relaxed = 0
-    if slots and in_window[0] and start_soc_percent < percent[0]:
-        while relaxed < slots and in_window[relaxed]:
-            relaxed += 1
-        held = max(start_soc_percent, 0.0)
-        floor[:relaxed] = [min(held, percent[slot]) for slot in range(relaxed)]
-        # Refill at the cheapest price: a later slot of this window needs the reserve again if an
-        # earlier slot of the window was cheaper by more than the round-trip losses.
-        prices = list(import_price_per_wh) if import_price_per_wh is not None else []
-        efficiency = round_trip_efficiency if 0.0 < round_trip_efficiency <= 1.0 else 1.0
-        if len(prices) >= relaxed:
-            cheapest = float("inf")
-            for slot in range(relaxed):
-                price = float(prices[slot])
-                if not math.isfinite(price):
-                    continue
-                if slot > 0 and cheapest / efficiency < price:
-                    floor[slot] = percent[slot]
-                cheapest = min(cheapest, price)
+    held = max(start_soc_percent, 0.0)
+    if window_end and start_soc_percent < percent[0]:
+        relaxed = window_end
+        for slot in range(relaxed):
+            if not refill[slot]:
+                floor[slot] = min(held, percent[slot])
 
     # A boundary is required when a window slot starts or ends there: the reserve has to be
     # there when the window opens and still when it closes.
-    # Passive losses take a held start SoC below itself; that is no reason to buy energy.
     needed = list(floor)  # at the end of each slot
     needed_at_start = list(floor)
-    if passive_loss_percent is not None:
+    # Passive losses take the start SoC below the reserve; that is no reason to buy energy at
+    # the price of the running window. The loss is made up in a cheaper slot of the window or
+    # after it. A window without either keeps its SoC, or the reserve would drain day by day.
+    if passive_loss_percent is not None and (window_end < slots or any(refill)):
         lost = 0.0
-        for slot in range(relaxed):
-            held_only = floor[slot] < percent[slot]
-            if held_only:
-                needed_at_start[slot] = max(floor[slot] - lost, 0.0)
+        for slot in range(window_end):
+            holds = not refill[slot] and floor[slot] <= held
+            if holds:
+                needed_at_start[slot] = min(floor[slot], max(held - lost, 0.0))
             lost += passive_loss_percent[slot]
-            if held_only:
-                needed[slot] = max(floor[slot] - lost, 0.0)
+            if holds:
+                needed[slot] = min(floor[slot], max(held - lost, 0.0))
     required = [0.0] * (slots + 1)
     for boundary in range(1, slots + 1):
         value = needed[boundary - 1] if in_window[boundary - 1] else 0.0

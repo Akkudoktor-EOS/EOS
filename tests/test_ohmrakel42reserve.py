@@ -1682,3 +1682,68 @@ def test_held_start_soc_may_fall_by_the_passive_losses() -> None:
     )
     assert targets.floor_percent == (15.0, 15.0, 0.0)
     assert targets.required_percent == (0.0, 14.0, 13.0, 0.0)
+
+
+def test_start_at_the_reserve_may_fall_by_the_passive_losses() -> None:
+    """The first run of a window that starts at the reserve plans like the ones after it."""
+    losses = [1.0] * 4
+    window = [True, True, True, False]
+    targets = reserve_targets(40.0, window, start_soc_percent=40.5, passive_loss_percent=losses)
+    assert targets.floor_percent == (40.0, 40.0, 40.0, 0.0)
+    assert targets.required_percent == (0.0, 39.5, 38.5, 37.5, 0.0)
+    # A cheaper slot of the window makes up the loss for the expensive ones after it.
+    refilled = reserve_targets(
+        40.0,
+        window,
+        start_soc_percent=40.0,
+        import_price_per_wh=[3e-4, 2e-4, 4e-4, 2e-4],
+        round_trip_efficiency=0.9,
+        passive_loss_percent=losses,
+    )
+    assert refilled.required_percent == (0.0, 39.0, 40.0, 40.0, 0.0)
+    # Later windows are still ahead: their reserve is charged in time.
+    later = reserve_targets(
+        [40.0, 60.0, 0.0, 40.0],
+        [True, True, False, True],
+        start_soc_percent=40.0,
+        passive_loss_percent=losses,
+    )
+    assert later.required_percent == (0.0, 60.0, 60.0, 40.0, 40.0)
+
+
+@pytest.mark.parametrize(("start", "kept"), [(40.0, 40.0), (15.0, 15.0)])
+def test_a_reserve_without_an_end_does_not_drain(start: float, kept: float) -> None:
+    """Without a cheaper slot in or after the window nothing would ever make up the loss."""
+    targets = reserve_targets(
+        40.0,
+        [True] * 3,
+        start_soc_percent=start,
+        import_price_per_wh=[3e-4] * 3,
+        passive_loss_percent=[1.0] * 3,
+    )
+    assert targets.required_percent == (0.0, kept, kept, kept)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("soc", [15.0, 40.0])
+@pytest.mark.parametrize("losses", [(50.0, 0.0), (0.0, 0.5)])
+async def test_passive_losses_are_not_bought_at_the_window_price(
+    config_eos: ConfigEOS, fake_measurement: Any, soc: float, losses: tuple[float, float]
+) -> None:
+    """The run starts inside the first slot of the window, at or below the reserve."""
+    store = get_profile_store()
+    profile = store.load(BatteryProfileSettings, "generic-lfp")
+    standby, self_discharge = losses
+    update = {"standby_power_w": standby, "self_discharge_per_day": self_discharge}
+    store.save("lossy", profile.model_copy(update=update))
+    prices = [0.000250 if (hour % 24 < 6 or hour % 24 >= 22) else 0.000400 for hour in range(48)]
+    _, outcome = await _plan(
+        config_eos,
+        soc=soc,
+        start=f"{DAY}T18:30:00+01:00",
+        prices=prices,
+        battery={"reserve_soc_percentage": 40, "battery_profile": "lossy"},
+    )
+    assert outcome.plan.battery_grid_charge[0, :4].sum() == 0.0
+    assert outcome.solution.objective["reserve_penalty_eur"] == pytest.approx(0.0, abs=1e-9)
+    assert _soc(outcome)[12] >= 40.0 - 1e-6
