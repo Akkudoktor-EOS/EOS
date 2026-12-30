@@ -97,11 +97,6 @@ ARM_ANSWER = """() => {
         'htmx:afterOnLoad', () => { window.eosdashAnswered = true }, { once: true })
 }"""
 ANSWERED = "() => window.eosdashAnswered === true"
-# A script highlights the JSON values that show some time after a page load or a swap, and gives
-# each a copy button with a text. The values in closed sections stay as they are.
-HIGHLIGHTED = """() => document.readyState === 'complete'
-    && [...document.querySelectorAll('pre code:not(.nohighlight):not([data-highlighted])')]
-        .every(block => !block.checkVisibility())"""
 
 
 class DashPage:
@@ -146,8 +141,7 @@ class DashPage:
         return self.page.inner_html(PAGE_CONTENT_SELECTOR)
 
     def page_text(self) -> str:
-        """Return the text of the page content area, with the texts of the copy buttons."""
-        self.page.wait_for_function(HIGHLIGHTED)
+        """Return the text of the page content area."""
         return self.page.inner_text(PAGE_CONTENT_SELECTOR)
 
     def address(self) -> str:
@@ -571,6 +565,19 @@ class TestEOSdashInBrowser:
         # The value is in the summary of its card, which is closed
         section.wait_for_selector("summary .hljs-copy-button", state="attached")
         assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
+
+        # The section of the last change comes back open. The browser reports that at any time of
+        # the page load, here right before MonsterUI is ready. The buttons must not be missing.
+        dash.page.evaluate("""() => fetch('/eosdash/configuration', { method: 'PUT',
+            body: new URLSearchParams(
+                { action: 'update', key: 'pvforecast.provider', value: 'null' }) })""")
+        dash.page.add_init_script("""document.addEventListener('readystatechange', () => {
+            if (document.readyState === 'interactive') document.dispatchEvent(new Event('toggle'))
+        })""")
+        dash.page.reload(wait_until="networkidle")
+        highlighted = dash.page.locator("#config-sections pre:has(code[data-highlighted])")
+        assert highlighted.count() > 0
+        assert highlighted.locator(".hljs-copy-button").count() == highlighted.count()
         assert dash.errors == []
 
     def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:

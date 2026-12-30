@@ -247,10 +247,13 @@ hdrs = (
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
     # only the blocks that show, and the others when their section is opened. The summary of a
-    # closed section shows, too. MonsterUI's script is a module and runs after this one.
+    # closed section shows, too. MonsterUI's script is a module and runs after this one. It adds the
+    # copy buttons and then calls highlightAll(). A section that comes back open sends its event
+    # before that. A block highlighted then would never get its button.
     Script("""
     (function () {
         if (!window.hljs) return;
+        let ready = false;
         function isHidden(block) {
             let section = block.closest('details:not([open])');
             while (section) {
@@ -261,10 +264,11 @@ hdrs = (
             return false;
         }
         function highlightShown() {
+            if (!ready) return;
             document.querySelectorAll('pre code:not(.nohighlight):not([data-highlighted])')
                 .forEach(block => { if (!isHidden(block)) hljs.highlightElement(block); });
         }
-        hljs.highlightAll = highlightShown;
+        hljs.highlightAll = () => { ready = true; highlightShown(); };
         // The event does not bubble
         document.addEventListener('toggle', highlightShown, true);
     })();
