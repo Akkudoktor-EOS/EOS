@@ -913,7 +913,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         that every power limit of the profile adjustment lowers the profile
         limit (a higher one has no effect), whether the default power limit
         for a generic profile without own power limits lowers the profile
-        power, and whether a minimum charging power above the highest charge
+        power (only for charging of an electric vehicle, EOS never discharges
+        it), and whether a minimum charging power above the highest charge
         level leaves none to plan with.
 
         Returns:
@@ -940,6 +941,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 f"({reference.temperature_degC} degC / {reference.soc_factor * 100.0} % SoC)."
             ], []
         warnings: list[str] = []
+        is_vehicle = self._fallback_profile == VEHICLE_DEFAULT_PROFILE  # see as_vehicle()
         for name, limit_w, profile_cap_w, default_w, peak_w in (
             (
                 "max_charge_power_w",
@@ -967,12 +969,13 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 and profile.nominal_capacity_wh is None
                 and profile_cap_w is None
                 and peak_w > default_w
+                and not (is_vehicle and name == "max_discharge_power_w")
             ):
                 warnings.append(
                     f"Battery '{self.device_id}': 'profile_adjustment.{name}' is not set; "
                     f"generic battery profile '{self.battery_profile}' allows {peak_w} W, "
                     f"but EOS limits it to the default {default_w} W. "
-                    f"Set 'profile_adjustment.{name}' to use more power."
+                    f"Set 'profile_adjustment.{name}' to the power of your installation."
                 )
         # Power and tolerance as in to_storage_params(), which drops the levels below the minimum.
         power_w = self._storage_power_parameters(reference, profile)["max_charge_power_w"]

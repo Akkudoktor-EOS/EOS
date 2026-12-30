@@ -2302,7 +2302,15 @@ class TestDeviceSettings:
                     "small": {"profile_adjustment": {"nominal_capacity_wh": 4000}},
                 },
                 "electric_vehicles": {
-                    "car": {"profile_adjustment": {"nominal_capacity_wh": 60000}}
+                    "car": {"profile_adjustment": {"nominal_capacity_wh": 60000}},
+                    # This profile allows discharging, but EOS never discharges a vehicle.
+                    "lfp-car": {
+                        "battery_profile": "generic-lfp",
+                        "profile_adjustment": {
+                            "nominal_capacity_wh": 60000,
+                            "max_charge_power_w": 11000,
+                        },
+                    },
                 },
             }
         )
@@ -2310,7 +2318,9 @@ class TestDeviceSettings:
         assert errors == []
         assert len(warnings) == 3
         assert any(
-            "Battery 'large'" in w and "profile_adjustment.max_charge_power_w" in w
+            "Battery 'large'" in w
+            and "profile_adjustment.max_charge_power_w" in w
+            and "allows 20000.0 W" in w
             for w in warnings
         )
         assert any(

@@ -182,8 +182,9 @@ If a battery cannot be resolved, e.g. its profile does not exist or a generic pr
 capacity in the adjustment, its read-only fields are empty (`null`) and EOS logs an error naming
 the battery whenever the configuration is set up or changed. A power limit in the adjustment above
 the profile limit has no effect and is logged as a warning. If the 5000 W default of a generic
-profile lowers the power of a battery or electric vehicle, EOS logs a warning naming the device
-and the `profile_adjustment` setting to set.
+profile lowers the power of a battery or the charge power of an electric vehicle, EOS logs a
+warning naming the device and the `profile_adjustment` setting. Set it to the power of your
+installation, also if that is 5000 W.
 
 The parameter preparation of OHMRAKEL42 succeeds for such a configuration error, except for an
 empty SoC range of a battery and some ranges of a vehicle (see below). It resolves whatever the
