@@ -385,8 +385,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
 
 class HomeAssistantAdapter(AdapterProvider):
     _legacy_device_measurement_key_warning_emitted: bool = PrivateAttr(default=False)
-    # (entity_id, unit) of unconverted device measurements whose unit was already reported.
-    _reported_measurement_units: set[tuple[str, str]] = PrivateAttr(default_factory=set)
+    # (measurement key, entity ID, stored unit, channel unit) that were already reported.
+    _reported_measurement_units: set[tuple[str, str, str, str]] = PrivateAttr(default_factory=set)
     # Solution keys a solution contained since the start of EOS, or that were warned about
     _known_solution_keys: set[str] = PrivateAttr(default_factory=set)
     # (monotonic expiry, entity IDs) of the last request for the entity IDs.
@@ -755,37 +755,69 @@ class HomeAssistantAdapter(AdapterProvider):
             return "W"
         return None
 
-    def _warn_unconverted_channel_unit(
-        self, entity_id: str, unit: Optional[str], channel_unit: str
+    def _warn_wrong_channel_unit(
+        self,
+        measurement_key: str,
+        entity_id: str,
+        unit: Optional[str],
+        expected_unit: Optional[str],
     ) -> None:
-        """Warn once when an unconverted reading would be stored in the wrong unit.
+        """Warn once when a device measurement is not stored in the unit of its channel.
 
-        A device measurement without a unit suffix is stored as read. If the entity reports a
-        unit whose scale differs from the channel unit, the stored value is wrong (e.g. kW on a
-        channel in W). A unit of the same scale (``°C`` for ``degC``) or no unit is fine.
+        A key with a unit suffix is stored in the unit of the suffix, any other key as read. EOS
+        reads the value in the unit of the measurement channel, so a stored value of another
+        scale is wrong (e.g. kW on a channel in W). A unit of the same scale (``°C`` for
+        ``degC``) is fine.
 
         Args:
+            measurement_key: The key the reading is stored under.
             entity_id: The Home Assistant entity ID that was read.
             unit: The ``unit_of_measurement`` of the entity, ``None`` if it has none.
-            channel_unit: The unit of the measurement channel (``measurement.channels``).
+            expected_unit: The unit the reading was converted to, ``None`` if it was not.
         """
-        if not unit or (entity_id, unit) in self._reported_measurement_units:
+        stored_unit = expected_unit or unit
+        if not stored_unit:
             return
-        expected = "factor" if channel_unit == "1" else channel_unit
         try:
-            # The same unit string is the same scale, even if the tables do not spell it.
-            same_scale = (
-                unit == channel_unit or convert_to_expected_unit(1.0, unit, expected) == 1.0
-            )
+            channel = self.measurement.measurement_channel(measurement_key)
         except ValueError:
-            same_scale = False
-        if same_scale:
+            return  # EOS defines no unit for this key
+        if stored_unit == channel.unit:
             return
-        self._reported_measurement_units.add((entity_id, unit))
+        try:
+            channel_unit = "factor" if channel.unit == "1" else channel.unit
+            if convert_to_expected_unit(1.0, stored_unit, channel_unit) == 1.0:
+                return
+        except ValueError:
+            pass  # Another quantity or an unknown unit
+        report = (measurement_key, entity_id, stored_unit, channel.unit)
+        if report in self._reported_measurement_units:
+            return
+        self._reported_measurement_units.add(report)
+        if expected_unit:
+            logger.warning(
+                f"The reading of entity '{entity_id}' is stored in '{stored_unit}', because this "
+                f"is the unit of the end of the measurement key '{measurement_key}', but the "
+                f"measurement channel of the key is in '{channel.unit}': the value will be "
+                f"wrong. Set the channel to '{stored_unit}', or use a key with another end."
+            )
+            return
+        advice = f"Convert the value to '{channel.unit}' in Home Assistant"
+        # Only W/kW and Wh/kWh can be chosen. A meter of the *_emr_keys has to stay in kWh, and
+        # the optimization reads the power of a heat source in W.
+        if (
+            {stored_unit, channel.unit} in ({"W", "kW"}, {"Wh", "kWh"})
+            and measurement_key not in self.config.devices.measurement_keys
+            and not any(
+                measurement_key in (getattr(self.config.measurement, keys_name) or [])
+                for _entity_ids, keys_name in self._meter_groups()
+            )
+        ):
+            advice += f", or set the unit of the channel to '{stored_unit}'"
         logger.warning(
-            f"Entity '{entity_id}' reports the unit '{unit}', but its measurement channel is in "
-            f"'{channel_unit}': the reading is stored unconverted and will be wrong. Make the "
-            f"entity report '{channel_unit}', or set the channel unit to match."
+            f"Entity '{entity_id}' has the unit '{stored_unit}', but the measurement key "
+            f"'{measurement_key}' is in '{channel.unit}': the value is stored unconverted and "
+            f"will be wrong. {advice}."
         )
 
     def _read_measurement_value(
@@ -803,9 +835,8 @@ class HomeAssistantAdapter(AdapterProvider):
             entity_id: The Home Assistant entity ID to read.
             expected_unit: The unit EOS stores (see :func:`convert_to_expected_unit`). The
                 reading is converted from the unit of the entity. ``None``: no conversion.
-            measurement_key: The key the reading is stored under. When ``expected_unit`` is
-                ``None``, its measurement channel unit is used to warn once if the unconverted
-                reading would be in the wrong unit.
+            measurement_key: The key the reading is stored under, to warn once if the value is
+                not in the unit of its measurement channel. ``None``: no check.
 
         Returns:
             The measurement value, or ``None`` when the entity has no state, or is
@@ -824,16 +855,14 @@ class HomeAssistantAdapter(AdapterProvider):
             return None
         if isinstance(value, (bool, str)):
             raise ValueError(f"State '{state}' of entity '{entity_id}' is not a number.")
-        if expected_unit is None:
-            if measurement_key:
-                channel = self.config.measurement.channels.get(measurement_key)
-                if channel is not None:
-                    self._warn_unconverted_channel_unit(entity_id, unit, channel.unit)
-            return value
-        try:
-            return convert_to_expected_unit(value, unit, expected_unit)
-        except ValueError as e:
-            raise ValueError(f"Entity '{entity_id}': {e}") from e
+        if expected_unit is not None:
+            try:
+                value = convert_to_expected_unit(value, unit, expected_unit)
+            except ValueError as e:
+                raise ValueError(f"Entity '{entity_id}': {e}") from e
+        if measurement_key:
+            self._warn_wrong_channel_unit(measurement_key, entity_id, unit, expected_unit)
+        return value
 
     @override
     async def _update_data(self) -> None:

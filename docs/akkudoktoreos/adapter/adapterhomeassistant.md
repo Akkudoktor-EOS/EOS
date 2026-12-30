@@ -220,12 +220,21 @@ optimisation results.
 
 A reading is converted from the unit of the entity only for keys that end in `-w` (to W),
 `-degc` (to degC) or `-soc-factor` (to a 0–1 factor). For every other key the reading is stored
-**unchanged**, so the entity must already report the unit of its measurement channel
-(`measurement.channels.<key>.unit`, e.g. W or Wh). If the entity reports a unit whose scale differs
-from the channel unit (such as kW on a channel in W), EOS stores the value unconverted and logs one
-warning: convert the value in Home Assistant, or set the channel unit to match. An entity that
-reports no unit is taken to be in the channel unit already and is stored without a warning, so make
-sure such an entity reports its values in the channel unit.
+**unchanged**, so the entity must already report the unit in which EOS reads the key:
+
+* the unit of its measurement channel (`measurement.channels.<key>.unit`), if there is one;
+* otherwise W for the powers of heat sources, degC for the temperatures of heat sources and thermal
+  zones, and kWh for the meters in `measurement.*_emr_keys`.
+
+If the entity reports another unit (such as kW on a channel in W), EOS stores the value unconverted
+and logs one warning: convert the value in Home Assistant, or set the unit of the channel to match if
+the channel supports it (W or kW for power, Wh or kWh for energy). Keep heat sources in W and the meters
+in kWh. EOS also warns if the end of the
+key and the channel differ, e.g. a key that ends in `-w` with a channel in kW: the value is stored in W,
+so set the channel to W or use a key with another end.
+
+An entity that reports no unit is taken to be in the right unit already. EOS cannot check its values,
+so make sure that they are in the unit above, or in the unit of the end of the key.
 
 ### 3.3 Energy meter entity IDs
 
