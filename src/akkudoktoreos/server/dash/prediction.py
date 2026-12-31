@@ -38,6 +38,9 @@ from akkudoktoreos.server.dash.translation import LANGUAGE
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime
 
+# bar width for 15 minutes bars (time given in millseconds)
+BAR_WIDTH_15MIN = 1000 * 60 * 15
+
 
 def _next_day(day: DateTime) -> DateTime:
     """Start of the next local day, also if the clock skips midnight."""
@@ -278,6 +281,64 @@ def _interval_controls(
     )
 
 
+def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool) -> FT:
+    source = ColumnDataSource(predictions)
+    provider = config["pvforecast"]["provider"]
+
+    plot = create_figure(
+        x_axis_type="datetime",
+        title=tr("PV Power Prediction ({provider})", provider=provider),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Power [W]"),
+        sizing_mode="stretch_width",
+        height=400,
+    )
+    plot.vbar(
+        x="date_time",
+        top="pvforecast_ac_power",
+        source=source,
+        width=BAR_WIDTH_15MIN * 0.8,
+        legend_label=tr("AC Power"),
+        color="lightblue",
+    )
+    plot.toolbar.autohide = True
+    bokey_apply_theme_to_plot(plot, dark)
+
+    return Bokeh(plot)
+
+
+def ElectricityPriceForecast(
+    predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool
+) -> FT:
+    source = ColumnDataSource(predictions)
+    provider = config["elecprice"]["provider"]
+
+    plot = create_figure(
+        x_axis_type="datetime",
+        y_range=Range1d(
+            predictions["elecprice_marketprice_kwh"].min() - 0.1,
+            predictions["elecprice_marketprice_kwh"].max() + 0.1,
+        ),
+        title=tr("Electricity Price Prediction ({provider})", provider=provider),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Price [Amt./kWh]"),
+        sizing_mode="stretch_width",
+        height=400,
+    )
+    plot.vbar(
+        x="date_time",
+        top="elecprice_marketprice_kwh",
+        source=source,
+        width=BAR_WIDTH_15MIN * 0.8,
+        legend_label=tr("Market Price"),
+        color="lightblue",
+    )
+    plot.toolbar.autohide = True
+    bokey_apply_theme_to_plot(plot, dark)
+
+    return Bokeh(plot)
+
+
 def WeatherTempAirHumidityForecast(
     predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool
 ) -> FT:
@@ -414,7 +475,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
 
 
 def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> FT:
-    """Show today and tomorrow in the location's time zone."""
+    """Show today, tomorrow or the entire forecast in the location's time zone."""
     server = f"http://{eos_host}:{eos_port}"
     dark = bool(data and data.get("dark") == "true")
     try:
@@ -431,30 +492,40 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
         )
 
     today = to_datetime(overview["today"] / 1000, in_timezone=overview["timezone"])
+    entire, details = _details(server, dark)
     choices = []
     panels = []
-    for offset, (title, day) in enumerate(
-        ((tr("Today"), today), (tr("Tomorrow"), _next_day(today)))
+    for index, (title, day) in enumerate(
+        (
+            (tr("Today"), today),
+            (tr("Tomorrow"), _next_day(today)),
+            (tr("Entire forecast"), None),
+        )
     ):
-        date_label = to_datetime(day, as_string="DD.MM.", in_timezone=overview["timezone"])
+        if day:
+            title += to_datetime(day, as_string=" DD.MM.", in_timezone=overview["timezone"])
         choices.append(
             FormLabel(
                 Input(
                     type="radio",
                     name="prediction-day",
-                    value=str(offset),
-                    checked=offset == 0,
+                    value=str(index),
+                    checked=index == 0,
                     # The browser would restore the selection, but not the day that shows.
                     autocomplete="off",
                     cls="sr-only",
                     onchange="document.querySelectorAll('[data-forecast-day]').forEach(p => p.hidden = p.dataset.forecastDay !== this.value)",
                 ),
-                TextSpan(f"{title} {date_label}", cls="uk-btn uk-btn-default"),
+                TextSpan(title, cls="uk-btn uk-btn-default"),
                 cls="cursor-pointer",
             )
         )
         panels.append(
-            Div(_day(overview, day, dark), data_forecast_day=str(offset), hidden=offset == 1)
+            Div(
+                _day(overview, day, dark) if day else entire,
+                data_forecast_day=str(index),
+                hidden=index != 0,
+            )
         )
     return Div(
         Div(
@@ -463,26 +534,27 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
             .prediction-days input:focus-visible + span {outline:2px solid #16a34a;outline-offset:2px}
             .prediction-days span {padding:0 0.5rem;min-height:44px}
             """),
-            Div(*choices, cls="prediction-days inline-flex"),
+            Div(*choices, cls="prediction-days inline-flex flex-wrap"),
             P(overview["timezone"], cls="text-sm"),
             cls="flex flex-wrap items-center gap-x-4 mb-2",
         ),
         *panels,
         Details(
             Summary(tr("Weather and forecast details"), cls="cursor-pointer font-semibold py-3"),
-            _details(server, dark),
+            details,
         ),
         cls="min-w-0",
     )
 
 
-def _details(server: str, dark: bool) -> FT:
+def _details(server: str, dark: bool) -> tuple[FT, FT]:
+    """Charts of the entire forecast, and the providers with the weather."""
     try:
         result = requests.get(f"{server}/v1/config", timeout=10)
         result.raise_for_status()
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
-        return P(
+        error = P(
             tr(
                 "Can not retrieve configuration from {server}: {err}, {detail}",
                 server=server,
@@ -491,10 +563,12 @@ def _details(server: str, dark: bool) -> FT:
             ),
             cls="text-center",
         )
+        return error, error
     except requests.exceptions.RequestException as err:
-        return Error(
+        error = Error(
             tr("Can not retrieve configuration from {value0}: {value1}", value0=server, value1=err)
         )
+        return error, error
     config = result.json()
 
     providers = [
@@ -506,11 +580,14 @@ def _details(server: str, dark: bool) -> FT:
         )
         if (provider := config.get(key, {}).get("provider"))
     ]
-    return Div(*providers, _detail_charts(server, config, dark))
+    entire, weather = _detail_charts(server, config, dark)
+    return entire, Div(*providers, weather)
 
 
-def _detail_charts(server: str, config: dict, dark: bool) -> FT:
+def _detail_charts(server: str, config: dict, dark: bool) -> tuple[FT, FT]:
     prediction_requests = [
+        ("pvforecast_ac_power", "first", "ffill"),
+        ("elecprice_marketprice_kwh", "first", "ffill"),
         ("weather_relative_humidity", "mean", "linear"),
         ("weather_temp_air", "mean", "linear"),
         ("weather_ghi", "mean", "linear"),
@@ -530,10 +607,6 @@ def _detail_charts(server: str, config: dict, dark: bool) -> FT:
 
         for options in prediction_requests:
             key = options[0]
-            if key == "loadforecast_power_w" and not available_keys.intersection(
-                {"loadakkudoktor_std_power_w", "loadakkudoktor_mean_power_w"}
-            ):
-                continue
             if key not in available_keys:
                 continue
             resample_method = options[1]
@@ -563,7 +636,7 @@ def _detail_charts(server: str, config: dict, dark: bool) -> FT:
 
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
-        return Error(
+        error = Error(
             tr(
                 "Can not retrieve predictions from {server}: {err}, {detail}",
                 server=server,
@@ -571,13 +644,16 @@ def _detail_charts(server: str, config: dict, dark: bool) -> FT:
                 detail=detail,
             )
         )
+        return error, error
     except Exception as err:
-        return Error(
+        error = Error(
             tr("Can not retrieve predictions from {server}: {err}", server=server, err=err)
         )
+        return error, error
 
+    message = P(tr("No prediction data available."), cls="text-center")
     if not series_list:
-        return P(tr("No prediction data available."), cls="text-center")
+        return message, message
 
     predictions = pd.concat(series_list, axis=1).reset_index()
     predictions = predictions.rename(columns={"index": "date_time"})
@@ -586,15 +662,25 @@ def _detail_charts(server: str, config: dict, dark: bool) -> FT:
     date_time_tz = predictions["date_time"].dt.tz
     predictions["date_time"] = pd.to_datetime(predictions["date_time"]).dt.tz_localize(None)
 
-    plots = []
-    for forecast, required_keys in (
-        (WeatherTempAirHumidityForecast, {"weather_temp_air", "weather_relative_humidity"}),
-        (WeatherIrradianceForecast, {"weather_ghi", "weather_dni", "weather_dhi"}),
-        (LoadForecast, {"loadforecast_power_w"}),
-    ):
-        if required_keys.issubset(predictions.columns):
-            plots.append(forecast(predictions, config, date_time_tz, dark))
-
-    if not plots:
-        return P(tr("No prediction data available."), cls="text-center")
-    return Grid(*plots, cols_max=2)
+    entire, weather = (
+        [
+            forecast(predictions, config, date_time_tz, dark)
+            for forecast, required_keys in charts
+            if required_keys.issubset(predictions.columns)
+        ]
+        for charts in (
+            (
+                (PVForecast, {"pvforecast_ac_power"}),
+                (ElectricityPriceForecast, {"elecprice_marketprice_kwh"}),
+                (LoadForecast, {"loadforecast_power_w"}),
+            ),
+            (
+                (WeatherTempAirHumidityForecast, {"weather_temp_air", "weather_relative_humidity"}),
+                (WeatherIrradianceForecast, {"weather_ghi", "weather_dni", "weather_dhi"}),
+            ),
+        )
+    )
+    return (
+        Grid(*entire, cols_max=2) if entire else message,
+        Grid(*weather, cols_max=2) if weather else message,
+    )

@@ -1,5 +1,5 @@
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pandas as pd
 import pytest
@@ -11,6 +11,8 @@ from akkudoktoreos.server.dash import prediction
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 PREDICTION_KEYS = [
+    "pvforecast_ac_power",
+    "elecprice_marketprice_kwh",
     "weather_relative_humidity",
     "weather_temp_air",
     "weather_ghi",
@@ -48,9 +50,11 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
     monkeypatch.setattr(prediction.requests, "get", get)
     plots = []
     for name in (
+        "PVForecast",
+        "ElectricityPriceForecast",
+        "LoadForecast",
         "WeatherTempAirHumidityForecast",
         "WeatherIrradianceForecast",
-        "LoadForecast",
     ):
         plot = Mock(return_value=name)
         monkeypatch.setattr(prediction, name, plot)
@@ -66,7 +70,7 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
             **{key: values for key in keys},
         }
     )
-    assert len(keys) == 8
+    assert len(keys) == 10
     for plot in plots:
         plot.assert_called_once()
         actual, actual_config, timezone, actual_dark = plot.call_args.args
@@ -74,7 +78,8 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
         assert actual_config == config
         assert str(timezone) == "Europe/Berlin"
         assert actual_dark is dark
-    grid.assert_called_once_with(*(plot.return_value for plot in plots), cols_max=2)
+    names = [plot.return_value for plot in plots]
+    assert grid.call_args_list == [call(*names[:3], cols_max=2), call(*names[3:], cols_max=2)]
 
 
 class TestAvailablePredictionSeries:
@@ -137,7 +142,7 @@ class TestAvailablePredictionSeries:
         monkeypatch.setattr(prediction, "Error", self.error)
         monkeypatch.setattr(prediction, "P", self.message)
 
-    def test_loadimport_only_needs_weather_details(self) -> None:
+    def test_loadimport_preserves_all_five_charts_without_optional_statistics(self) -> None:
         details = to_xml(prediction._details("http://localhost:8503", False))
         assert "prediction grid" in details
         assert (
@@ -145,9 +150,8 @@ class TestAvailablePredictionSeries:
             and "LoadImport" in details
             and "ElecPriceImport" in details
         )
-        assert self.requested == PREDICTION_KEYS[:-3]
-        plots = self.grid.call_args.args
-        assert len(plots) == 2
+        assert self.requested == PREDICTION_KEYS[:-2]
+        assert [len(grid.args) for grid in self.grid.call_args_list] == [3, 2]
         self.error.assert_not_called()
 
     @pytest.mark.parametrize("provider", ["LoadAkkudoktor", "LoadAkkudoktorAdjusted"])
@@ -155,7 +159,7 @@ class TestAvailablePredictionSeries:
         self.config["load"]["provider"] = provider
         self.available = PREDICTION_KEYS
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
-        load = self.grid.call_args.args[-1]
+        load = self.grid.call_args_list[0].args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == [
             "loadforecast_power_w",
             "loadakkudoktor_mean_power_w",
@@ -172,7 +176,7 @@ class TestAvailablePredictionSeries:
     def test_optional_statistics_can_be_available_independently(self, optional_key):
         self.available = [*PREDICTION_KEYS[:-2], optional_key]
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
-        load = self.grid.call_args.args[-1]
+        load = self.grid.call_args_list[0].args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == [
             "loadforecast_power_w",
             optional_key,
@@ -187,9 +191,9 @@ class TestAvailablePredictionSeries:
         }
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         assert self.requested == PREDICTION_KEYS
-        plots = self.grid.call_args.args
-        assert len(plots) == 2
-        assert "stddev" not in plots[-1].extra_y_ranges
+        entire, weather = (grid.args for grid in self.grid.call_args_list)
+        assert len(entire) == 3 and len(weather) == 1
+        assert "stddev" not in entire[-1].extra_y_ranges
         self.error.assert_not_called()
 
     @pytest.mark.parametrize("status", [400, 500])
@@ -231,12 +235,48 @@ class TestAvailablePredictionSeries:
         self.available = PREDICTION_KEYS
         self.null_keys = set(PREDICTION_KEYS[-2:])
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
-        load = self.grid.call_args.args[-1]
+        load = self.grid.call_args_list[0].args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == ["loadforecast_power_w"]
         assert "stddev" not in load.extra_y_ranges
 
 
 class TestPrediction:
+    def test_the_entire_forecast_can_be_shown(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """People choose the prediction hours on purpose, so no day of them may be missing."""
+        start = to_datetime("2026-05-01", in_timezone="Europe/Berlin")
+        times = [start.add(hours=hour) for hour in range(10 * 24)]
+        answers: dict[str, Any] = {
+            "overview": {
+                "timezone": "Europe/Berlin",
+                "today": start.int_timestamp * 1000,
+                "generated_at": start.int_timestamp * 1000,
+            },
+            "config": {key: {"provider": key} for key in ("pvforecast", "load", "elecprice")},
+            "keys": ["pvforecast_ac_power", "loadforecast_power_w", "elecprice_marketprice_kwh"],
+            "series": {
+                "data": {str(time): 1.0 for time in times},
+                "dtype": "float64",
+                "tz": "Europe/Berlin",
+            },
+        }
+        monkeypatch.setattr(
+            prediction.requests,
+            "get",
+            lambda url, **kwargs: Mock(status_code=200, json=lambda: answers[url.split("/")[-1]]),
+        )
+        draw = Mock(side_effect=lambda plot: plot.title.text)
+        monkeypatch.setattr(prediction, "Bokeh", draw)
+        page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")
+
+        assert page.select(".prediction-days label")[2].text.strip() == "Entire forecast"
+        entire = page.select_one("[data-forecast-day='2']")
+        assert entire is not None and entire.has_attr("hidden")
+        assert draw.call_count == 3
+        for chart in (drawn.args[0] for drawn in draw.call_args_list):
+            assert chart.title.text in entire.text
+            shown = chart.renderers[0].data_source.data["date_time"]
+            assert len(shown) == 240 and pd.Timestamp(shown[-1]) == pd.Timestamp("2026-05-10T23:00")
+
     @pytest.mark.parametrize("missing", [False, True])
     def test_mixed_intervals_within_a_day(
         self, monkeypatch: pytest.MonkeyPatch, missing: bool
@@ -403,7 +443,7 @@ class TestPrediction:
 
         monkeypatch.setattr(prediction.requests, "get", get)
         page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")
-        today, tomorrow = page.select("[data-forecast-day]")
+        today, tomorrow, _ = page.select("[data-forecast-day]")
         assert f"Incomplete ({tomorrow_count}/96)" in tomorrow.text
         assert tomorrow.select("[data-reading]")[-1].text == "No data"
         assert [item.text for item in today.select("[data-reading]")] == [
