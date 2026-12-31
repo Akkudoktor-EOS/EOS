@@ -241,9 +241,9 @@ class TestAvailablePredictionSeries:
 
 
 class TestPrediction:
-    @pytest.mark.parametrize("overview_status", [200, 500])
+    @pytest.mark.parametrize("overview_status", [200, 500, None])
     def test_the_entire_forecast_can_be_shown(
-        self, monkeypatch: pytest.MonkeyPatch, overview_status: int
+        self, monkeypatch: pytest.MonkeyPatch, overview_status: int | None
     ) -> None:
         """People choose the prediction hours on purpose, so no day of them may be missing."""
         start = to_datetime("2026-05-01", in_timezone="Europe/Berlin")
@@ -265,6 +265,8 @@ class TestPrediction:
 
         def get(url: str, **kwargs: object) -> Mock | requests.Response:
             if url.endswith("/overview") and overview_status != 200:
+                if overview_status is None:
+                    raise requests.ConnectionError("Connection reset by peer")
                 failed = requests.Response()
                 failed.status_code = overview_status
                 return failed
@@ -409,6 +411,19 @@ class TestPrediction:
         page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")
         for panel, count in zip(page.select("[data-forecast-day]"), hours):
             assert f"{count}.00 kWh" in panel.text and "partial" not in panel.text
+
+    def test_coverage_on_a_day_with_a_half_hour_clock_change(self) -> None:
+        zone = "Australia/Lord_Howe"
+        day = to_datetime("2026-10-04", in_timezone=zone)
+        start = day.int_timestamp * 1000
+        overview = {
+            "timezone": zone,
+            "today": start,
+            "generated_at": start,
+            "price": {"price": [[start + i * 3_600_000, 10] for i in range(23)]},
+        }
+        panel = BeautifulSoup(to_xml(prediction._day(overview, day, False)), "html.parser")
+        assert "Incomplete (23/23.5 h)" in panel.text
 
     def test_hours_across_midnight_are_cut(self) -> None:
         """In Kathmandu, a full hour of UTC starts 45 minutes after a local hour."""

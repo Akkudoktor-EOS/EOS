@@ -125,7 +125,10 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
                 status += f" ({len(times)}/{(end - start) // widths[0]})"
             elif gaps:
                 hours = format_decimal(sum(widths) / 3_600_000, "#,##0.##", locale=LANGUAGE.get())
-                status += f" ({hours}/{(end - start) // 3_600_000} h)"
+                day_hours = format_decimal(
+                    (end - start) / 3_600_000, "#,##0.##", locale=LANGUAGE.get()
+                )
+                status += f" ({hours}/{day_hours} h)"
         headings.append(
             Div(
                 Strong(f"{title} [{unit}]"),
@@ -490,10 +493,11 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
         error = Error(
             tr("Can not retrieve predictions from {server}: {err}", server=server, err=err)
         )
-        if isinstance(err, requests.ConnectionError):
+        # A reset can affect just the overview. Avoid repeating the error if EOS is offline.
+        entire, details = _details(server, dark)
+        if entire is details:
             return error
-        # Only the overview failed: the entire forecast does not need it.
-        return Div(error, *_details(server, dark), cls="space-y-4")
+        return Div(error, entire, details, cls="space-y-4")
 
     today = to_datetime(overview["today"] / 1000, in_timezone=overview["timezone"])
     entire, details = _details(server, dark)

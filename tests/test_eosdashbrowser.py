@@ -784,7 +784,10 @@ class TestEOSdashInBrowser:
         assert dash.errors == []
 
     def test_prediction_shows_the_selected_day_after_back(self, dash: DashPage) -> None:
-        """The browser does not select **Tomorrow** again while the page shows today."""
+        """The browser does not select **Tomorrow** again while the page shows today.
+
+        Loading two pages and going back takes about two seconds in Chrome.
+        """
         address = f"{dash.base_url}/eosdash/prediction"
         dash.page.goto(address, wait_until="networkidle")
         tomorrow = dash.page.locator("input[name=prediction-day][value='1']")
