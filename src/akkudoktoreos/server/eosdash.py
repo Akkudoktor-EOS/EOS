@@ -902,15 +902,15 @@ def get_eosdash_prediction(request: Request, data: dict) -> Union[str, Dashboard
 
 
 @app.get("/eosdash/prediction/details")
-def get_eosdash_prediction_details(request: Request, data: dict) -> str:
-    """Serve the details of the Prediction page, which it loads when a person opens them.
+def get_eosdash_prediction_details(request: Request, data: dict) -> tuple[Div, Div]:
+    """Serve the details of the Prediction page, which it loads when a person needs them.
 
     Args:
         request (Request): The incoming FastHTML request.
         data (dict): Optional query data. The route gives the page only the dark mode.
 
     Returns:
-        PredictionDetails: The charts of the weather and of the load statistics.
+        PredictionDetails: The charts of the weather and of the entire forecast.
     """
     return PredictionDetails(*eos_server(), display_parameters(data, "dark"))
 

@@ -175,7 +175,7 @@
   "partial": "Teilwert",
   "No data": "Keine Daten",
   "Loading …": "Wird geladen …",
-  "Could not load the details. Close and open this section to try again.": "Die Details konnten nicht geladen werden. Zum erneuten Versuch den Abschnitt schließen und öffnen.",
+  "Could not load the forecast. Select or open it again to retry.": "Die Prognose konnte nicht geladen werden. Zum erneuten Versuch noch einmal auswählen oder öffnen.",
   "Weather and forecast details": "Wetter, Einstrahlung und Prognosedetails",
   "No prediction data available.": "Keine Prognosedaten verfügbar.",
   "Power [W]": "Leistung [W]",

@@ -1,2 +1,2 @@
-**Prediction page opens faster.** EOSdash loads the weather and load details only when they are
-opened, so today's and tomorrow's forecasts show without waiting for them.
+**Prediction page opens faster.** EOSdash loads the entire forecast and the weather details only
+when they are selected or opened, so today's and tomorrow's forecasts show without waiting for them.

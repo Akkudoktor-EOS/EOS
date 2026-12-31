@@ -531,14 +531,16 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
         error = Error(
             tr("Can not retrieve predictions from {server}: {err}", server=server, err=err)
         )
-        # A reset can affect just the overview. Avoid repeating the error if EOS is offline.
-        entire, details = _details(server, dark)
-        if entire is details:
-            return error
-        return Div(error, entire, details, cls="space-y-4")
+        if isinstance(err, requests.ConnectionError):
+            # A reset can affect just the overview. Avoid repeating the error if EOS is offline.
+            entire, details = _details(server, dark)
+            if entire is details:
+                return error
+            return Div(error, entire, details, cls="space-y-4")
+        # Only the overview failed: the entire forecast does not need it.
+        return Div(error, _entire_forecast(), _details_section(dark, now=True), cls="space-y-4")
 
     today = to_datetime(overview["today"] / 1000, in_timezone=overview["timezone"])
-    entire, _ = _details(server, dark)
     choices = []
     panels = []
     for index, (title, day) in enumerate(
@@ -568,7 +570,7 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
         )
         panels.append(
             Div(
-                _day(overview, day, dark) if day else entire,
+                _day(overview, day, dark) if day else _entire_forecast(),
                 data_forecast_day=str(index),
                 hidden=index != 0,
             )
@@ -592,34 +594,54 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
     )
 
 
-def _details_section(dark: bool) -> FT:
-    """Create the closed section that loads the details when a person opens it.
+def _entire_forecast(*charts: FT, **kwargs: str) -> FT:
+    """Create the place of the entire forecast, which gets its charts with the details."""
+    return Div(*charts, id="prediction-entire", cls="prediction-details", **kwargs)
 
-    The details take longer than the rest of the page: many requests and further charts. After a
-    failure the section loads them again at the next opening, until it has a chart.
+
+def _details_section(dark: bool, now: bool = False) -> FT:
+    """Create the closed section that loads the details and the entire forecast.
+
+    They take longer than the rest of the page: many requests and further charts. One request
+    loads both when a person opens the section or chooses the entire forecast. After a failure the
+    next opening or choice loads them again, until there is a chart.
+
+    Args:
+        dark: Use the colors of the dark mode.
+        now: Load without waiting for a person.
     """
-    show_text = "document.getElementById('prediction-details').textContent = this.dataset."
+    show_text = "document.querySelectorAll('.prediction-details').forEach(e => e.textContent = "
+    missing = "!document.querySelector('.prediction-details [data-root-id]')"
+    triggers = [
+        f"toggle[this.open && {missing}]",
+        # A click also comes from the keyboard and from a second choice after a failure
+        f"click[{missing}] from:[name='prediction-day'][value='2']",
+    ]
+    if now:
+        triggers.append(f"load[{missing}]")
     return Details(
         Summary(tr("Weather and forecast details"), cls="cursor-pointer font-semibold py-3"),
-        Div(id="prediction-details"),
+        Div(id="prediction-weather", cls="prediction-details"),
         data_loading=tr("Loading …"),
-        data_failed=tr("Could not load the details. Close and open this section to try again."),
+        data_failed=tr("Could not load the forecast. Select or open it again to retry."),
         hx_get=request_url_for("/eosdash/prediction/details"),
-        hx_trigger="toggle[this.open && !this.querySelector('[data-root-id]')]",
+        hx_trigger=", ".join(triggers),
         hx_sync="this:drop",
-        hx_target="#prediction-details",
+        hx_target="#prediction-weather",
         hx_swap="innerHTML",
         hx_vals=json.dumps({"dark": str(dark).lower()}),
         **{
-            "hx-on::before-request": f"{show_text}loading",
-            "hx-on::response-error": f"{show_text}failed",
-            "hx-on::send-error": f"{show_text}failed",
+            "hx-on::before-request": f"{show_text}this.dataset.loading)",
+            "hx-on::response-error": f"{show_text}this.dataset.failed)",
+            "hx-on::send-error": f"{show_text}this.dataset.failed)",
         },
     )
 
 
-def PredictionDetails(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> FT:
-    """Show the charts of the weather and of the load statistics.
+def PredictionDetails(
+    eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None
+) -> tuple[FT, FT]:
+    """Show the charts of the weather and of the entire forecast.
 
     Args:
         eos_host: Host of the EOS server.
@@ -627,9 +649,12 @@ def PredictionDetails(eos_host: str, eos_port: Union[str, int], data: Optional[d
         data: Display parameters, ``dark`` is "true" for the dark mode.
 
     Returns:
-        The charts, or a message if there is nothing to show.
+        The weather, and the entire forecast that htmx puts into its own place. Each one is a
+        message if there is nothing to show.
     """
-    return _details(f"http://{eos_host}:{eos_port}", bool(data and data.get("dark") == "true"))[1]
+    dark = bool(data and data.get("dark") == "true")
+    entire, weather = _details(f"http://{eos_host}:{eos_port}", dark)
+    return weather, _entire_forecast(entire, hx_swap_oob="innerHTML")
 
 
 def _details(server: str, dark: bool) -> tuple[FT, FT]:
