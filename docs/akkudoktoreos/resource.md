@@ -151,17 +151,19 @@ sets how the battery is operated:
 }
 ```
 
-EOS resolves every effective parameter from exactly two sources, the profile and the profile
-adjustment, evaluated at the operating point (battery temperature and SoC). There are no built-in
-fallback values:
+EOS resolves every effective parameter from the profile and the profile adjustment, evaluated at
+the operating point (battery temperature and SoC):
 
 - **Capacity**: `profile_adjustment/nominal_capacity_wh`, else the nominal capacity of the
   profile. A generic profile such as `generic-lfp` describes its limits as C-rates and has no
   capacity of its own, so the adjustment has to provide it.
 - **Power limits**: the profile limit maps give the maximum charge and discharge rate per
-  temperature and SoC. The power limits of the adjustment can only lower them. At temperatures
-  outside the hard cutoffs of the profile charging or discharging is inhibited. If only charging is
-  inhibited, e.g. in frost, OHMRAKEL42 still plans the discharge with its own limits.
+  temperature and SoC. The power limits of the adjustment can only lower them. If neither the
+  adjustment nor a generic profile (such as `generic-lfp` or `generic-ev`) sets a power limit,
+  EOS caps that direction at 5000 W by default so a large battery or electric vehicle is not
+  planned with more power than the installation can deliver. At temperatures outside the hard
+  cutoffs of the profile charging or discharging is inhibited. If only charging is inhibited, e.g.
+  in frost, OHMRAKEL42 still plans the discharge with its own limits.
 - **Efficiencies**: the profile efficiency curves at the charge and discharge power.
 
 OHMRAKEL42 evaluates the profile at the measured battery temperature, or at 25 °C if
@@ -179,7 +181,10 @@ The resolved values are shown as read-only fields of the device configuration
 If a battery cannot be resolved, e.g. its profile does not exist or a generic profile lacks the
 capacity in the adjustment, its read-only fields are empty (`null`) and EOS logs an error naming
 the battery whenever the configuration is set up or changed. A power limit in the adjustment above
-the profile limit has no effect and is logged as a warning.
+the profile limit has no effect and is logged as a warning. If the 5000 W default of a generic
+profile lowers the power of a battery or the charge power of an electric vehicle, EOS logs a
+warning naming the device and the `profile_adjustment` setting. Set it to the power of your
+installation, also if that is 5000 W, but not above the limit of the profile.
 
 The parameter preparation of OHMRAKEL42 succeeds for such a configuration error, except for an
 empty SoC range of a battery and some ranges of a vehicle (see below). It resolves whatever the
@@ -352,6 +357,8 @@ For symmetric (or unknown) power distribution:
 }
 ```
 
+(using-one-known-efficiency)=
+
 ## Using one known efficiency
 
 The packaged `generic-lfp`, `generic-ev` and `generic-hybrid` profiles set
@@ -519,8 +526,12 @@ Home appliance to run once, unconstrained, within the optimization horizon:
 Home appliance to run within a time window of 5 hours starting at 8:00. Each window's `value`
 field carries the 0-based cycle index it applies to -- here there is only one cycle (index `0`),
 so `num_cycles` does not need to be set explicitly; it is derived from the distinct cycle indices
-found in `cycle_time_windows`. See
-[ime Window Sequence Configuration](configimewindow-page) for more information.
+found in `cycle_time_windows`. A window without a `value` is ignored, with a warning in the log. If
+no window has one, no run is planned (a run in progress is kept), and the solution has the warning
+`appliance_not_planned` or, with a run in progress, `appliance_cycles_reduced`. The log has the same
+text. The response of `POST /v1/optimize` has no warnings, so it is only in the log there. The
+windows in `time_windows` apply to all cycles and need no `value`. See
+[Time Window Sequence Configuration](#configtimewindow-page) for more information.
 
 ```json
 {

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
-import math
 import os
 import re
 import time
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional, override
 
 import requests
 from loguru import logger
@@ -18,6 +18,7 @@ from akkudoktoreos.adapter.adapterabc import AdapterProvider
 from akkudoktoreos.adapter.dispatch import (
     active_instruction_states,
     active_solution_values,
+    clean_value,
 )
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.ems import EnergyManagementStage
@@ -113,7 +114,7 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
         json_schema_extra={
             "description": (
                 "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys "
-                "of the solution are published (except 'date_time')."
+                "of the solution are published (except 'date_time'). An empty list publishes none."
             ),
             "examples": [["costs_amt", "grid_consumption_energy_wh"]],
         },
@@ -123,7 +124,7 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
         json_schema_extra={
             "description": (
                 "Device (resource) IDs whose instructions are published. If unset, the "
-                "instructions of all devices are published."
+                "instructions of all devices are published. An empty list publishes none."
             ),
             "examples": [["battery1", "ev11"]],
         },
@@ -214,15 +215,6 @@ def resolve_broker(settings: MQTTAdapterCommonSettings) -> dict[str, Any]:
     }
 
 
-def _clean(value: Any) -> Any:
-    """Numpy scalar -> python; NaN/inf -> None (invalid JSON / meaningless state)."""
-    if hasattr(value, "item"):
-        value = value.item()
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
-
-
 # Discovery fields by EOS solution key suffix (see optimization.py): unit and state
 # class give Home Assistant history graphs and long-term statistics.
 _SUFFIX_FIELDS: dict[str, dict[str, Any]] = {
@@ -254,6 +246,13 @@ def discovery_node_id(base_topic: str) -> str:
         replaced by ``_``, as Home Assistant accepts in discovery topics.
     """
     return re.sub(r"[^a-zA-Z0-9_-]", "_", base_topic)
+
+
+class SentMessage(NamedTuple):
+    """A message handed to paho, which delivers it in the background."""
+
+    client: mqtt.Client
+    info: mqtt.MQTTMessageInfo
 
 
 class MQTTPublisher:
@@ -290,8 +289,22 @@ class MQTTPublisher:
             self._client.loop_stop()
             self._client = None
 
-    def _pub(self, client: mqtt.Client, topic: str, payload: str) -> None:
-        client.publish(topic, payload, qos=1, retain=True)
+    def _pub(self, client: mqtt.Client, topic: str, payload: str) -> mqtt.MQTTMessageInfo:
+        return client.publish(topic, payload, qos=1, retain=True)
+
+    def delivered(self, message: SentMessage) -> Optional[bool]:
+        """Whether the broker got a message.
+
+        Args:
+            message: Message returned by ``publish_entity``, also of a former publisher.
+
+        Returns:
+            True if the broker confirmed it, None if it is still queued, False if it is lost
+            because its connection was closed or the broker refused the login.
+        """
+        if message.info.is_published():
+            return True
+        return None if message.client is self._client and not self._refused else False
 
     def _on_connect(
         self,
@@ -359,7 +372,7 @@ class MQTTPublisher:
         state: Any,
         attributes: Optional[dict[str, Any]] = None,
         discovery: Optional[dict[str, Any]] = None,
-    ) -> None:
+    ) -> Optional[SentMessage]:
         """Publish an entity with Home Assistant discovery.
 
         Sends the discovery configuration (if enabled), then the state and the
@@ -374,7 +387,12 @@ class MQTTPublisher:
                 which Home Assistant shows as unknown.
             attributes: Entity attributes.
             discovery: Further fields of the discovery configuration, e.g. a device class.
+
+        Returns:
+            The message with the state, or None if it was not sent, e.g. while the broker is
+            unreachable. The broker may still not get it, see ``delivered``.
         """
+        sent: Optional[SentMessage] = None
         try:
             if self._refused:  # re-resolve broker: supervisor credentials may have changed
                 self._refused = False
@@ -383,7 +401,7 @@ class MQTTPublisher:
                     refused_client.loop_stop()
             if self._client is None:
                 if time.monotonic() < self._retry_after:
-                    return
+                    return None
                 try:
                     self._connect()
                 except Exception:
@@ -393,7 +411,7 @@ class MQTTPublisher:
                     raise
             client = self._client
             if client is None or self._offline:  # None only for mypy: set by _connect
-                return
+                return None
             base = f"{self.settings.base_topic}/{object_id}"
             # every run: the retained config may have been cleared, e.g. to remove the entity
             if self.settings.homeassistant_discovery:
@@ -422,23 +440,39 @@ class MQTTPublisher:
                     f"{self.settings.discovery_prefix}/sensor/{self._node_id}/{object_id}/config",
                     json.dumps(config),
                 )
-            state = _clean(state)
-            self._pub(client, f"{base}/state", "None" if state is None else str(state))
-            attrs = {k: _clean(v) for k, v in (attributes or {}).items()}
+            from paho.mqtt.enums import MQTTErrorCode
+
+            state = clean_value(state)
+            info = self._pub(client, f"{base}/state", "None" if state is None else str(state))
+            # paho keeps the message and sends it once connected, but its is_published() raises
+            # for a message that was queued without a connection, even after the delivery.
+            info.rc = MQTTErrorCode.MQTT_ERR_SUCCESS
+            sent = SentMessage(client, info)
+            attrs = {k: clean_value(v) for k, v in (attributes or {}).items()}
             self._pub(client, f"{base}/attributes", json.dumps(attrs, default=str, allow_nan=False))
         except Exception as ex:
             logger.error(f"MQTT publish of {object_id} failed: {ex}")
+        return sent
 
 
 class MQTTAdapter(AdapterProvider):
     """Publishes the active solution values and device instructions to an MQTT broker."""
 
     _publisher: Optional[MQTTPublisher] = PrivateAttr(default=None)
+    # Solution keys the broker got since the start of EOS, to send None once when the solution
+    # drops one
+    _published_solution_keys: set[str] = PrivateAttr(default_factory=set)
+    # Solution key, whether the solution contained it, and its message without confirmation yet
+    _unconfirmed: list[tuple[str, bool, SentMessage]] = PrivateAttr(default_factory=list)
+    # Broker and topics the two above belong to
+    _published_to: Optional[tuple[Any, ...]] = PrivateAttr(default=None)
 
+    @override
     def provider_id(self) -> str:
         """Return the unique identifier for the adapter provider."""
         return "MQTT"
 
+    @override
     async def update_data(self, force_enable: Optional[bool] = False) -> None:
         """Publish at control dispatch; close the connection when MQTT is not selected.
 
@@ -446,24 +480,96 @@ class MQTTAdapter(AdapterProvider):
             force_enable: If True, publish even if the provider is not selected.
         """
         if not force_enable and not self.enabled():
-            self.stop()
+            async with self._adapter_lock:
+                if self._publisher is not None:
+                    # Waits for paho's network thread, see _publish
+                    await asyncio.to_thread(self.stop)
             return
         await super().update_data(force_enable=force_enable)
 
+    @override
     async def _update_data(self) -> None:
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return
-        publisher = self._get_publisher(self.config.adapter.mqtt)
-        published = False
-        for key, value in active_solution_values(self.ems).items():
-            if self._selected(key):
-                publisher.publish_entity(f"eos_{key}", value)
-                published = True
-        for device_id, (state, attributes) in active_instruction_states(self.ems).items():
-            if self._selected(device_id, device=True):
-                publisher.publish_entity(f"eos_{device_id}", state, attributes)
-                published = True
-        if published:
+        # In a worker thread: closing a connection waits for paho's network thread
+        publisher = await asyncio.to_thread(self._get_publisher, self.config.adapter.mqtt)
+        keys_on_broker = self._keys_on_broker(publisher)
+        solution_values = active_solution_values(self.ems)
+        dropped: set[str] = set()
+        if solution_values:  # none or outdated: keep the last values
+            # e.g. no PV charge limit any more: the broker would keep the last one. Only once:
+            # the discovery message would bring back an entity the user removed.
+            dropped = keys_on_broker - solution_values.keys()
+            solution_values.update(dict.fromkeys(sorted(dropped)))
+        selected = {key: value for key, value in solution_values.items() if self._selected(key)}
+        entities: list[tuple[str, Any, Optional[dict[str, Any]]]] = [
+            (f"eos_{key}", value, None) for key, value in selected.items()
+        ]
+        entities += [
+            (f"eos_{device_id}", state, attributes)
+            for device_id, (state, attributes) in active_instruction_states(self.ems).items()
+            if self._selected(device_id, device=True)
+        ]
+        messages = await asyncio.to_thread(self._publish, publisher, entities)
+        self._unconfirmed += [
+            (key, key not in dropped, message)
+            for key, message in zip(selected, messages)
+            if message is not None
+        ]
+
+    def _keys_on_broker(self, publisher: MQTTPublisher) -> set[str]:
+        """Return the solution keys with a value on the broker and no message still queued.
+
+        The broker answers after the run that sent a message, so its deliveries are taken over
+        here, at the next run. A lost message changes nothing: a lost None is sent again. A key
+        with a queued message waits for a later run: until the broker accepts the login, paho
+        can send a None ahead of an older value, which would then stay. With another broker or
+        other topics nothing was sent there yet. After a change of the login only, the broker
+        still has the values.
+
+        Args:
+            publisher: The publisher of this run.
+        """
+        settings = publisher.settings
+        target = (settings.host, settings.port, settings.base_topic, settings.discovery_prefix)
+        if target != self._published_to:
+            self._published_to = target
+            self._published_solution_keys = set()
+            self._unconfirmed = []
+        queued: list[tuple[str, bool, SentMessage]] = []
+        for key, in_solution, message in self._unconfirmed:
+            delivered = publisher.delivered(message)
+            if delivered is None:
+                queued.append((key, in_solution, message))
+            elif delivered and in_solution:
+                self._published_solution_keys.add(key)
+            elif delivered:
+                self._published_solution_keys.discard(key)
+        self._unconfirmed = queued
+        return self._published_solution_keys - {key for key, _, _ in queued}
+
+    def _publish(
+        self,
+        publisher: MQTTPublisher,
+        entities: list[tuple[str, Any, Optional[dict[str, Any]]]],
+    ) -> list[Optional[SentMessage]]:
+        """Publish entities; called in a worker thread while ``_adapter_lock`` is held.
+
+        Asking the Supervisor for the broker and closing a connection wait for up to several
+        seconds. On the event loop they would stop the REST API and all other tasks meanwhile.
+
+        Args:
+            publisher: MQTT publisher.
+            entities: Object ID, state and attributes of each entity.
+
+        Returns:
+            The message of each entity, None for one that was not sent.
+        """
+        messages = [
+            publisher.publish_entity(object_id, state, attributes)
+            for object_id, state, attributes in entities
+        ]
+        if entities:
             # The time of the run in its own entity, not in the attributes of the others:
             # a time stamp there would change every entity at every run (#1735).
             publisher.publish_entity(
@@ -471,6 +577,7 @@ class MQTTAdapter(AdapterProvider):
                 to_datetime(in_timezone="UTC", as_string=True),
                 discovery={"device_class": "timestamp"},
             )
+        return messages
 
     def _selected(self, key: str, device: bool = False) -> bool:
         """Whether a solution key or device ID is published (filters, not ``date_time``)."""

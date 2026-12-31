@@ -1,5 +1,4 @@
 import os
-import re
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
@@ -10,6 +9,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from akkudoktoreos.server.pathprefix import valid_path_prefix
+
 # Home assistant token, if running under Home Assistant
 HASSIO_TOKEN = os.environ.get("HASSIO_TOKEN")
 
@@ -18,9 +19,6 @@ ROOT_PATH = "/"
 
 # Root path of the current request. Every visitor has an own one under Ingress.
 _request_root_path: ContextVar[str] = ContextVar("request_root_path", default=ROOT_PATH)
-
-# Ingress path accepted from the request header
-_INGRESS_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)+/?")
 
 # EOSdash path prefix
 EOSDASH_ROOT = "eosdash/"
@@ -34,6 +32,29 @@ export_import_directory = (
     if not HASSIO_TOKEN
     else Path("/data")
 )
+
+
+def _path_below(prefix: str, path: str) -> str:
+    """Return the path of a request including the prefix, as ASGI expects it with a root path.
+
+    Most proxies strip the prefix, some keep it. With a prefix such as `/eosdash`, the start of the
+    own routes, a stripped `/eosdash/about` looks like a kept prefix. The prefix is only taken as
+    kept there if the rest is a path of EOSdash, too.
+
+    Args:
+        prefix: The path prefix without a trailing slash.
+        path: The path the proxy requested.
+
+    Returns:
+        str: The path with the prefix.
+    """
+    own_root = f"/{EOSDASH_ROOT}"
+    if path == prefix or path.startswith(f"{prefix}/"):
+        rest = path[len(prefix) :]
+        is_own_path = rest in ("", "/", "/favicon.ico") or rest.startswith(own_root)
+        if is_own_path or not path.startswith(own_root):
+            return path
+    return prefix + path
 
 
 class IngressMiddleware(BaseHTTPMiddleware):
@@ -87,18 +108,17 @@ class IngressMiddleware(BaseHTTPMiddleware):
             Home Assistant supplies the Ingress path in X-Forwarded-Prefix or,
             on older versions, X-Ingress-Path. Invalid paths are ignored.
         """
-        ingress_path = (
+        ingress_path = valid_path_prefix(
             request.headers.get("X-Forwarded-Prefix") or request.headers.get("X-Ingress-Path") or ""
         )
 
         # Otherwise, root_path remains empty (normal operation)
-        is_ingress = _INGRESS_PATH.fullmatch(ingress_path) is not None
-        if is_ingress:
-            ingress_path = ingress_path.rstrip("/")
+        if ingress_path:
             request.scope["root_path"] = ingress_path
+            request.scope["path"] = _path_below(ingress_path, request.scope["path"])
 
         # The handler runs in a copy of this context
-        token = _request_root_path.set(ingress_path if is_ingress else ROOT_PATH)
+        token = _request_root_path.set(ingress_path or ROOT_PATH)
         try:
             return await call_next(request)
         finally:

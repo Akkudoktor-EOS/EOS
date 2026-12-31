@@ -1,5 +1,6 @@
 """Tests for the SciPy-free evaluation of the self-consumption probability table."""
 
+import hashlib
 import io
 import os
 import pickle
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 from scipy.interpolate import RegularGridInterpolator
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.utils.gridinterpolator import (
     GridInterpolatorBackend,
     LinearGridInterpolator,
@@ -66,19 +68,30 @@ def _points(grid, n=20000, seed=0):
     return np.vstack([random, nodes, pattern, edges])
 
 
-def test_loaded_table_matches_scipy() -> None:
-    with TABLE.open("rb") as file:
-        scipy_interpolator = pickle.load(file)  # noqa: S301 - shipped data file
-    interpolator = load_grid_interpolator(TABLE)
+@pytest.fixture(scope="module")
+def scipy_table_interpolator() -> RegularGridInterpolator:
+    """Build the SciPy reference from the shipped table's portable state."""
+    table = load_grid_interpolator(TABLE)
+    return RegularGridInterpolator(
+        table.grid, table.values, method="linear", bounds_error=False, fill_value=table.fill_value
+    )
 
-    for ours, theirs in zip(interpolator.grid, scipy_interpolator.grid):
-        np.testing.assert_array_equal(ours, theirs)
-    np.testing.assert_array_equal(interpolator.values, scipy_interpolator.values)
-    assert interpolator.fill_value == scipy_interpolator.fill_value
+
+def test_loaded_table_matches_scipy(scipy_table_interpolator: RegularGridInterpolator) -> None:
+    interpolator = load_grid_interpolator(TABLE)
+    # Fingerprint of the shipped axes and values read by SciPy before its pickle format changed.
+    table_bytes = b"".join(
+        np.asarray(array, dtype="<f8").tobytes()
+        for array in (*interpolator.grid, interpolator.values)
+    )
+    assert hashlib.sha256(table_bytes).hexdigest() == (
+        "1abd5072ab46537f52a609b787c08251dad752fde47d8e791f5b8309311757c0"
+    )
+    assert interpolator.fill_value == 0
 
     points = _points(interpolator.grid)
     ours = interpolator(points)
-    theirs = scipy_interpolator(points)
+    theirs = scipy_table_interpolator(points)
     # Bit-identical to SciPy builds without fused multiply-add (Linux wheels);
     # builds that fuse it (macOS arm64) differ only by rounding (|diff| <= ~1e-16).
     np.testing.assert_array_equal(np.isnan(ours), np.isnan(theirs))
@@ -145,32 +158,31 @@ def test_loading_the_table_does_not_import_scipy() -> None:
     assert result.stdout.strip().splitlines()[-1] == "False"
 
 
-def test_switchable_interpolator_defaults_to_scipy() -> None:
-    with TABLE.open("rb") as file:
-        scipy_interpolator = pickle.load(file)  # noqa: S301 - shipped data file
+def test_switchable_interpolator_defaults_to_scipy(
+    scipy_table_interpolator: RegularGridInterpolator,
+) -> None:
     backend: dict[str, str] = {"value": GridInterpolatorBackend.SCIPY}
     switchable = SwitchableGridInterpolator(load_grid_interpolator(TABLE), lambda: backend["value"])
     points = _points(switchable.grid, n=5000)
 
-    # SciPy backend: the same RegularGridInterpolator as the pickle, so exactly its results.
-    np.testing.assert_array_equal(switchable(points), scipy_interpolator(points))
+    np.testing.assert_array_equal(switchable(points), scipy_table_interpolator(points))
 
     # NumPy backend: LinearGridInterpolator; the switch applies to the next call.
     backend["value"] = GridInterpolatorBackend.NUMPY
     np.testing.assert_array_equal(switchable(points), load_grid_interpolator(TABLE)(points))
     backend["value"] = "scipy"
-    np.testing.assert_array_equal(switchable(points), scipy_interpolator(points))
+    np.testing.assert_array_equal(switchable(points), scipy_table_interpolator(points))
 
 
-def test_setting_selects_the_backend(config_eos):
+def test_setting_selects_the_backend(
+    config_eos: ConfigEOS, scipy_table_interpolator: RegularGridInterpolator
+) -> None:
     from akkudoktoreos.prediction.interpolator import get_eos_load_interpolator
 
     assert config_eos.optimization.self_consumption_interpolator == GridInterpolatorBackend.SCIPY
     interpolator = get_eos_load_interpolator().interpolator
     points = _points(interpolator.grid, n=2000)
-    with TABLE.open("rb") as file:
-        scipy_values = pickle.load(file)(points)  # noqa: S301 - shipped data file
-    np.testing.assert_array_equal(interpolator(points), scipy_values)
+    np.testing.assert_array_equal(interpolator(points), scipy_table_interpolator(points))
 
     config_eos.merge_settings_from_dict({"optimization": {"self_consumption_interpolator": "numpy"}})
     assert config_eos.optimization.self_consumption_interpolator == GridInterpolatorBackend.NUMPY

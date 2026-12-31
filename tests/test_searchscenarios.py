@@ -369,6 +369,7 @@ HEAT_ELECTRICAL = HeatPumpElectricalSettings(
     extras_are_outside_cop=True,
 )
 HEAT_AIR = AirDistributionSettings(
+    kind="air",
     air_capacity_j_per_k=200_000.0,
     air_temperature_bounds=DistributionTemperatureBounds(
         min_temperature_c=5.0, max_temperature_c=45.0
@@ -475,7 +476,9 @@ def heat_device(
         )
     window = slice(offset, offset + slots)
     bands = comfort_band_series(len(series.t_out_c), absence, shift_k, night_setback)[window]
-    distribution: ThermalDistributionSettings = DirectDistributionSettings() if direct else HEAT_AIR
+    distribution: ThermalDistributionSettings = (
+        DirectDistributionSettings(kind="direct") if direct else HEAT_AIR
+    )
     return build_thermal_device(
         building,
         distribution,

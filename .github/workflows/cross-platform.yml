@@ -1,7 +1,8 @@
 name: Cross-platform check
 
 # Installs EOS on Linux, macOS and Windows and runs it once (scripts/smoke_install.py), and
-# runs the tests on macOS and Windows; the pytest workflow covers Linux. It runs every week,
+# runs the tests on macOS and Windows; the pytest workflow covers Linux. macOS runs both checks
+# in one job to use one runner. The workflow runs every week,
 # on pull requests that change the dependencies or the version (release pull requests), and
 # on demand:
 #   gh workflow run cross-platform.yml --ref <branch>
@@ -17,6 +18,7 @@ on:
     paths:
       - pyproject.toml
       - uv.lock
+      - .python-version
       - src/akkudoktoreos/core/version.py
       - scripts/smoke_install.py
       - .github/workflows/cross-platform.yml
@@ -27,51 +29,51 @@ concurrency:
 
 jobs:
   install-and-run:
-    name: Install and run (${{ matrix.os }}, Python ${{ matrix.python }})
+    name: Install and run on the minimum Python version (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      UV_PYTHON: "3.13.5"
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.13"]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: ${{ matrix.python }}
+          version: "0.13.15"
 
       - name: Build the wheel
         shell: bash
-        run: |
-          python -m pip install --upgrade pip build
-          python -m build --wheel --outdir dist
+        run: uv build --wheel
 
       - name: Install the wheel into a fresh virtual environment
         shell: bash
         run: |
-          python -m venv "$RUNNER_TEMP/eos-venv"
+          uv venv "$RUNNER_TEMP/eos-venv"
           if [ "$RUNNER_OS" = "Windows" ]; then
             EOS_PYTHON="$RUNNER_TEMP/eos-venv/Scripts/python.exe"
           else
             EOS_PYTHON="$RUNNER_TEMP/eos-venv/bin/python"
           fi
-          "$EOS_PYTHON" -m pip install --upgrade pip
-          "$EOS_PYTHON" -m pip install dist/*.whl
+          uv pip install --python "$EOS_PYTHON" dist/*.whl
           echo "EOS_PYTHON=$EOS_PYTHON" >> "$GITHUB_ENV"
 
       - name: Start EOS, plan, check EOSdash and stop
         shell: bash
-        run: python scripts/smoke_install.py --python "$EOS_PYTHON"
+        run: '"$EOS_PYTHON" scripts/smoke_install.py --python "$EOS_PYTHON"'
 
   tests:
     name: Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 130 || 90 }}
+    env:
+      UV_PYTHON: "3.13.18"
     strategy:
       fail-fast: false
       matrix:
@@ -81,22 +83,33 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Set up uv
+        id: setup-uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.13.15"
-
-      - name: Install uv
-        run: |
-          python -m pip install --upgrade pip
-          pip install uv
+          version: "0.13.15"
 
       - name: Sync environment with uv
         run: uv sync --locked --extra dev
 
       - name: Tests without a server
+        timeout-minutes: ${{ runner.os == 'macOS' && 60 || 90 }}
         run: uv run pytest --finalize --check-config-side-effect -m "not eos_server and not docs and not docker" -n auto -q --durations=15
 
       - name: Tests with a server
         if: ${{ !cancelled() }}
+        timeout-minutes: ${{ runner.os == 'macOS' && 25 || 90 }}
         run: uv run pytest --finalize --check-config-side-effect -m "eos_server and not docs and not docker" -q --durations=15
+
+      - name: Build, install, and smoke-test the wheel on macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.setup-uv.outcome == 'success' }}
+        timeout-minutes: 40
+        env:
+          UV_PYTHON: "3.13.5"
+        shell: bash
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/eos-wheel"
+          uv venv "$RUNNER_TEMP/eos-venv"
+          EOS_PYTHON="$RUNNER_TEMP/eos-venv/bin/python"
+          uv pip install --python "$EOS_PYTHON" "$RUNNER_TEMP"/eos-wheel/*.whl
+          "$EOS_PYTHON" scripts/smoke_install.py --python "$EOS_PYTHON"

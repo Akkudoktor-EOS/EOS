@@ -6,7 +6,7 @@ humidity, cloud cover, and solar irradiance. The data is mapped to the `WeatherD
 format, enabling consistent access to forecasted and historical weather attributes.
 """
 
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union, override
 
 import numpy as np
 import pandas as pd
@@ -109,6 +109,7 @@ class WeatherOpenMeteo(WeatherProvider):
     """
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the Open-Meteo provider."""
         return "OpenMeteo"
@@ -249,6 +250,7 @@ class WeatherOpenMeteo(WeatherProvider):
             raise ValueError(error_msg)
         await self.key_from_series(key, data)
 
+    @override
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the WeatherDataRecord format.
 

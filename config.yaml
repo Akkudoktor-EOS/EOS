@@ -6,7 +6,7 @@
 # the root directory (no add-on folder as usual).
 
 name: "Akkudoktor-EOS"
-version: "0.4.2"
+version: "0.5.1"
 slug: "eos"
 description: "Akkudoktor-EOS add-on"
 url: "https://github.com/Akkudoktor-EOS/EOS"
@@ -50,15 +50,27 @@ ingress: true
 ingress_port: 8504
 panel_icon: "mdi:web"
 
+# EOS keeps running during a backup, but does not write to its database: the Supervisor copies the
+# files one part after the other, and a write meanwhile would damage the database in the backup.
+backup_pre: python -m akkudoktoreos.server.addonbackup pause
+backup_post: python -m akkudoktoreos.server.addonbackup resume
+
 # EOS uses several directories under /data - config, cache, output
 backup_exclude:
   # Home Assistant compares these patterns with the end of the path on the host.
   # Only what EOS can create again: output can hold the only copy of a PV learning archive.
   - cache
+  # The Supervisor writes it at every start, with the values of "!secret" in plain text.
+  - options.json
 
 # Seconds for a stop: it waits for a running optimization and then saves the state (default: 10).
 timeout: 60
 
-# We do not use options
-options: {}
-schema: {}
+# Settings that EOS takes like environment variables and does not save to EOS.config.json, e.g.
+# tokens. Same pattern for the name as in src/akkudoktoreos/config/configsecrets.py.
+options:
+  env: []
+schema:
+  env:
+    - name: match(^EOS_[A-Z0-9_]+__[A-Z0-9_]+$)
+      value: password

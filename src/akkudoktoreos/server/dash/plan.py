@@ -1743,6 +1743,8 @@ def PlanChartCard(
     )
     plot.add_tools(
         HoverTool(
+            # Without the labels, which would show the same tooltip a second time
+            renderers=[bars_renderer],
             tooltips=(
                 f'<div style="{CHART_TOOLTIP_STYLE} line-height: 1.5;">'
                 '<div style="font-weight: bold;">@resource</div>'

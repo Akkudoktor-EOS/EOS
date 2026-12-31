@@ -253,6 +253,12 @@ The most important settings of a plane:
 - `surface_tilt` - tilt from the horizontal in degrees: 0 is flat, 90 is vertical.
 - `inverter_paco` - AC power rating of the inverter in W.
 
+To read `surface_azimuth` from a map, open an aerial view with north at the top and find the side
+of the roof with the modules. The direction from the ridge down to the gutter is the one you need:
+to the right is 90, to the bottom 180, to the left 270, and halfway between right and bottom 135.
+On a flat roof, take the direction the modules face. An estimate is enough: being off by 10° changes
+the yield only by a few percent.
+
 If you have no PV system, EOS needs a forecast of zeros: select `PVForecastImport` and set
 `pvforecast.pvforecastimport.import_json` to `{"pvforecast_ac_power": [0, 0, 0]}`, with a zero
 for every hour of `prediction.hours`. EOS also needs an inverter in the step **Devices** to plan
@@ -595,7 +601,8 @@ management run EOS then **reads** from Home Assistant:
 - `config_entity_ids` - optional: configuration values taken from entities, e.g. a battery
   capacity an integration reports. The key is the path of the setting with `/`, and devices
   are addressed by their `device_id`:
-  `devices/batteries/battery1/profile_adjustment/nominal_capacity_wh`.
+  `devices/batteries/battery1/profile_adjustment/nominal_capacity_wh`. For settings in W,
+  Wh, kW or kWh, EOS converts the unit of the entity, e.g. from kW to W.
 
 After each run EOS **writes** to Home Assistant:
 

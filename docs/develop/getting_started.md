@@ -62,7 +62,7 @@ For a complete reference of all available configuration options, see the [config
 ## Quick Start Example
 
 ```bash
-# Pull the latest docker image
+# Pull the stable Docker image
 docker pull akkudoktor/eos:latest
 
 # Run the application

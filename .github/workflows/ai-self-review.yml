@@ -12,6 +12,10 @@ name: ai-self-review
 # It runs only for pull requests into main, never on pushes to main or to other branches, and not
 # for pull requests into other branches.
 #
+# Body and title are read when the job runs, not taken from the event: a push and the body edit
+# right after it start two runs, and either can come last. The head SHA is the one of the event,
+# because GitHub attaches the result of the run to that commit.
+#
 # On failure it posts one comment that explains the fix, found again by its marker and updated in
 # place; once the check passes, the comment is updated to say so. Pull requests from forks get a
 # read-only token, so the comment step is skipped for them; the report is in the job summary.
@@ -44,21 +48,20 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-python@v7
       with:
-        python-version-file: .python-version
-    - name: Fetch the pull request body and commit messages
+        python-version: "3.13.18"
+    - name: Fetch the current pull request body, title and commit messages
       env:
         GH_TOKEN: ${{ github.token }}
-        PR_BODY: ${{ github.event.pull_request.body }}
         PR_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
       run: |
-        printf '%s' "$PR_BODY" > "$RUNNER_TEMP/body.md"
+        gh api "$PR_URL" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+        gh api "$PR_URL" --jq '.title' > "$RUNNER_TEMP/title.txt"
         gh api --paginate "$PR_URL/commits" --jq '.[].commit.message | @json' \
           > "$RUNNER_TEMP/commits.jsonl"
     - name: Check the self-review declaration
       id: check
       env:
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        PR_TITLE: ${{ github.event.pull_request.title }}
         PR_AUTHOR: ${{ github.event.pull_request.user.login }}
       run: |
         set +e
@@ -66,7 +69,7 @@ jobs:
           --body-file "$RUNNER_TEMP/body.md" \
           --commits-file "$RUNNER_TEMP/commits.jsonl" \
           --head-sha "$PR_HEAD_SHA" \
-          --title "$PR_TITLE" \
+          --title "$(cat "$RUNNER_TEMP/title.txt")" \
           --author "$PR_AUTHOR" \
           --report-file "$RUNNER_TEMP/report.md"
         status=$?

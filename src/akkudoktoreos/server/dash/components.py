@@ -35,12 +35,10 @@ from akkudoktoreos.server.dash.translation import translate as tr
 # ---------------------------------------------------------------------------
 # HTMX CONTEXT
 # ---------------------------------------------------------------------------
-# All HTMX requests MUST include these elements to preserve UI state.
-#
-# Currently includes:
-# - #config-search → keeps search/filter state across interactions
-#
-# If you add more global UI state (e.g. filters, toggles), include them here.
+# The forms of the Config page and of its configuration cards send these elements
+# with each request. Then the page keeps their values when htmx swaps the content.
+# The menu tabs and the footer do not include these elements. On the Config page they
+# would send its search text to every page and to the footer, which need none of it.
 # ---------------------------------------------------------------------------
 
 HTMX_STATE_ELEMENTS = [
@@ -100,6 +98,26 @@ def ScrollArea(
     )
 
 
+# Longest text that JsonView shows without syntax highlighting [characters].
+JSON_PLAIN_TEXT_MAX = 80
+
+
+def json_is_plain(data: Any) -> bool:
+    """Tell whether JSON data is too simple to gain from highlighting and a copy button.
+
+    Highlighting costs the browser time for every value, and the Config page shows hundreds.
+
+    Args:
+        data: Any JSON-serializable Python object.
+
+    Returns:
+        bool: True for null, numbers, booleans, short texts, and empty lists and objects.
+    """
+    if isinstance(data, str):
+        return len(data) <= JSON_PLAIN_TEXT_MAX
+    return not data or not isinstance(data, (dict, list, tuple))
+
+
 def JsonView(data: Any) -> Pre:
     """Render structured data as formatted JSON inside a styled <pre> block.
 
@@ -107,6 +125,7 @@ def JsonView(data: Any) -> Pre:
     UTF-8 characters are preserved. The JSON is wrapped in a <code> element
     with a JSON language class to support syntax highlighting, and then
     placed inside a <pre> container with MonsterUI-compatible styling.
+    Simple values, see ``json_is_plain()``, are left out of the highlighting.
 
     The JSON output is height-constrained and scrollable to safely display
     large payloads without breaking the page layout.
@@ -120,7 +139,7 @@ def JsonView(data: Any) -> Pre:
     """
     code_str = json.dumps(data, indent=2, ensure_ascii=False)
     return Pre(
-        Code(code_str, cls="language-json"),
+        Code(code_str, cls="nohighlight" if json_is_plain(data) else "language-json"),
         cls="rounded-lg bg-muted p-3 max-h-[30vh] overflow-y-auto overflow-x-hidden whitespace-pre-wrap",
     )
 
@@ -1350,7 +1369,6 @@ def DashboardFooter(*c: Any, path: str) -> Card:
         hx_trigger="every 5s",
         hx_target="#footer-content",
         hx_swap="innerHTML",
-        hx_include=HTMX_INCLUDE,
     )
 
 
@@ -1390,8 +1408,10 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
                 hx_get=request_url_for(path),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
+                # A click puts the path of the tab into the address and adds no entry to the
+                # history. So a reload shows the tab, and **Back** goes to the page before it.
+                hx_replace_url="true",
                 hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
-                hx_include=HTMX_INCLUDE,
             ),
         )
         for menu, path in dashboard_items.items()

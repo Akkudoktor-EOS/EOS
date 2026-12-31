@@ -88,7 +88,7 @@ def device(
     outdoor_c = np.asarray(outdoor, dtype=float)
     return build_thermal_device(
         sc.HEAT_BUILDING,
-        DirectDistributionSettings(),
+        DirectDistributionSettings(kind="direct"),
         profile,
         outdoor_c=outdoor_c,
         comfort_bands=[BAND] * len(outdoor_c),
@@ -293,7 +293,7 @@ def small_house(
     slots = len(humidity)
     unit = build_thermal_device(
         sc.HEAT_BUILDING,
-        DirectDistributionSettings(),
+        DirectDistributionSettings(kind="direct"),
         operating_profile(),
         outdoor_c=np.full(slots, -2.0),
         comfort_bands=[BAND] * slots,

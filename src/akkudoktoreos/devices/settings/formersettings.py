@@ -147,7 +147,10 @@ def move_former_import_limit(devices: dict[str, Any]) -> dict[str, Any]:
     )
     if any(isinstance(limit, bool) for limit in former):
         raise ValueError(f"'{FORMER_IMPORT_LIMIT}' must be a number.")
-    limits = [float(limit) for limit in former if limit is not None]
+    try:
+        limits = [float(limit) for limit in former if limit is not None]
+    except (TypeError, ValueError):  # Its message holds the value, but not the name
+        raise ValueError(f"'{FORMER_IMPORT_LIMIT}' must be a number.") from None
     if any(not 0 < limit < math.inf for limit in limits):
         raise ValueError(f"'{FORMER_IMPORT_LIMIT}' must be above 0.")
     grid = devices.get("grid_connection") or {}
@@ -191,7 +194,7 @@ def _has_own_limits(device: Any) -> bool:
             or adjustment.max_power_w is not None
         )
     return (
-        device.battery_profile not in (LEGACY_BATTERY_PROFILE, "generic-lfp")
+        device.battery_profile not in (LEGACY_BATTERY_PROFILE, device.default_battery_profile)
         or adjustment.max_charge_power_w != adjustment.max_discharge_power_w
         or device.grid_export_rates == []
     )

@@ -18,53 +18,111 @@ unique identifier used to store and retrieve specific measurement data.
 Several endpoints of the EOS REST server allow for the management and retrieval of these
 measurements.
 
-The measurement data must be or is provided in one of the following formats:
+The measurement data must be or is provided in one of the following formats. Send it as JSON with the header
+`Content-Type: application/json`.
 
 ### 1. DateTimeData
 
-A dictionary with the following structure:
+A dictionary with the following structure. `interval` must be positive, in whole
+seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not `22.5 seconds`:
 
 ```json
 {
     "start_datetime": "2024-01-01 00:00:00",
     "interval": "1 hour",
-    "<measurement key>": [value, value, ...],
-    "<measurement key>": [value, value, ...],
+    "<measurement key 1>": [value, value, ...],
+    "<measurement key 2>": [value, value, ...],
     ...
 }
 ```
 
+A `null` is skipped: the other values are stored and an already stored value stays. A request with only
+`null` is rejected.
+
 ### 2. DateTimeDataFrame
 
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a
-`DatetimeIndex`. Use [pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
-The column name of the data must be the same as the names of the `measurement key`s.
-
-### 3. DateTimeSeries
-
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) series with a
-`DatetimeIndex`. Use [pandas.Series.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.Series.to_json.html#pandas.Series.to_json).
-
-Creates a dictionary like this:
+The values of one or more `measurement key`s by time:
 
 ```json
 {
   "data": {
-     "2024-01-01T00:00:00+01:00": 1,
-     "2024-01-02T00:00:00+01:00": 2,
-     "2024-01-03T00:00:00+01:00": 3,
-     ...
+    "2024-01-01T00:00:00+01:00": {
+      "<measurement key 1>": 1,
+      "<measurement key 2>": 10
+    },
+    "2024-01-01T01:00:00+01:00": {
+      "<measurement key 1>": 2,
+      "<measurement key 2>": 20
+    }
+  }
+}
+```
+
+Every time needs the same keys. Use `null` for a missing value: an already stored value stays.
+
+To create it from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a `DatetimeIndex`,
+name the columns like the `measurement key`s. If the times have no time zone, add it first with
+[`tz_localize`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.tz_localize.html), e.g.
+`df = df.tz_localize("UTC")` for UTC. Otherwise, EOS reads them as local times of the configured location, and cannot
+tell apart the two passes of the hour that is repeated at the end of daylight saving time.
+
+`date_format="iso"` is required, EOS does not read times in milliseconds:
+
+```python
+body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
+```
+
+### 3. DateTimeSeries
+
+The values of a single `measurement key` by time. `PUT /v1/measurement/series` takes the key as query
+parameter `key`:
+
+```json
+{
+  "data": {
+    "2024-01-01T00:00:00+01:00": 1,
+    "2024-01-02T00:00:00+01:00": 2,
+    "2024-01-03T00:00:00+01:00": 3
   },
   "dtype": "float64",
   "tz": "Europe/Berlin"
 }
 ```
 
+`dtype` and `tz` are optional and do not change the stored values.
+
+Here, a `null` **removes** the stored value of that time. pandas writes missing values and infinities as
+`null`. To leave them out, replace infinities with `NaN` and use `dropna()`. To create it from a pandas
+series with a `DatetimeIndex`, add a missing time zone to `series` as above, then:
+
+```python
+series = series.replace([float("inf"), float("-inf")], float("nan")).dropna()
+data = series.to_json(orient="index", date_format="iso")
+body = '{"data": ' + data + "}"
+```
+
+### Text values
+
+Send the values as numbers. `PUT /v1/measurement/series`, `/dataframe` and `/data` convert numbers as
+text, e.g. `"10"`. They skip other text, e.g. `"unavailable"`: the other values of the request are
+stored and an already stored value stays. The log warns once per key until a request without such text
+arrives. A request with text and no usable value at all is answered with 400. Infinite numbers are
+handled like text. `PUT /v1/measurement/value` answers both with 400.
+
+The `dtype` of `/series` and the `dtypes` of `/dataframe` do not change the values: `bool`, for example,
+would turn every reading into `true`. An unsupported type in `dtypes` is answered with 422.
+
 ### Time zone
 
 A time without a UTC offset, in the data as well as in the query parameters, is local time at the
 configured location (`general.latitude`, `general.longitude`). The time zone of the computer or the
 container that runs EOS does not matter. Add the offset to be independent of the location.
+
+### Unknown keys
+
+If only some of the keys in `DateTimeData` or `DateTimeDataFrame` are configured, EOS stores their values and
+ignores the others. The log warns once per unknown key until EOS restarts. A request with only unknown keys
+is answered with 400.
 
 ## Load Measurement
 

@@ -1,9 +1,10 @@
 from typing import Any, Optional, Union
+from unittest.mock import Mock
 
 import pandas as pd
 import pendulum
 import pytest
-from pydantic import BaseModel, Field, ValidationError, computed_field
+from pydantic import BaseModel, Field, ValidationError, computed_field, model_validator
 
 from akkudoktoreos.core.pydantic import (
     PydanticBaseModel,
@@ -390,6 +391,33 @@ class TestPydanticModelNestedValueMixin:
         assert user_instance.addresses[0].city == "LA"
         assert callback_calls == [("addresses/0/city", "NY", "LA")]
 
+    @pytest.mark.parametrize(
+        "path, value",
+        [
+            ("rates/0", 2.0),
+            ("rates/4", 2.0),
+            ("rates/0", "nan"),
+            ("rates/0", True),
+            ("rates/0", 10**309),
+            ("rates/-1", 2.0),
+        ],
+    )
+    def test_refused_list_item_changes_nothing(self, path, value):
+        class Rates(PydanticBaseModel):
+            rates: list[float]
+
+            @model_validator(mode="after")
+            def check(self) -> "Rates":
+                if max(self.rates) > 1.0:
+                    raise ValueError("too high")
+                return self
+
+        model = Rates(rates=[0.0, 1.0])
+        before = model.model_dump()
+        with pytest.raises((ValueError, TypeError)):
+            model.set_nested_value(path, value)
+        assert model.model_dump() == before
+
     def test_track_nested_value_prefix_triggers(self, user_instance):
         user_instance.set_nested_value("addresses/0", Address(city="Berlin", postal_code="10000"))
         assert user_instance.addresses is not None
@@ -554,6 +582,13 @@ class TestPydanticDateTimeData:
             ValidationError, match="All lists in the dictionary must have the same length"
         ):
             PydanticDateTimeData.model_validate(data)
+
+    def test_only_none_in_all_lists_is_invalid(self) -> None:
+        data = {"values": [100, None], "missing": [None, None]}
+        assert PydanticDateTimeData.model_validate(data).root == data
+
+        with pytest.raises(ValidationError, match="Lists cannot contain only None values"):
+            PydanticDateTimeData.model_validate({"a": [None], "b": [None]})
 
 
 class TestPydanticDateTimeDataFrame:
@@ -797,6 +832,30 @@ class TestPydanticDateTimeSeries:
 
         assert model.tz == "Europe/Berlin"
         assert list(model.data) == ["2026-09-16T10:00:00+02:00", "2026-09-16T11:00:00+02:00"]
+
+    @pytest.mark.parametrize(
+        "start, freq, index_tz, tz",
+        [
+            ("2026-10-25T00:00Z", "30min", "Europe/Berlin", None),
+            ("2026-03-29T00:00Z", "30min", "UTC", "Europe/Berlin"),
+            ("2026-04-04T14:00Z", "15min", "Australia/Lord_Howe", None),
+            ("2026-09-16T08:00:00.25Z", "333ms", "Asia/Kolkata", "UTC"),
+            ("2026-09-16T08:00Z", "h", "UTC", "Etc/UTC"),
+            ("1880-01-01T00:00Z", "h", "Europe/Berlin", None),  # offset +00:53:28
+        ],
+    )
+    def test_from_series_converts_the_index_at_once(self, monkeypatch, start, freq, index_tz, tz):
+        """Not one timestamp after the other, with the same keys, which can be read again."""
+        index = pd.date_range(start, periods=8, freq=freq).tz_convert(index_tz)
+        expected = [to_datetime(dt, as_string=True, in_timezone=tz or index_tz) for dt in index]
+        convert = Mock(wraps=to_datetime)
+        monkeypatch.setattr("akkudoktoreos.core.pydantic.to_datetime", convert)
+
+        model = PydanticDateTimeSeries.from_series(pd.Series(range(8), index=index), tz=tz)
+
+        assert convert.call_count == 1
+        assert model.data == dict(zip(expected, range(8), strict=True))
+        assert list(model.to_series().index) == list(index)
 
     @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
     def test_index_follows_requested_tz(self, set_other_timezone, host_timezone):

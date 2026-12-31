@@ -3,11 +3,11 @@
 import asyncio
 import threading
 import time
-from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union
+from typing import Any, Callable, NamedTuple, Optional, Union, get_args, override
 
 import requests
 from loguru import logger
-from pydantic import Field, PrivateAttr, computed_field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, computed_field, field_validator
 from urllib3.exceptions import ConnectTimeoutError
 
 from akkudoktoreos.adapter.adapterabc import AdapterProvider
@@ -22,6 +22,7 @@ from akkudoktoreos.config.homeassistantaccess import (
 )
 from akkudoktoreos.core.coreabc import documentation_mode, get_adapter
 from akkudoktoreos.core.ems import EnergyManagementStage
+from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 HOMEASSISTANT_ENTITY_ID_PREFIX = "sensor.eos_"
@@ -32,11 +33,11 @@ ENTITY_IDS_TTL_S = 60.0
 # Time [s] a failed request for the entity IDs is not repeated.
 ENTITY_IDS_FAILURE_TTL_S = 30.0
 
-_T = TypeVar("_T")
-
 # Factor from each Home Assistant unit to the unit EOS stores.
 _UNIT_FACTORS: dict[str, dict[str, float]] = {
     "W": {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0},
+    "Wh": {"Wh": 1.0, "kWh": 1000.0, "MWh": 1_000_000.0},
+    "kW": {"W": 0.001, "kW": 1.0, "MW": 1000.0, "Wp": 0.001, "kWp": 1.0, "MWp": 1000.0},
     "kWh": {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0},
     "factor": {"%": 0.01, "factor": 1.0},
 }
@@ -54,7 +55,7 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
         value: The reading.
         unit: The ``unit_of_measurement`` of the entity. ``None`` or empty: the reading is
             taken to be in ``expected_unit`` already.
-        expected_unit: One of ``"W"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
+        expected_unit: One of ``"W"``, ``"Wh"``, ``"kW"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
 
     Returns:
         The reading in ``expected_unit``.
@@ -70,6 +71,82 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
     elif unit in _UNIT_FACTORS.get(expected_unit, {}):
         return value * _UNIT_FACTORS[expected_unit][unit]
     raise ValueError(f"Unit '{unit}' cannot be converted to '{expected_unit}'.")
+
+
+# Settings in kW or kWh. The end of the name does not tell it: prices end with _kwh, too.
+_KILO_SETTINGS: dict[str, str] = {
+    "peakpower": "kW",
+    "nominal_total_peakpower_kw": "kW",
+    "calibration_prior_kwh": "kWh",
+    "frost_energy_per_defrost_kwh": "kWh",
+    "loadakkudoktor_year_energy_kwh": "kWh",
+}
+
+# Entities of settings whose unit is unknown and that were already reported.
+_reported_units: set[tuple[str, str, str]] = set()
+
+
+def _convert_config_value(
+    config_key: str, entity_id: str, value: Union[bool, float, str], unit: Optional[str]
+) -> Union[bool, float, str]:
+    """Convert the value of an entity to the unit of a setting in W, Wh, kW or kWh.
+
+    A unit that cannot be converted is reported once.
+
+    Args:
+        config_key: The path of the setting.
+        entity_id: The entity, for the warning.
+        value: The value of the entity.
+        unit: The unit of the entity, ``None`` if it has none.
+
+    Returns:
+        The value in the unit of the setting. The value of any other setting, a value without a
+        unit or with one that cannot be converted, and one that is not a number are returned
+        unchanged.
+    """
+    # An item of a list is in the unit of the list, e.g. load_profile_power_w/1. A list index may
+    # carry a sign, e.g. load_profile_power_w/-1 for the last item, so strip "+" and "-" as well.
+    setting = config_key.rstrip("/+-0123456789")
+    if setting.endswith(("_w", "/inverter_paco")):
+        expected_unit = "W"
+    elif setting.endswith("_wh"):
+        expected_unit = "Wh"
+    else:
+        expected_unit = _KILO_SETTINGS.get(setting.rpartition("/")[2], "")
+    if not expected_unit or not unit or unit == expected_unit or isinstance(value, (bool, str)):
+        return value
+    # 2.01 kWh are 2009.9999999999998 Wh, but a capacity and inverter_paco are whole numbers.
+    if expected_unit in ("kW", "kWh"):
+        digits = 6
+    else:
+        digits = 3 if setting.endswith("_w") else 0
+    try:
+        return round(convert_to_expected_unit(value, unit, expected_unit), digits)
+    except ValueError:
+        if (config_key, entity_id, unit) not in _reported_units:
+            _reported_units.add((config_key, entity_id, unit))
+            logger.warning(
+                f"Entity '{entity_id}' has the unit '{unit}', config key '{config_key}' is in "
+                f"{expected_unit}: the value is not converted."
+            )
+        return value
+
+
+def _is_boolean_setting(config: PydanticBaseModel, config_key: str) -> bool:
+    """Whether an existing setting is on or off.
+
+    Args:
+        config: The configuration.
+        config_key: The path of the setting.
+    """
+    current = config.get_nested_value(config_key)
+    if current is not None:
+        return isinstance(current, bool)
+    # Not set: only the type of the field tells it, e.g. Optional[bool].
+    group, _, name = config_key.strip("/").rpartition("/")
+    parent = config.get_nested_value(group) if group else config
+    field = type(parent).model_fields.get(name) if isinstance(parent, BaseModel) else None
+    return field is not None and bool in get_args(field.annotation)
 
 
 class HomeAssistantUnreachable(RuntimeError):
@@ -116,7 +193,9 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
                 "Mapping of EOS config keys to Home Assistant entity IDs.\n"
                 "The config key has to be given by a ‘/’-separated path\n"
                 "e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\n"
-                "Devices are addressed by their device_id. The setting must exist."
+                "Devices are addressed by their device_id. The setting must exist.\n"
+                "For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\n"
+                "A state such as on or off is only applied to a setting that is on or off."
             ),
             "examples": [
                 {
@@ -306,11 +385,16 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
 
 class HomeAssistantAdapter(AdapterProvider):
     _legacy_device_measurement_key_warning_emitted: bool = PrivateAttr(default=False)
+    # (measurement key, entity ID, stored unit, channel unit) that were already reported.
+    _reported_measurement_units: set[tuple[str, str, str, str]] = PrivateAttr(default_factory=set)
+    # Solution keys a solution contained since the start of EOS, or that were warned about
+    _known_solution_keys: set[str] = PrivateAttr(default_factory=set)
     # (monotonic expiry, entity IDs) of the last request for the entity IDs.
     _entity_ids_cache: Optional[_EntityIdsCache] = PrivateAttr(default=None)
     _entity_ids_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the adapter provider."""
         return "HomeAssistant"
@@ -380,7 +464,7 @@ class HomeAssistantAdapter(AdapterProvider):
             self._entity_ids_cache = _EntityIdsCache(time.monotonic() + ttl_s, entity_ids)
             return list(entity_ids)
 
-    async def _request(self, call: Callable[..., _T], *args: Any) -> _T:
+    async def _request[T](self, call: Callable[..., T], *args: Any) -> T:
         """Run a blocking Home Assistant request in a worker thread.
 
         The requests wait up to their timeout: on the event loop they would stop the REST API
@@ -436,15 +520,16 @@ class HomeAssistantAdapter(AdapterProvider):
         """
         if not entity_ids:
             return
+        # A meter reading is a momentary value: energy is interpolated between readings, so
+        # one stamped with the start of its slot would move the energy to an earlier time.
+        measured_at = self.ems.observation_datetime
         for entity_id in entity_ids:
             try:
                 measurement_value = await self._request(
                     self._read_measurement_value, entity_id, "kWh"
                 )
                 if measurement_value is not None:
-                    await self.measurement.update_value(
-                        self.ems_start_datetime, entity_id, measurement_value
-                    )
+                    await self.measurement.update_value(measured_at, entity_id, measurement_value)
             except HomeAssistantUnreachable:
                 raise
             except Exception as e:
@@ -670,8 +755,71 @@ class HomeAssistantAdapter(AdapterProvider):
             return "W"
         return None
 
+    def _warn_wrong_channel_unit(
+        self,
+        measurement_key: str,
+        entity_id: str,
+        unit: Optional[str],
+        expected_unit: Optional[str],
+    ) -> None:
+        """Warn once when a device measurement is not stored in the unit of its channel.
+
+        A key with a unit suffix is stored in the unit of the suffix, any other key as read. EOS
+        reads the value in the unit of the measurement channel, so a stored value of another
+        scale is wrong (e.g. kW on a channel in W). A unit of the same scale (``°C`` for
+        ``degC``) is fine.
+
+        Args:
+            measurement_key: The key the reading is stored under.
+            entity_id: The Home Assistant entity ID that was read.
+            unit: The ``unit_of_measurement`` of the entity, ``None`` if it has none.
+            expected_unit: The unit the reading was converted to, ``None`` if it was not.
+        """
+        stored_unit = expected_unit or unit
+        if not stored_unit:
+            return
+        try:
+            channel = self.measurement.measurement_channel(measurement_key)
+        except ValueError:
+            return  # EOS defines no unit for this key
+        if stored_unit == channel.unit:
+            return
+        try:
+            channel_unit = "factor" if channel.unit == "1" else channel.unit
+            if convert_to_expected_unit(1.0, stored_unit, channel_unit) == 1.0:
+                return
+        except ValueError:
+            pass  # Another quantity or an unknown unit
+        report = (measurement_key, entity_id, stored_unit, channel.unit)
+        if report in self._reported_measurement_units:
+            return
+        self._reported_measurement_units.add(report)
+        if expected_unit:
+            logger.warning(
+                f"The reading of entity '{entity_id}' is stored in '{stored_unit}', because this "
+                f"is the unit of the end of the measurement key '{measurement_key}', but the "
+                f"measurement channel of the key is in '{channel.unit}': the value will be "
+                f"wrong. Set the channel to '{stored_unit}', or use a key with another end."
+            )
+            return
+        advice = f"Convert the value to '{channel.unit}' in Home Assistant"
+        # Only W/kW and Wh/kWh can be chosen. A meter of the *_emr_keys has to stay in kWh.
+        if {stored_unit, channel.unit} in ({"W", "kW"}, {"Wh", "kWh"}) and not any(
+            measurement_key in (getattr(self.config.measurement, keys_name) or [])
+            for _entity_ids, keys_name in self._meter_groups()
+        ):
+            advice += f", or set the unit of the channel to '{stored_unit}'"
+        logger.warning(
+            f"Entity '{entity_id}' has the unit '{stored_unit}', but the measurement key "
+            f"'{measurement_key}' is in '{channel.unit}': the value is stored unconverted and "
+            f"will be wrong. {advice}."
+        )
+
     def _read_measurement_value(
-        self, entity_id: str, expected_unit: Optional[str] = None
+        self,
+        entity_id: str,
+        expected_unit: Optional[str] = None,
+        measurement_key: Optional[str] = None,
     ) -> Optional[float]:
         """Read the state of an entity as a numeric measurement value.
 
@@ -682,6 +830,8 @@ class HomeAssistantAdapter(AdapterProvider):
             entity_id: The Home Assistant entity ID to read.
             expected_unit: The unit EOS stores (see :func:`convert_to_expected_unit`). The
                 reading is converted from the unit of the entity. ``None``: no conversion.
+            measurement_key: The key the reading is stored under, to warn once if the value is
+                not in the unit of its measurement channel. ``None``: no check.
 
         Returns:
             The measurement value, or ``None`` when the entity has no state, or is
@@ -700,13 +850,16 @@ class HomeAssistantAdapter(AdapterProvider):
             return None
         if isinstance(value, (bool, str)):
             raise ValueError(f"State '{state}' of entity '{entity_id}' is not a number.")
-        if expected_unit is None:
-            return value
-        try:
-            return convert_to_expected_unit(value, unit, expected_unit)
-        except ValueError as e:
-            raise ValueError(f"Entity '{entity_id}': {e}") from e
+        if expected_unit is not None:
+            try:
+                value = convert_to_expected_unit(value, unit, expected_unit)
+            except ValueError as e:
+                raise ValueError(f"Entity '{entity_id}': {e}") from e
+        if measurement_key:
+            self._warn_wrong_channel_unit(measurement_key, entity_id, unit, expected_unit)
+        return value
 
+    @override
     async def _update_data(self) -> None:
         stage = self.ems.stage()
         try:
@@ -723,7 +876,6 @@ class HomeAssistantAdapter(AdapterProvider):
         self._register_meter_keys()
         # Device states (e.g. SoC) are read now: stamp them with the unrounded run
         # time, not the slot start, so freshness checks see their real age (#1447).
-        # Meter readings stay on the slot start: energy is aggregated per slot.
         measured_at = self.ems.observation_datetime
         # Sync configuration
         entity_ids = self.config.adapter.homeassistant.config_entity_ids
@@ -733,7 +885,7 @@ class HomeAssistantAdapter(AdapterProvider):
                 entity_id,
             ) in entity_ids.items():
                 try:
-                    state = await self._request(self.get_entity_state, entity_id)
+                    state, unit = await self._request(self.get_entity_state_and_unit, entity_id)
                     logger.debug(f"Entity {entity_id}: {state}")
                     value = self._convert_entity_state(state)
                     if value is None:
@@ -746,15 +898,19 @@ class HomeAssistantAdapter(AdapterProvider):
                         # silently add a new device.
                         self.config.get_nested_value(config_key)
                     except (AttributeError, IndexError, KeyError) as e:
+                        raise ValueError(f"not an existing setting: {e}") from e
+                    if isinstance(value, bool) and not _is_boolean_setting(self.config, config_key):
+                        # A number would accept True and False as 1 and 0.
                         raise ValueError(
-                            f"Config key '{config_key}' of entity '{entity_id}' is not "
-                            f"an existing setting: {e}"
-                        ) from e
+                            f"the state '{state}' is read as {value}, but the setting takes "
+                            "neither True nor False"
+                        )
+                    value = _convert_config_value(config_key, entity_id, value, unit)
                     self.config.set_nested_value(config_key, value)
                 except HomeAssistantUnreachable:
                     raise
                 except Exception as e:
-                    logger.error(f"{e}")
+                    logger.error(f"Cannot set '{config_key}' from entity '{entity_id}': {e}")
 
         # Retrieve measurements necessary for device simulations
         entity_ids = self.config.adapter.homeassistant.device_measurement_entity_ids
@@ -782,6 +938,7 @@ class HomeAssistantAdapter(AdapterProvider):
                             self._read_measurement_value,
                             entity_id,
                             self._expected_unit(measurement_key),
+                            measurement_key,
                         )
                         if measurement_value is not None:
                             await self.measurement.update_value(
@@ -811,13 +968,27 @@ class HomeAssistantAdapter(AdapterProvider):
 
         solution_values = active_solution_values(self.ems)
         if solution_values:  # none or outdated: keep the last values
+            self._known_solution_keys |= solution_values.keys()
             for entity_id in self.config.adapter.homeassistant.solution_entity_ids or []:
                 solution_key = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
                 if by_mqtt(solution_key):
                     continue
+                if solution_key not in self._known_solution_keys:
+                    self._known_solution_keys.add(solution_key)  # warn once
+                    logger.warning(
+                        "The solution has no value '{}' for the entity '{}', which is set to "
+                        "unknown. Check the name in adapter.homeassistant.solution_entity_ids, "
+                        "unless the value exists only at times, e.g. a PV charge limit.",
+                        solution_key,
+                        entity_id,
+                    )
                 try:
+                    value = solution_values.get(solution_key)
                     await self._request(
-                        self.set_entity_state, entity_id, solution_values[solution_key]
+                        self.set_entity_state,
+                        entity_id,
+                        # e.g. no PV charge limit any more: do not keep the last one
+                        "unknown" if value is None else value,
                     )
                 except HomeAssistantUnreachable:
                     raise

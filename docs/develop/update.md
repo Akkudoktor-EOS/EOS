@@ -51,6 +51,9 @@ Follow steps from [Installation from Release Package (GitHub) (M2)](install-page
 
 ## Updating Docker Installation (M3)
 
+The commands below use `latest`, the newest stable release. If you run the development state, use
+`main` instead: a release can be older and drop settings that were added since.
+
 Your data is in the volume that is mounted at `/data`. Check its name before you remove the container:
 
 ```bash
@@ -77,8 +80,8 @@ docker stop -t 60 akkudoktoreos
 docker rm akkudoktoreos
 ```
 
-Start the container again using your normal `docker run` command with the same volume or directory
-for `/data` as before. If you copied the data, use `-v eos-data:/data`.
+Start the container again using your normal `docker run` command with `akkudoktor/eos:latest` and the
+same volume or directory for `/data` as before. If you copied the data, use `-v eos-data:/data`.
 
 ## Updating Docker Compose Installation (M4)
 

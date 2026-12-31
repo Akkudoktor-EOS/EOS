@@ -76,8 +76,9 @@ The snapshot omits the following settings.
 - `general.latitude`, `general.longitude`, `general.timezone_override`,
   `general.data_folder_path`, `general.data_output_subpath`, `general.home_assistant_addon`
   and `cache.subpath`.
-- `ems.notify_url` and the `server` fields `host`, `port`, `eosdash_host`,
-  `eosdash_port`, `eosdash_public_url`, `mdns_host` and `run_as_user`.
+- `ems.notify_url` and the `server` fields `host`, `port`, `eos_public_url`, `eosdash_host`,
+  `eosdash_port`, `eosdash_public_url`, `mdns_host`, `run_as_user`,
+  `trusted_hosts` and `frame_ancestors`.
 - Under `adapter.homeassistant`, `base_url`, `config_entity_ids`, `load_emr_entity_ids`,
   `grid_export_emr_entity_ids`, `grid_import_emr_entity_ids`, `pv_production_emr_entity_ids`,
   `device_measurement_entity_ids`, `device_instruction_entity_ids` and `solution_entity_ids`.
