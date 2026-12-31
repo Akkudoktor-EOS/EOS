@@ -287,6 +287,24 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
     )
 
 
+def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
+    """Keep submitted values available when the configuration cannot be read."""
+    index = str(data.get("plane_index", "new"))
+    if index != "new" and not index.isdigit():
+        index = "new"
+    return Card(
+        P(
+            tr(
+                "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again."
+            )
+        ),
+        status,
+        _plane_form({}, index, data),
+        header=H3(tr("Unsaved PV plane")),
+        cls="space-y-4",
+    )
+
+
 def PVPlanesEditor(
     planes: list[dict[str, Any]], status: Any = None, submitted: dict[str, Any] | None = None
 ) -> Card:

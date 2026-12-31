@@ -904,6 +904,21 @@ class TestPVPlanesEditor:
         assert 'value="Unsaved"' in html
         assert 'name="plane_index" value="new"' in html
 
+    def test_failed_save_keeps_form_when_eos_cannot_be_read(self, monkeypatch):
+        original = PVForecastPlaneSetting(name="Unsaved unique roof").model_dump(mode="json")
+        data = self.form_data(original)
+        data.update(wizard_step="pv", action="save_pv_plane", plane_index="new", shown="{}")
+
+        def fail(host, port, change):
+            pvplanes.config_update_latest[PV_PLANES] = {"error": "EOS unavailable"}
+
+        monkeypatch.setattr(pvplanes, "config_entry_change", fail)
+        monkeypatch.setattr(wizard, "get_config", lambda *args: None)
+        html = to_xml(wizard.Wizard("localhost", 8503, data))
+        assert "Unsaved unique roof" in html
+        assert "EOS unavailable" in html
+        assert "check the current planes" in html
+
 
 class TestPeakpowerHelper:
     """Peak power of a plane from its modules."""
