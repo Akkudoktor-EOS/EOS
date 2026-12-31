@@ -962,6 +962,13 @@ class TestSubmittedPlane:
         data["shown"] = json.dumps(original)
         assert pvplanes._submitted_plane(data) == original
 
+    def test_text_keeps_line_breaks_and_new_text_is_stripped(self) -> None:
+        original = PVForecastPlaneSetting(name="roof\nwest").model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(shown=json.dumps(original), name="roofwest", measurement_key=" pv-west-w ")
+        expected = {**original, "measurement_key": "pv-west-w"}
+        assert pvplanes._submitted_plane(data) == expected
+
     def test_whole_numbers_as_browsers_accept_them(self) -> None:
         data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
         data.update(shown="{}", inverter_paco="8e3", modules_per_string="10.0")

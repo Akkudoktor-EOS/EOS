@@ -200,7 +200,8 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
                 displayed = str(previous).lower()
             else:
                 displayed = "" if previous is None else str(previous)
-            if text == displayed:
+            # A text input of the browser removes line breaks
+            if text == displayed.replace("\r", "").replace("\n", ""):
                 values[name] = previous
                 continue
         raw = text.strip()
@@ -252,7 +253,7 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
                     tr("Enter a finite number for {field}.", field=tr(FIELD_LABELS[name]))
                 )
         else:
-            values[name] = text
+            values[name] = raw
     return PVForecastPlaneSetting.model_validate(values).model_dump(mode="json")
 
 
