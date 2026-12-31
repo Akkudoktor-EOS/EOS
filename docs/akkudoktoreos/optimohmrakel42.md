@@ -175,7 +175,8 @@ so that the battery can charge more in these hours.
   first instead of charging the battery.
 - Battery wear counts only if you set `levelized_cost_of_storage_amt_kwh` of the battery, which is
   0 by default. Without it, EOS also cycles the battery for small gains.
-- EOS Connect overwrites `feedintariff.direct_marketing_enabled` with its own setting, see
+- With EOS Connect, enable discharging the battery to the grid there. Recent versions overwrite
+  `feedintariff.direct_marketing_enabled` with their own setting, see
   [EOS Connect](integration.md#eos-connect).
 - EOS does not distinguish where the stored energy comes from. The plan can sell energy that was
   charged from the grid, also during the hours with a negative price. Check whether your feed-in
