@@ -1046,7 +1046,11 @@ class TestDeletePlane:
         monkeypatch.setattr(wizard, "config_entry_change", lambda *args: None)
         monkeypatch.setitem(wizard.config_update_latest, PV_PLANES, {"error": error})
         data = {"wizard_step": "pv", "action": "delete_entry", "key": PV_PLANES}
-        editor = to_xml(Wizard("localhost", 8503, data)).split("Expert configuration")[0]
+        html = to_xml(Wizard("localhost", 8503, data))
+        expert = BeautifulSoup(html, "html.parser").find("summary", string="Expert configuration")
+        assert expert is not None
+        assert expert.parent is not None and expert.parent.has_attr("open")
+        editor = html.split("Expert configuration")[0]
         assert expected in editor
         assert ("PV plane deleted." in editor) == (error is None)
 

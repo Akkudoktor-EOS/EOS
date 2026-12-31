@@ -1371,8 +1371,9 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                 )
                 # The card and the helper show the result of their own change, so they stay open
                 changed = action == "peakpower_from_modules" or (
-                    action in ("update", "add_entry")
+                    action in ("update", "add_entry", "delete_entry")
                     and str(data.get("key", "")).startswith(PV_PLANES)
+                    and not data.get("pv_plane_editor")
                 )
                 content.append(
                     Details(Summary(tr("Expert configuration")), card, helper, open=changed)

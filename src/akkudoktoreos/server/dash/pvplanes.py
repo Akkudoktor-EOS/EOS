@@ -519,6 +519,7 @@ def PVPlanesEditor(
                     Summary(tr("Delete plane"), cls="cursor-pointer mt-4"),
                     Form(
                         Input(type="hidden", name="action", value="delete_entry"),
+                        Input(type="hidden", name="pv_plane_editor", value="true"),
                         Input(type="hidden", name="key", value=PV_PLANES),
                         Input(type="hidden", name="entry_key", value=index_text),
                         Input(type="hidden", name="entry", value=json.dumps(plane)),
