@@ -209,6 +209,27 @@ class TestAvailablePredictionSeries:
         assert "Cannot list keys" in self.error.call_args.args[0]
         assert self.requested == []
 
+    def test_the_charts_of_the_entire_forecast_have_the_same_period(self) -> None:
+        """The older weather is not part of these charts."""
+        times = pd.date_range("2026-10-30", periods=5, freq="h")
+        frame = pd.DataFrame(
+            {
+                "date_time": times,
+                "pvforecast_ac_power": [None, 1.0, 1.0, 1.0, 1.0],
+                "elecprice_marketprice_kwh": [None, 1.0, 1.0, None, None],
+                "loadforecast_power_w": [None, 1.0, 1.0, 1.0, None],
+                "weather_ghi": [1.0] * 5,
+            }
+        )
+        for forecast in (
+            prediction.PVForecast,
+            prediction.ElectricityPriceForecast,
+            prediction.LoadForecast,
+        ):
+            period = forecast(frame, self.config, "UTC", False).x_range
+            assert period.start == pd.Timestamp("2026-10-30T00:45")
+            assert period.end == pd.Timestamp("2026-10-30T04:15")
+
     def test_unavailable_charts_are_skipped(self):
         self.available = ["loadforecast_power_w", "loadakkudoktor_mean_power_w"]
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))

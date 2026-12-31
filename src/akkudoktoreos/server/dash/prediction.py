@@ -284,12 +284,21 @@ def _interval_controls(
     )
 
 
+def _period(predictions: pd.DataFrame) -> Range1d:
+    """One time axis for PV, price and load, although prices often end earlier."""
+    margin = pd.Timedelta(minutes=15)
+    forecasts = predictions.loc[:, ~predictions.columns.str.startswith("weather_")]
+    times = forecasts.dropna(thresh=2)["date_time"]  # The time and a value
+    return Range1d(start=times.min() - margin, end=times.max() + margin)
+
+
 def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["pvforecast"]["provider"]
 
     plot = create_figure(
         x_axis_type="datetime",
+        x_range=_period(predictions),
         title=tr("PV Power Prediction ({provider})", provider=provider),
         x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
         y_axis_label=tr("Power [W]"),
@@ -318,6 +327,7 @@ def ElectricityPriceForecast(
 
     plot = create_figure(
         x_axis_type="datetime",
+        x_range=_period(predictions),
         y_range=Range1d(
             predictions["elecprice_marketprice_kwh"].min() - 0.1,
             predictions["elecprice_marketprice_kwh"].max() + 0.1,
@@ -432,6 +442,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         provider = f"{provider}, {year_energy} kWh"
 
     plot = create_figure(
+        x_range=_period(predictions),
         title=tr("Load Prediction ({provider})", provider=provider),
         x_axis_type="datetime",
         x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
