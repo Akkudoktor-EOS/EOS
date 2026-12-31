@@ -820,7 +820,7 @@ def _plane_form_data(plane: dict[str, Any]) -> dict[str, str]:
         if isinstance(value, bool):
             value = str(value).lower()
         elif isinstance(value, list):
-            value = ", ".join(str(item) for item in value)
+            value = "; ".join(str(item) for item in value)
         data[key] = "" if value is None else str(value)
     return data
 
@@ -911,7 +911,9 @@ class TestSavePlane:
         ("field", "value", "expected"),
         [
             ("userhorizon", "north", "Horizonthöhen"),
-            ("userhorizon", "10,5, 20,5", "Dezimalpunkt"),
+            ("userhorizon", "10,5, 20,5", "Semikolons"),
+            ("userhorizon", "10,5,20,5", "Semikolons"),
+            ("userhorizon", "10,20", "Semikolons"),
             ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
             ("peakpower", "wrong", "Modulleistung"),
             ("learning_guard_max_gap_seconds", "", "Gib einen Wert ein."),
@@ -978,6 +980,11 @@ class TestSavePlane:
 
 class TestSubmittedPlane:
     """Conversion of the values shown in a plane form."""
+
+    def test_horizon_accepts_both_decimal_styles(self) -> None:
+        data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        data["userhorizon"] = "10,5; 20.25;30"
+        assert pvplanes._submitted_plane(data)["userhorizon"] == [10.5, 20.25, 30]
 
     def test_unchanged_empty_horizon_and_whitespace_survive(self) -> None:
         original = PVForecastPlaneSetting(name="  roof  ", userhorizon=[]).model_dump(mode="json")

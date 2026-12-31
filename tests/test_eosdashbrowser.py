@@ -325,7 +325,7 @@ class TestEOSdashInBrowser:
             dash.page.fill("#pv-plane-new-inverter_paco", "3000")
             dash.page.get_by_text("Advanced settings", exact=True).click()
             dash.page.fill("#pv-plane-new-measurement_key", "pv-west-w")
-            dash.page.fill("#pv-plane-new-userhorizon", "1, 2, 3")
+            dash.page.fill("#pv-plane-new-userhorizon", "1; 2; 3")
             dash.page.fill("#pv-plane-new-surface_azimuth", "400")
             dash.swap(
                 lambda: dash.page.locator(

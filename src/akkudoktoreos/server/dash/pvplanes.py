@@ -2,7 +2,6 @@
 
 import json
 import math
-import re
 from typing import Any, Union
 
 from fasthtml.common import (
@@ -122,7 +121,7 @@ def _field(name: str, value: Any, suffix: str) -> Div:
     if name == "learning_guard_max_gap_seconds":
         description = "Maximum gap between learning guard readings in seconds (1–3600)."
     if name == "userhorizon":
-        description = "Horizon elevation angles in degrees, evenly spaced clockwise from north. Separate values with commas."
+        description = "Horizon elevation angles in degrees, evenly spaced clockwise from north. Separate values with semicolons, e.g. 10.5; 20."
     element_id = f"pv-plane-{suffix}-{name}"
     if name in BOOL_FIELDS:
         choices: tuple[tuple[str, str], ...] = (("false", tr("No")), ("true", tr("Yes")))
@@ -146,7 +145,7 @@ def _field(name: str, value: Any, suffix: str) -> Div:
         )
     else:
         if name == "userhorizon" and isinstance(value, list):
-            value = ", ".join(str(item) for item in value)
+            value = "; ".join(str(item) for item in value)
         control = Input(
             name=name,
             id=element_id,
@@ -195,7 +194,7 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
         if name in shown:
             previous = shown[name]
             if name == "userhorizon" and isinstance(previous, list):
-                displayed = ", ".join(str(item) for item in previous)
+                displayed = "; ".join(str(item) for item in previous)
             elif isinstance(previous, bool):
                 displayed = str(previous).lower()
             else:
@@ -212,19 +211,17 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(tr("Choose a valid value."))
             values[name] = raw == "true"
         elif name == "userhorizon":
-            if re.search(r",\s", raw) and re.search(r",\S", raw):
-                # "10,5, 20,5": a decimal comma would silently become two elevations
-                raise ValueError(
-                    tr(
-                        "Use a decimal point and separate all numbers the same way for {field}, e.g. 10.5, 20.",
-                        field=tr(FIELD_LABELS[name]),
-                    )
-                )
             try:
-                values[name] = [float(part.strip()) for part in raw.split(",")]
+                # A lone comma could be a separator from the previous form.
+                if "," in raw and ";" not in raw:
+                    raise ValueError(raw)
+                values[name] = [float(part.strip().replace(",", ".")) for part in raw.split(";")]
             except ValueError:
                 raise ValueError(
-                    tr("Enter comma-separated numbers for {field}.", field=tr(FIELD_LABELS[name]))
+                    tr(
+                        "Separate values for {field} with semicolons, e.g. 10.5; 20.",
+                        field=tr(FIELD_LABELS[name]),
+                    )
                 ) from None
             if not all(math.isfinite(value) for value in values[name]):
                 raise ValueError(
