@@ -315,6 +315,13 @@ class TestEOSdashInBrowser:
             dash.page.press("#pv-plane-new-module-power", "Enter")
             assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
             assert requests.get(planes_url, timeout=10).json() == []
+            # A closed section with an invalid value opens, so the browser can show its message
+            calculator = dash.page.get_by_text("Calculate peak power from modules", exact=True)
+            dash.page.fill("#pv-plane-new-module-count", "1.5")
+            calculator.click()
+            form.locator("button[type=submit]").click()
+            assert dash.page.locator("#pv-plane-new-module-count").is_visible()
+            dash.page.fill("#pv-plane-new-module-count", "7")
             dash.page.fill("#pv-plane-new-inverter_paco", "3000")
             dash.page.get_by_text("Advanced settings", exact=True).click()
             dash.page.fill("#pv-plane-new-measurement_key", "pv-west-w")

@@ -101,6 +101,13 @@ SELECT_FIELDS = {
     ),
 }
 
+# The browser does not submit a form with an invalid value. It can not show its message at an
+# input in a closed section, so the button would seem to do nothing.
+OPEN_SECTIONS = (
+    "for (let section = this.closest('details'); section;"
+    " section = section.parentElement.closest('details')) section.open = true"
+)
+
 
 def _field(name: str, value: Any, suffix: str) -> Div:
     """Render a labelled input and the model's description."""
@@ -145,6 +152,7 @@ def _field(name: str, value: Any, suffix: str) -> Div:
             value="" if value is None else str(value),
             type="number" if name in NUMBER_FIELDS | INTEGER_FIELDS else "text",
             step="1" if name in INTEGER_FIELDS else "any" if name in NUMBER_FIELDS else None,
+            oninvalid=OPEN_SECTIONS,
             cls="border rounded px-3 py-2 w-full",
         )
     direction = None
@@ -339,6 +347,7 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
                         step="1",
                         value=str(submitted.get("calculator_count", "")) if submitted else "",
                         onkeydown=calculate_on_enter,
+                        oninvalid=OPEN_SECTIONS,
                         cls="border rounded px-3 py-2 w-full",
                     ),
                     cls="space-y-1",
@@ -354,6 +363,7 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
                         step="any",
                         value=str(submitted.get("calculator_power", "")) if submitted else "",
                         onkeydown=calculate_on_enter,
+                        oninvalid=OPEN_SECTIONS,
                         cls="border rounded px-3 py-2 w-full",
                     ),
                     cls="space-y-1",
