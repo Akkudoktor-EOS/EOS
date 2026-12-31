@@ -170,6 +170,8 @@ so that the battery can charge more in these hours.
   [Operation modes](#operation-modes).
 - With PV, also set `pv_charge_switchable` if PV charging can be switched off. EOS can then sell PV
   first instead of charging the battery.
+- Battery wear counts only if you set `levelized_cost_of_storage_amt_kwh` of the battery, which is
+  0 by default. Without it, EOS also cycles the battery for small gains.
 - EOS Connect overwrites `feedintariff.direct_marketing_enabled` with its own setting, see
   [EOS Connect](integration.md#eos-connect).
 - EOS does not distinguish where the stored energy comes from. The plan can sell energy that was
