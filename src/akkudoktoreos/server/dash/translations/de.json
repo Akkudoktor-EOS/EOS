@@ -1215,6 +1215,8 @@
   "Save plane": "Fläche speichern",
   "Plane {number}": "Fläche {number}",
   "Add PV plane": "PV-Fläche hinzufügen",
+  "Recover unsaved plane as new": "Ungespeicherte Eingaben als neue Fläche übernehmen",
+  "The saved plane was changed or removed. You can save your entries as a new plane or reload and edit the current plane.": "Die gespeicherte Fläche wurde geändert oder gelöscht. Du kannst deine Eingaben als neue Fläche speichern oder die Seite neu laden und die aktuelle Fläche bearbeiten.",
   "Delete plane": "Fläche löschen",
   "Add one plane for each group of modules with the same orientation and tilt.": "Füge für jede Modulgruppe mit gleicher Ausrichtung und Neigung eine Fläche hinzu.",
   "PV planes": "PV-Flächen",

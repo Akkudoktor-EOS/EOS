@@ -292,6 +292,14 @@ def PVPlanesEditor(
 ) -> Card:
     """Render the PV plane editor and one form to add a plane."""
     cards = []
+    recover = False
+    if submitted and submitted.get("plane_index") != "new":
+        try:
+            index = int(submitted["plane_index"])
+            shown = json.loads(str(submitted["shown"]))
+            recover = index < 0 or index >= len(planes) or planes[index] != shown
+        except (ValueError, KeyError, TypeError):
+            recover = True
     for index, plane in enumerate(planes):
         index_text = str(index)
         name = plane.get("name") or tr("Plane {number}", number=index + 1)
@@ -314,7 +322,9 @@ def PVPlanesEditor(
                 _plane_form(
                     plane,
                     index_text,
-                    submitted if submitted and submitted.get("plane_index") == index_text else None,
+                    submitted
+                    if submitted and not recover and submitted.get("plane_index") == index_text
+                    else None,
                 ),
                 Details(
                     Summary(tr("Delete plane"), cls="cursor-pointer mt-4"),
@@ -330,19 +340,31 @@ def PVPlanesEditor(
                         hx_swap="innerHTML",
                     ),
                 ),
-                open=bool(submitted and submitted.get("plane_index") == index_text),
+                open=bool(submitted and not recover and submitted.get("plane_index") == index_text),
                 cls="border rounded p-4",
             )
         )
     cards.append(
         Details(
-            Summary(tr("Add PV plane"), cls="cursor-pointer font-medium"),
+            Summary(
+                tr("Recover unsaved plane as new") if recover else tr("Add PV plane"),
+                cls="cursor-pointer font-medium",
+            ),
+            P(
+                tr(
+                    "The saved plane was changed or removed. You can save your entries as a new plane or reload and edit the current plane."
+                )
+            )
+            if recover
+            else None,
             _plane_form(
                 {},
                 "new",
-                submitted if submitted and submitted.get("plane_index") == "new" else None,
+                submitted
+                if submitted and (recover or submitted.get("plane_index") == "new")
+                else None,
             ),
-            open=bool(submitted and submitted.get("plane_index") == "new"),
+            open=bool(submitted and (recover or submitted.get("plane_index") == "new")),
             cls="border rounded p-4",
         )
     )

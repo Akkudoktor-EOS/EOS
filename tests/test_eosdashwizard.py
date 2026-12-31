@@ -888,9 +888,21 @@ class TestPVPlanesEditor:
         html = to_xml(pvplanes.PVPlanesEditor([current], status, data))
         assert "changed meanwhile" in html
         assert 'value="Unsaved"' in html
-        form = BeautifulSoup(html, "html.parser").select_one("form input[name=shown]")
+        form = BeautifulSoup(html, "html.parser").select_one(
+            "form:has(input[name=plane_index][value=new])"
+        )
         assert form is not None
-        assert json.loads(form["value"]) == original
+        assert json.loads(form.select_one("input[name=shown]")["value"]) == original
+        assert "Recover unsaved plane as new" in html
+
+    def test_conflict_after_deletion_keeps_unsaved_plane(self):
+        original = PVForecastPlaneSetting(name="Original").model_dump(mode="json")
+        data = self.form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), name="Unsaved")
+        html = to_xml(pvplanes.PVPlanesEditor([], "conflict", data))
+        assert "Recover unsaved plane as new" in html
+        assert 'value="Unsaved"' in html
+        assert 'name="plane_index" value="new"' in html
 
 
 class TestPeakpowerHelper:

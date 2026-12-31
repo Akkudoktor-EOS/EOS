@@ -318,6 +318,22 @@ class TestEOSdashInBrowser:
             assert plane["measurement_key"] == "pv-west-w"
             assert plane["userhorizon"] == [1, 2, 3]
             dash.page.get_by_text("West", exact=True).first.click()
+            dash.page.fill("#pv-plane-0-peakpower", "3.7")
+            requests.put(planes_url, json=[], timeout=10).raise_for_status()
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value='0']) button[type=submit]"
+                ).click()
+            )
+            assert dash.page.input_value("#pv-plane-new-peakpower") == "3.7"
+            assert "Recover unsaved plane as new" in dash.page_text()
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value=new]) button[type=submit]"
+                ).click()
+            )
+            assert requests.get(planes_url, timeout=10).json()[0]["peakpower"] == 3.7
+            dash.page.get_by_text("West", exact=True).first.click()
             dash.page.fill("#pv-plane-0-peakpower", "4.2")
             dash.swap(
                 lambda: dash.page.locator(
