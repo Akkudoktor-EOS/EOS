@@ -442,7 +442,7 @@
   "Tibber API access token.": "Zugriffstoken für die Tibber-API.",
   "Optional Tibber home id. If omitted, the first home with a subscription is used.": "Optionale Tibber-Haushaltskennung. Ohne Angabe wird der erste Haushalt mit einem Vertrag verwendet.",
   "Available electricity price provider ids.": "Verfügbare Strompreisanbieter-Kennungen.",
-  "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.": "Aktiviert die einspeisebewusste OHMRAKEL42-Optimierung. Verkaufserlöse stammen weiterhin vom konfigurierten Einspeiseanbieter oder einer expliziten Prognose; Bezugspreise ersetzen sie niemals.",
+  "Allow OHMRAKEL42 to discharge batteries into the grid when this lowers the costs, also with a fixed feed-in tariff. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.": "Erlaubt OHMRAKEL42, Batterien ins Netz zu entladen, wenn das die Kosten senkt, auch bei fester Einspeisevergütung. Verkaufserlöse stammen weiterhin vom konfigurierten Einspeiseanbieter oder einer expliziten Prognose; Bezugspreise ersetzen sie niemals.",
   "Feed in tariff provider id of provider to be used.": "Kennung des zu verwendenden Einspeisevergütungsanbieters.",
   "Path to the file to import feed in tariff data from.": "Pfad zur Datei mit zu importierenden Einspeisevergütungen.",
   "JSON string, dictionary of feed in tariff forecast value lists.": "JSON-Zeichenfolge mit einem Wörterbuch aus Wertelisten der Einspeisevergütungsprognose.",

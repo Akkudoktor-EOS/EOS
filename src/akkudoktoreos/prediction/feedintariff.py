@@ -30,8 +30,9 @@ class FeedInTariffCommonSettings(SettingsBaseModel):
     direct_marketing_enabled: bool = Field(
         default=False,
         description=(
-            "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the "
-            "configured feed-in provider or explicit forecast; purchase prices never replace them."
+            "Allow OHMRAKEL42 to discharge batteries into the grid when this lowers the costs, "
+            "also with a fixed feed-in tariff. Sale revenues remain those of the configured "
+            "feed-in provider or explicit forecast; purchase prices never replace them."
         ),
     )
 

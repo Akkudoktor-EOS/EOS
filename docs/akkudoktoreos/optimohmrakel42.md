@@ -144,8 +144,34 @@ battery reserve (`reserve_soc_percentage`) keeps energy from planned discharge. 
 bind are lifted: a battery that is planned full, but had to discharge unexpectedly, charges again.
 
 If the battery cannot store the whole excess of the following day, energy sold before the peak
-makes room for it. This needs no further setting: with direct marketing enabled the search sells
-stored energy whenever the cost balance improves, also at a fixed tariff.
+makes room for it, see [Battery export to the grid](#battery-export-to-the-grid).
+
+For the heat pump EOS sets temperature targets and limits. The planned electric power is a
+forecast of consumption. The end-of-slot target uses the following slot's temperature band.
+With a presence forecast, the current slot's protection minimum sets the lower control limit.
+The optimizer uses the occupied comfort minimum to price a colder room. For example, with
+14 °C protection and a 20 °C occupied minimum, a planned room temperature of 19 °C can be
+sent as the target with a lower limit of 14 °C. When heating is available the target respects
+the protection minima of the current and following slots. A blocked slot disables heating
+and can report a target and lower limit below protection.
+
+### Battery export to the grid
+
+A battery discharges into the grid only with `feedintariff.direct_marketing_enabled`, which is off
+by default. Despite its name, the setting also works with a fixed feed-in tariff. The search
+then sells stored energy whenever the cost balance improves. For example, it can empty the battery
+before hours with a negative electricity price, so that the battery can charge more in these hours.
+
+- EOS exports a battery only in slots with a feed-in tariff above 0.
+- The controller must carry out the mode `GRID_SUPPORT_EXPORT`, see
+  [Operation modes](#operation-modes).
+- With PV, also set `pv_charge_switchable` if PV charging can be switched off. EOS can then sell PV
+  first instead of charging the battery.
+- EOS Connect overwrites `feedintariff.direct_marketing_enabled` with its own setting, see
+  [EOS Connect](integration.md#eos-connect).
+- EOS does not distinguish where the stored energy comes from. The plan can sell energy that was
+  charged from the grid, also during the hours with a negative price. Check whether your feed-in
+  contract allows this before you enable the setting.
 
 With direct marketing enabled, each battery can sell stored energy at the power levels in
 its `grid_export_rates`. An empty list disables sales from that battery. PV surplus can still
@@ -157,20 +183,13 @@ value to stored energy. When PV and batteries feed in together, the pooled estim
 differ from a per-inverter simulation. Within the control horizon, EOS simulates each pair
 and uses each battery's own export levels.
 
-For the heat pump EOS sets temperature targets and limits. The planned electric power is a
-forecast of consumption. The end-of-slot target uses the following slot's temperature band.
-With a presence forecast, the current slot's protection minimum sets the lower control limit.
-The optimizer uses the occupied comfort minimum to price a colder room. For example, with
-14 °C protection and a 20 °C occupied minimum, a planned room temperature of 19 °C can be
-sent as the target with a lower limit of 14 °C. When heating is available the target respects
-the protection minima of the current and following slots. A blocked slot disables heating
-and can report a target and lower limit below protection.
-
 ## Settings
 
 | Setting | Meaning |
 | --- | --- |
 | `devices.batteries.<id>.discharge_rates` | Available discharge levels with a capable adapter, default 0.1 … 1.0 |
+| `feedintariff.direct_marketing_enabled` | Batteries may export to the grid, also at a fixed tariff, default off |
+| `devices.batteries.<id>.grid_export_rates` | Available export levels, an empty list disables the export |
 | `devices.batteries.<id>.pv_charge_switchable` | PV charging may be switched off per slot, default off |
 | `devices.batteries.<id>.adapter_supports_pv_charge_limit` | PV charge power limited per slot, default off |
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
