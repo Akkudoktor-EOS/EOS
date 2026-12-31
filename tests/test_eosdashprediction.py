@@ -359,6 +359,23 @@ class TestPrediction:
         for panel, count in zip(page.select("[data-forecast-day]"), hours):
             assert f"{count}.00 kWh" in panel.text and "partial" not in panel.text
 
+    def test_hours_across_midnight_are_cut(self) -> None:
+        """In Kathmandu, a full hour of UTC starts 45 minutes after a local hour."""
+        day = to_datetime("2026-05-01", in_timezone="Asia/Kathmandu")
+        start = day.int_timestamp * 1000
+        hours = [start - 900_000 + i * 3_600_000 for i in range(26)]
+        overview = {
+            "timezone": "Asia/Kathmandu",
+            "today": start,
+            "generated_at": start,
+            "price": {"price": [[t, 10] for t in hours]},
+        }
+        panel = BeautifulSoup(to_xml(prediction._day(overview, day, False)), "html.parser")
+        slider = panel.select_one("input[type=range]")
+        assert slider is not None and slider["max"] == "24"
+        assert slider["aria-valuetext"] == "00:00 – 00:45"
+        assert "Incomplete" not in panel.text
+
     @pytest.mark.parametrize("tomorrow_count", [1, 2])
     def test_quarter_hour_price_with_hourly_power(
         self, monkeypatch: pytest.MonkeyPatch, tomorrow_count: int
