@@ -487,9 +487,13 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
         result.raise_for_status()
         overview = result.json()
     except requests.RequestException as err:
-        return Error(
+        error = Error(
             tr("Can not retrieve predictions from {server}: {err}", server=server, err=err)
         )
+        if isinstance(err, requests.ConnectionError):
+            return error
+        # Only the overview failed: the entire forecast does not need it.
+        return Div(error, *_details(server, dark), cls="space-y-4")
 
     today = to_datetime(overview["today"] / 1000, in_timezone=overview["timezone"])
     entire, details = _details(server, dark)

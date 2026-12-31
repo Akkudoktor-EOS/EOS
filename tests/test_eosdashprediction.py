@@ -241,7 +241,10 @@ class TestAvailablePredictionSeries:
 
 
 class TestPrediction:
-    def test_the_entire_forecast_can_be_shown(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("overview_status", [200, 500])
+    def test_the_entire_forecast_can_be_shown(
+        self, monkeypatch: pytest.MonkeyPatch, overview_status: int
+    ) -> None:
         """People choose the prediction hours on purpose, so no day of them may be missing."""
         start = to_datetime("2026-05-01", in_timezone="Europe/Berlin")
         times = [start.add(hours=hour) for hour in range(10 * 24)]
@@ -259,18 +262,26 @@ class TestPrediction:
                 "tz": "Europe/Berlin",
             },
         }
-        monkeypatch.setattr(
-            prediction.requests,
-            "get",
-            lambda url, **kwargs: Mock(status_code=200, json=lambda: answers[url.split("/")[-1]]),
-        )
+
+        def get(url: str, **kwargs: object) -> Mock | requests.Response:
+            if url.endswith("/overview") and overview_status != 200:
+                failed = requests.Response()
+                failed.status_code = overview_status
+                return failed
+            return Mock(status_code=200, json=lambda: answers[url.split("/")[-1]])
+
+        monkeypatch.setattr(prediction.requests, "get", get)
         draw = Mock(side_effect=lambda plot: plot.title.text)
         monkeypatch.setattr(prediction, "Bokeh", draw)
         page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")
 
-        assert page.select(".prediction-days label")[2].text.strip() == "Entire forecast"
         entire = page.select_one("[data-forecast-day='2']")
-        assert entire is not None and entire.has_attr("hidden")
+        if overview_status == 200:
+            assert page.select(".prediction-days label")[2].text.strip() == "Entire forecast"
+            assert entire is not None and entire.has_attr("hidden")
+        else:
+            assert entire is None and "Can not retrieve predictions" in page.text
+            entire = page
         assert draw.call_count == 3
         for chart in (drawn.args[0] for drawn in draw.call_args_list):
             assert chart.title.text in entire.text
