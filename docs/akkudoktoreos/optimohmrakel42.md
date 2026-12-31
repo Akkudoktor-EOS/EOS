@@ -166,6 +166,9 @@ replaced cheaply: the search can empty the battery before hours with a negative 
 so that the battery can charge more in these hours.
 
 - EOS exports a battery only in slots with a feed-in tariff above 0.
+- With a tariff below 0, the setting also changes the plan for PV: EOS then expects that the surplus
+  is curtailed and counts it as a loss. It sends no command for this. If your inverter still feeds
+  in, you pay for it and the plan does not show these costs.
 - The controller must carry out the mode `GRID_SUPPORT_EXPORT`, see
   [Operation modes](#operation-modes).
 - With PV, also set `pv_charge_switchable` if PV charging can be switched off. EOS can then sell PV
