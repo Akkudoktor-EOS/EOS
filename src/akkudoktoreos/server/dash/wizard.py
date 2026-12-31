@@ -1263,7 +1263,7 @@ def Wizard(
         eos_port (Union[str, int]): The port of the EOS server.
         data (Optional[dict], optional): Request data: the step to show in ``wizard_step`` and
             optionally an ``action`` (``update`` a configuration value, ``add_entry`` or
-            ``delete_entry`` of a group, ``save_to_file``,
+            ``delete_entry`` of a group, ``save_pv_plane``, ``save_to_file``,
             ``peakpower_from_modules``).
 
     Returns:

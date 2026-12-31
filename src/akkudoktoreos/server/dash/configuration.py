@@ -669,6 +669,10 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         data (dict): Request data: the config name in ``key``, the change in ``action``
             (``add_entry``, ``delete_entry`` or ``change_entry``), and ``entry_key``, ``entry``
             and ``change`` as needed by ``changed_group``. ``entry`` and ``change`` are JSON text.
+
+    Returns:
+        Any: The group before the change if EOS did not answer the write, so that the change may be
+            in effect. Otherwise None.
     """
     key = data["key"]
     server = f"http://{eos_host}:{eos_port}"
