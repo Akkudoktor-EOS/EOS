@@ -527,8 +527,10 @@ control:
   `NON_EXPORT`, and `IDLE` with `adapter_supports_pv_charge_limit`.
 - A periodic full charge is held with PV only if `FORCED_CHARGE` is not in the list. If
   `NON_EXPORT` is missing as well, a full charge from the grid (`full_charge_allow_grid`) that waits
-  for its measurement (`full_charge_completion` `measurement`) is rejected. With an inverter that
-  cannot charge from the grid, the run fails with the battery, the time slot and the reason.
+  for its measurement (`full_charge_completion` `measurement`) is rejected. EOS only logs a warning
+  if the interval comes from the battery profile. While such a full charge is held, and also with
+  an inverter that cannot charge from the grid, runs fail with the battery, the time slot and the
+  reason.
 - If you change the list and the next run gives no new plan, EOS checks the rest of the last plan.
   If a battery needs a mode there that is no longer in its list, its instructions are removed from
   the plan. The instructions of the other devices stay.

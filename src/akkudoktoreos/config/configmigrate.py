@@ -842,8 +842,13 @@ def migrate_config_data(
             planning settings are always checked, except for what depends on settings that only
             the environment may hold.
     """
-    # The environment can hold settings the data depends on. The setup checks them together.
-    with validating_with(_site_settings(config_data, overrides)), validating_partial_update():
+    # The environment can hold device settings the data depends on. The setup checks them together.
+    # Without any, a file that is not valid is refused here, before the migrated one replaces it.
+    if overrides is None or any(source.get("devices") for source in overrides):
+        partial: contextlib.AbstractContextManager[None] = validating_partial_update()
+    else:
+        partial = contextlib.nullcontext()
+    with validating_with(_site_settings(config_data, overrides)), partial:
         return _migrate_config_data(config_data, reject_invalid)
 
 

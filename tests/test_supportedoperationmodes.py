@@ -32,6 +32,7 @@ from akkudoktoreos.core.emplan import (
 )
 from akkudoktoreos.core.ems import EnergyManagement
 from akkudoktoreos.core.emsettings import EnergyManagementMode
+from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
@@ -218,6 +219,27 @@ class TestSetting:
         refused = client.put("/v1/config/restore", json=body)
         assert refused.status_code == 400
         assert "pv_charge_switchable" in refused.text
+
+    @pytest.mark.parametrize(
+        ("others", "version", "planned"),
+        [
+            # Checked while the settings are loaded: no profile can be read yet.
+            ({**FULL_CHARGE, "profile_adjustment": {}}, __version__, True),
+            (FULL_CHARGE, __version__, False),
+            (FULL_CHARGE, "0.3.0", False),
+        ],
+    )
+    def test_eos_starts_with_every_list_and_keeps_an_invalid_file(
+        self, uncreated_config: Path, others: dict[str, Any], version: str, planned: bool
+    ) -> None:
+        battery = {"device_id": "b", "supported_operation_modes": ["SELF_CONSUMPTION"], **others}
+        text = json.dumps(
+            {"general": {"version": version}, "devices": {"batteries": {"b": battery}}}
+        )
+        uncreated_config.parent.mkdir(parents=True, exist_ok=True)
+        uncreated_config.write_text(text)
+        assert (get_config(init=True).planning_block() is None) is planned
+        assert planned or uncreated_config.read_text() == text
 
 
 class TestSearch:

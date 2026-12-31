@@ -177,6 +177,13 @@ PlannedBatteryMode = Literal[
 ]
 
 
+_FULL_CHARGE_HOLD_UNSUPPORTED = (
+    "A full charge from the grid (full_charge_allow_grid) that waits for its measurement "
+    "(full_charge_completion) holds the battery and needs FORCED_CHARGE or NON_EXPORT in "
+    "supported_operation_modes."
+)
+
+
 class BatteryProfileAdjustment(SettingsBaseModel):
     """How a battery unit differs from its battery profile.
 
@@ -970,8 +977,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         limit (a higher one has no effect), whether the default power limit
         for a generic profile without own power limits lowers the profile
         power (only for charging of an electric vehicle, EOS never discharges
-        it), and whether a minimum charging power above the highest charge
-        level leaves none to plan with.
+        it), whether a minimum charging power above the highest charge level
+        leaves none to plan with, and whether the full charge interval of the
+        profile leads to a hold that no supported operation mode allows.
 
         Returns:
             ``(errors, warnings)``: messages naming the battery. No errors means
@@ -998,6 +1006,15 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             ], []
         warnings: list[str] = []
         is_vehicle = self._fallback_profile == VEHICLE_DEFAULT_PROFILE  # see as_vehicle()
+        if (
+            not is_vehicle
+            and self._cannot_hold_full_charge()
+            and resolve_full_charge(self, profile).interval_days is not None
+        ):
+            warnings.append(
+                f"Battery '{self.device_id}': {_FULL_CHARGE_HOLD_UNSUPPORTED} Otherwise runs fail "
+                "while the full charge is held."
+            )
         for name, limit_w, profile_cap_w, default_w, peak_w in (
             (
                 "max_charge_power_w",
@@ -1643,6 +1660,16 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             )
         return modes
 
+    def _cannot_hold_full_charge(self) -> bool:
+        """Return whether a full charge has to be held, but no supported mode can hold it."""
+        modes = self.supported_operation_modes
+        return (
+            modes is not None
+            and self.full_charge_allow_grid
+            and self.full_charge_completion == "measurement"
+            and not {"FORCED_CHARGE", "NON_EXPORT"} & set(modes)
+        )
+
     @model_validator(mode="after")
     def _validate_supported_modes_of_other_settings(self) -> "BatteriesCommonSettings":
         modes = self.supported_operation_modes
@@ -1655,17 +1682,12 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "supported_operation_modes contains IDLE, which needs pv_charge_switchable = true. "
                 "Set it or remove IDLE."
             )
+        # An interval of the profile cannot be read here, see check_profile().
         if (
-            self.full_charge_allow_grid
-            and self.full_charge_completion == "measurement"
-            and not {"FORCED_CHARGE", "NON_EXPORT"} & set(modes)
-            and self.resolve_full_charge().interval_days is not None
+            self.profile_adjustment.full_charge_interval_days is not None
+            and self._cannot_hold_full_charge()
         ):
-            raise ValueError(
-                "A full charge from the grid (full_charge_allow_grid) that waits for its "
-                "measurement (full_charge_completion) holds the battery and needs FORCED_CHARGE "
-                "or NON_EXPORT in supported_operation_modes."
-            )
+            raise ValueError(_FULL_CHARGE_HOLD_UNSUPPORTED)
         # A window without a value uses reserve_soc_percentage. No window means every slot.
         windows = self.reserve_soc_time_windows.windows if self.reserve_soc_time_windows else []
         reserves = [
