@@ -279,7 +279,10 @@ class TestEOSdashInBrowser:
     eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
 
     def test_pv_plane_editor(self, dash: DashPage, servers: dict[str, Any]) -> None:
-        """Create, edit and delete a plane through the wizard and the real EOS API."""
+        """Create, recover, edit and delete a plane in the browser and the real EOS API.
+
+        This takes over one second because it waits for each browser request and page update.
+        """
         api = str(servers["server"])
         provider_url = f"{api}/v1/config/pvforecast/provider"
         planes_url = f"{api}/v1/config/pvforecast/planes"
