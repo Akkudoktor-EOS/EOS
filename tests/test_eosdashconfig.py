@@ -457,3 +457,37 @@ class TestConfigurationPage:
         card = field.find_parent("details")
         assert card is not None and card.has_attr("open")
         assert "Latitude must be a number" in card.get_text()
+
+    @pytest.mark.parametrize(
+        ("pv_provider", "db_provider", "expect_notice"),
+        [
+            pytest.param("PVForecastAdaptiveAkkudoktor", None, True, id="adaptive-none"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "NoDB", True, id="adaptive-nodb"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "SQLite", False, id="adaptive-sqlite"),
+            pytest.param("PVForecastAkkudoktor", None, False, id="other-provider"),
+        ],
+    )
+    def test_adaptive_pv_without_database_shows_notice(
+        self,
+        client: TestClient,
+        values: dict[str, Any],
+        pv_provider: str,
+        db_provider: str | None,
+        expect_notice: bool,
+    ) -> None:
+        """The pvforecast.provider card warns when adaptive PV learning has no persistent DB."""
+        values["pvforecast"]["provider"] = pv_provider
+        values["database"]["provider"] = db_provider
+        page = BeautifulSoup(config_page(client, "pvforecast.provider").html, "html.parser")
+        card = page.select_one("#pvforecast-provider-value-select")
+        assert card is not None
+        wrapper = card.find_parent("details")
+        assert wrapper is not None and wrapper.parent is not None
+        alerts = wrapper.parent.select("[role='alert']")
+        if expect_notice:
+            assert len(alerts) == 1
+            text = alerts[0].get_text()
+            assert "database.provider" in text
+            assert "SQLite" in text and "LMDB" in text
+        else:
+            assert alerts == []

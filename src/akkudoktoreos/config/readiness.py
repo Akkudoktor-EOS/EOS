@@ -109,6 +109,13 @@ PROVIDER_REQUIREMENTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
 }
 
+# Hint when adaptive PV learning runs without a persistent database.
+ADAPTIVE_PV_NO_DATABASE_HINT = (
+    "PVForecastAdaptiveAkkudoktor keeps its learning only in memory because "
+    "database.provider is not set or is NoDB, so every restart of EOS loses it. "
+    "Set database.provider to SQLite or LMDB to keep it."
+)
+
 # Fees of ElecFeeFixed; at least one of them has to be set
 ELECFEE_FIXED_FEES = tuple(
     f"elecfee.elecfeefixed.{name}.windows"
@@ -406,6 +413,15 @@ def check_prices(config: ConfigDict) -> list[str]:
     return list(dict.fromkeys(todo))
 
 
+def hint_pv(config: ConfigDict) -> list[str]:
+    """Advise enabling a persistent database when adaptive PV learning is volatile."""
+    if config_value(config, "pvforecast.provider") != "PVForecastAdaptiveAkkudoktor":
+        return []
+    if config_value(config, "database.provider") not in (None, "NoDB"):
+        return []
+    return [ADAPTIVE_PV_NO_DATABASE_HINT]
+
+
 def hint_prices(config: ConfigDict) -> list[str]:
     """Advise on the optional settings of prices: a feed-in tariff is not needed to plan."""
     if config_value(config, "feedintariff.provider"):
@@ -579,5 +595,6 @@ def config_readiness(
     }
     areas = {area: check() for area, check in checks.items()}
     hints: dict[str, list[str]] = {area: [] for area in areas}
+    hints["pv"] = hint_pv(config)
     hints["prices"] = hint_prices(config)
     return ConfigReadiness(ready=not any(areas.values()), areas=areas, hints=hints)

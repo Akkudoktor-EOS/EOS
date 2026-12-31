@@ -2475,6 +2475,88 @@ class TestDeviceSettings:
             logger.remove(sink_id)
 
 
+class TestAdaptivePVDatabaseWarning:
+    """Warnings when adaptive PV learning runs without a persistent database."""
+
+    def test_config_logs_adaptive_pv_database_warning_once(self, config_eos, monkeypatch):
+        from loguru import logger
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", ())
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            config_eos.merge_settings_from_dict(
+                {
+                    "pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"},
+                    "database": {"provider": None},
+                }
+            )
+            adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            assert len(adaptive) == 1
+            assert "database.provider" in adaptive[0]
+
+            config_eos.merge_settings_from_dict({"prediction": {"hours": 72}})
+            config_eos.set_nested_value("database/provider", "NoDB")
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+
+            messages.clear()
+            config_eos.log_adaptive_pv_database_warning(force=True)
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+
+            messages.clear()
+            config_eos.merge_settings_from_dict({"database": {"provider": "SQLite"}})
+            assert not [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            assert ConfigEOS._adaptive_pv_database_warning == ()
+
+            config_eos.set_nested_value("database/provider", "NoDB")
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
+    def test_reset_and_revert_update_adaptive_pv_database_warning(self, config_eos, monkeypatch):
+        from loguru import logger
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", ())
+        cfg_file = config_eos.general.config_file_path
+        assert cfg_file is not None
+        payload = {
+            "general": {"version": __version__},
+            "pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"},
+            "database": {"provider": "NoDB"},
+        }
+        cfg_file.write_text(json.dumps(payload), encoding="utf-8")
+        backup_file = cfg_file.with_suffix(".bak_adaptive")
+        backup_file.write_text(json.dumps(payload), encoding="utf-8")
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            config_eos.reset_settings()
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+
+            cfg_file.write_text(
+                json.dumps(
+                    {
+                        "general": {"version": __version__},
+                        "pvforecast": {"provider": "PVForecastAkkudoktor"},
+                        "database": {"provider": "SQLite"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            messages.clear()
+            config_eos.reset_settings()
+            assert ConfigEOS._adaptive_pv_database_warning == ()
+
+            config_eos.revert_settings("bak_adaptive")
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
+
 class TestConfigProviderValidation:
     """Provider ids are validated while the configuration is created."""
 

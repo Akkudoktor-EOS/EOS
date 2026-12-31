@@ -1205,6 +1205,7 @@ def ConfigCard(
     update_value: Optional[str],
     update_open: Optional[bool],
     update_form_factory: Optional[Callable[[str, str], Grid]] = None,
+    notice: Optional[str] = None,
 ) -> Card:
     """Creates a styled configuration card for displaying configuration details.
 
@@ -1227,6 +1228,7 @@ def ConfigCard(
             should be initially expanded.
         update_form_factory (Optional[Callable[[str, str], Grid]]): The factory to create a form to
             use to update the configuration value. Defaults to simple text input.
+        notice (Optional[str]): Optional non-blocking notice shown below the card summary.
 
     Returns:
         Card: A styled Card component containing the configuration details.
@@ -1305,7 +1307,9 @@ def ConfigCard(
             cls="space-y-4 gap-4",
             open=update_open,
         ),
+        Info(tr(notice)) if notice else None,
         cls="w-full",
+        body_cls="space-y-3" if notice else "space-y-6",
     )
 
 

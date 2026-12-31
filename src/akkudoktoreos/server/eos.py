@@ -3550,6 +3550,7 @@ def setup_eos_config(config_eos: ConfigEOS) -> None:
 
     # Make logger track logging changes in config
     config_eos.track_nested_value("/logging", logging_track_config)
+    config_eos.log_adaptive_pv_database_warning(force=True)
 
     # Ensure host and port config settings are at least set to default values
     if config_eos.server.host is None:
