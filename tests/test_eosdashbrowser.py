@@ -635,7 +635,7 @@ class TestEOSdashInBrowser:
 
         # The card of a list of items sends its updates to the wizard, too
         dash.page.click(f"{planes} button:has-text('Add item')")
-        dash.page.wait_for_selector(f"{planes} >> text=1 item", state="attached")
+        dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
 
         response = requests.put(

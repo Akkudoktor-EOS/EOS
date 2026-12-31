@@ -1369,7 +1369,14 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                     )
                     else None
                 )
-                content.append(Details(Summary(tr("Expert configuration")), card, helper))
+                # The card and the helper show the result of their own change, so they stay open
+                changed = action == "peakpower_from_modules" or (
+                    action in ("update", "add_entry")
+                    and str(data.get("key", "")).startswith(PV_PLANES)
+                )
+                content.append(
+                    Details(Summary(tr("Expert configuration")), card, helper, open=changed)
+                )
         elif card is not None:
             content.append(card)
 
