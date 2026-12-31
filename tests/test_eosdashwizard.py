@@ -893,6 +893,8 @@ class TestSavePlane:
             ("userhorizon", "10,5, 20,5", "Dezimalpunkt"),
             ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
             ("peakpower", "wrong", "Modulleistung"),
+            ("learning_guard_max_gap_seconds", "", "Gib einen Wert ein."),
+            ("correction_group", "x" * 129, "höchstens 128 Zeichen"),
         ],
     )
     def test_invalid_number_names_the_field_in_german(
@@ -959,6 +961,12 @@ class TestSubmittedPlane:
         data = _plane_form_data(original)
         data["shown"] = json.dumps(original)
         assert pvplanes._submitted_plane(data) == original
+
+    def test_whole_numbers_as_browsers_accept_them(self) -> None:
+        data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        data.update(shown="{}", inverter_paco="8e3", modules_per_string="10.0")
+        plane = pvplanes._submitted_plane(data)
+        assert (plane["inverter_paco"], plane["modules_per_string"]) == (8000, 10)
 
 
 class TestWizardPVOutage:

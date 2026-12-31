@@ -231,8 +231,12 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
                 )
         elif name in INTEGER_FIELDS:
             try:
-                values[name] = int(raw)
-            except ValueError:
+                # Browsers accept "8000.0" and "8e3" as whole numbers, too
+                number = float(raw)
+                if not number.is_integer():
+                    raise ValueError(raw)
+                values[name] = int(number)
+            except (ValueError, OverflowError):
                 raise ValueError(
                     tr("Enter a whole number for {field}.", field=tr(FIELD_LABELS[name]))
                 ) from None
@@ -279,6 +283,12 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
                 message = tr("Must be at most {limit}.", limit=detail["ctx"]["le"])
             elif detail["type"] == "greater_than_equal":
                 message = tr("Must be at least {limit}.", limit=detail["ctx"]["ge"])
+            elif detail["type"] == "int_type":
+                message = tr("Enter a value.")
+            elif detail["type"] == "string_too_long":
+                message = tr(
+                    "Must have at most {limit} characters.", limit=detail["ctx"]["max_length"]
+                )
             label = tr(FIELD_LABELS[field]) if field in FIELD_LABELS else tr("PV plane")
             messages.append(f"{label}: {tr(message)}")
         return Error(

@@ -1232,5 +1232,7 @@
   "Add one plane for each group of modules with the same orientation and tilt.": "Füge für jede Modulgruppe mit gleicher Ausrichtung und Neigung eine Fläche hinzu.",
   "PV planes": "PV-Flächen",
   "Expert configuration": "Expertenkonfiguration",
-  "Use a decimal point and separate all numbers the same way for {field}, e.g. 10.5, 20.": "Verwende für {field} den Dezimalpunkt und trenne alle Zahlen einheitlich, z. B. 10.5, 20."
+  "Use a decimal point and separate all numbers the same way for {field}, e.g. 10.5, 20.": "Verwende für {field} den Dezimalpunkt und trenne alle Zahlen einheitlich, z. B. 10.5, 20.",
+  "Enter a value.": "Gib einen Wert ein.",
+  "Must have at most {limit} characters.": "Darf höchstens {limit} Zeichen haben."
 }
