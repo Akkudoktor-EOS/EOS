@@ -116,10 +116,13 @@ def test_readiness_translation_preserves_setting_name():
         translated = translate_readiness(
             "PVForecastAdaptiveAkkudoktor keeps its learning only in memory because "
             "database.provider is not set or is NoDB, so every restart of EOS loses it. "
-            "Set database.provider to SQLite or LMDB to keep it."
+            "Set database.provider to SQLite or LMDB to keep future learning; "
+            "current in-memory learning is lost when switching."
         )
         assert "PVForecastAdaptiveAkkudoktor" in translated
         assert "database.provider" in translated
         assert "Arbeitsspeicher" in translated
+        assert "künftige Lerndaten" in translated
+        assert "verloren" in translated
     finally:
         LANGUAGE.reset(token)

@@ -2496,6 +2496,8 @@ class TestAdaptivePVDatabaseWarning:
             adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
             assert len(adaptive) == 1
             assert "database.provider" in adaptive[0]
+            assert "future learning" in adaptive[0]
+            assert "in-memory learning is lost when switching" in adaptive[0]
 
             config_eos.merge_settings_from_dict({"prediction": {"hours": 72}})
             config_eos.set_nested_value("database/provider", "NoDB")
@@ -2537,6 +2539,108 @@ class TestAdaptivePVDatabaseWarning:
 
             eos.setup_eos_config(config_eos)
             assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
+    @pytest.mark.parametrize("reload", [False, True], ids=["no-reload", "reload"])
+    def test_reload_mode_warns_only_in_serving_worker(self, config_eos, monkeypatch, reload):
+        """With server.reload, run_eos() stays silent and the worker warns once in lifespan."""
+        import asyncio
+
+        from loguru import logger
+
+        from akkudoktoreos.server import eos
+
+        async def noop_async(*args, **kwargs):
+            return None
+
+        class StubRetentionManager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def register(self, *args, **kwargs):
+                pass
+
+            async def run(self, *args, **kwargs):
+                return None
+
+        class StubMdnsAnnouncement:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                pass
+
+            async def stop(self):
+                return None
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", None)
+        config_eos.merge_settings_from_dict(
+            {
+                "pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"},
+                "database": {"provider": "NoDB"},
+                "server": {"reload": reload},
+            }
+        )
+        monkeypatch.setattr(
+            eos,
+            "logger",
+            SimpleNamespace(
+                remove=lambda: None,
+                info=lambda *a, **k: None,
+                warning=lambda *a, **k: None,
+                exception=lambda *a, **k: None,
+            ),
+        )
+        monkeypatch.setattr(eos, "logging_until_configured", lambda: None)
+        monkeypatch.setattr(eos, "logging_track_config", lambda *args: None)
+        monkeypatch.setattr(eos, "load_secret_files", lambda: [])
+        monkeypatch.setattr(eos, "load_addon_options", lambda: [])
+        monkeypatch.setattr(eos, "get_config", lambda init=False: config_eos)
+        monkeypatch.setattr(eos, "cli_parse_args", lambda: (SimpleNamespace(), []))
+        monkeypatch.setattr(eos, "fix_data_directories_permissions", lambda run_as_user: None)
+        monkeypatch.setattr(eos, "switch_user", lambda run_as_user: None)
+        monkeypatch.setattr(eos, "publish_port", lambda port: None)
+        monkeypatch.setattr(eos, "singletons_init", lambda: None)
+        monkeypatch.setattr(eos, "wait_for_port_free", lambda *args, **kwargs: None)
+        monkeypatch.setattr(eos, "end_main_process_on_stop", lambda: None)
+        reload_flags: list[bool] = []
+        monkeypatch.setattr(
+            eos.uvicorn, "run", lambda *args, **kwargs: reload_flags.append(kwargs["reload"])
+        )
+        monkeypatch.setattr(eos, "config_initialized", lambda: not reload)
+        monkeypatch.setattr(eos, "set_cache_folder", lambda path: None)
+        monkeypatch.setattr(eos, "load_eos_state", noop_async)
+        monkeypatch.setattr(eos, "save_eos_state", noop_async)
+        monkeypatch.setattr(eos, "stop_eosdash", noop_async)
+        monkeypatch.setattr(eos, "restart_in_place", lambda: None)
+        monkeypatch.setattr(eos, "RetentionManager", StubRetentionManager)
+        monkeypatch.setattr(eos, "MdnsAnnouncement", StubMdnsAnnouncement)
+
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            eos.run_eos()
+            assert reload_flags == [reload]
+            adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            if reload:
+                assert adaptive == []
+                assert ConfigEOS._adaptive_pv_database_warning is None
+            else:
+                assert len(adaptive) == 1
+                assert ConfigEOS._adaptive_pv_database_warning is not None
+
+            async def enter_lifespan():
+                async with eos.lifespan(eos.app):
+                    pass
+
+            asyncio.run(enter_lifespan())
+            adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            assert len(adaptive) == 1
+            assert "future learning" in adaptive[0]
+            assert "in-memory learning is lost when switching" in adaptive[0]
         finally:
             logger.remove(sink_id)
 

@@ -650,6 +650,8 @@ class TestReadiness:
             assert "database.provider" in readiness.hints["pv"][0]
             assert "SQLite" in readiness.hints["pv"][0]
             assert "LMDB" in readiness.hints["pv"][0]
+            assert "future learning" in readiness.hints["pv"][0]
+            assert "in-memory learning is lost when switching" in readiness.hints["pv"][0]
         else:
             assert readiness.hints["pv"] == []
 

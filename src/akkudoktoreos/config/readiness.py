@@ -113,7 +113,8 @@ PROVIDER_REQUIREMENTS: dict[str, dict[str, tuple[str, ...]]] = {
 ADAPTIVE_PV_NO_DATABASE_HINT = (
     "PVForecastAdaptiveAkkudoktor keeps its learning only in memory because "
     "database.provider is not set or is NoDB, so every restart of EOS loses it. "
-    "Set database.provider to SQLite or LMDB to keep it."
+    "Set database.provider to SQLite or LMDB to keep future learning; "
+    "current in-memory learning is lost when switching."
 )
 
 # Fees of ElecFeeFixed; at least one of them has to be set

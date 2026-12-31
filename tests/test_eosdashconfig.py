@@ -490,6 +490,8 @@ class TestConfigurationPage:
             text = alerts[0].get_text()
             assert "database.provider" in text
             assert "SQLite" in text and "LMDB" in text
+            assert "future learning" in text
+            assert "in-memory learning is lost when switching" in text
         else:
             assert alerts == []
 
@@ -500,4 +502,7 @@ class TestConfigurationPage:
         values["database"]["provider"] = "NoDB"
         client.cookies.set("eosdash_language", "de")
         page = BeautifulSoup(config_page(client, "pvforecast.provider").html, "html.parser")
-        assert "Arbeitsspeicher" in page.select("#config-sections [role='alert']")[0].get_text()
+        text = page.select("#config-sections [role='alert']")[0].get_text()
+        assert "Arbeitsspeicher" in text
+        assert "künftige Lerndaten" in text
+        assert "verloren" in text

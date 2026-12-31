@@ -332,7 +332,8 @@ not imported. `/status.storage` exposes the selected backend and persistence sta
 EOS logs a warning, adds a hint to `/v1/config/readiness`, and shows it next to
 `pvforecast.provider` in EOSdash when `PVForecastAdaptiveAkkudoktor` is selected
 with `null` or `NoDB`. What was learned in memory until then is not copied to the
-database: learning starts anew when you select one.
+database and is lost when switching: enabling `SQLite` or `LMDB` preserves future
+learning only.
 Changing the global database provider also affects other EOS persistence; choose it
 as part of the installation configuration.
 
