@@ -903,6 +903,8 @@ class TestSavePlane:
             ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
             ("peakpower", "wrong", "Modulleistung"),
             ("learning_guard_max_gap_seconds", "", "Gib einen Wert ein."),
+            ("peakpower", "nan", "endliche Zahl"),
+            ("surface_azimuth", "361", "Darf höchstens 360"),
             ("correction_group", "x" * 129, "höchstens 128 Zeichen"),
         ],
     )
@@ -1004,6 +1006,30 @@ class TestWizardPVOutage:
         assert "Unsaved unique roof" in html
         assert "EOS unavailable" in html
         assert "check the current planes" in html
+
+
+class TestDeletePlane:
+    """Result of a deletion in the PV plane editor."""
+
+    @pytest.mark.parametrize(
+        ("error", "expected"), [(None, "PV plane deleted."), ("changed meanwhile",) * 2]
+    )
+    def test_result_is_shown(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        config: dict[str, Any],
+        error: str | None,
+        expected: str,
+    ) -> None:
+        config["pvforecast"].update(provider="PVForecastAkkudoktor", planes=[])
+        monkeypatch.setattr(wizard, "get_config", lambda *args: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
+        monkeypatch.setattr(wizard, "config_entry_change", lambda *args: None)
+        monkeypatch.setitem(wizard.config_update_latest, PV_PLANES, {"error": error})
+        data = {"wizard_step": "pv", "action": "delete_entry", "key": PV_PLANES}
+        editor = to_xml(Wizard("localhost", 8503, data)).split("Expert configuration")[0]
+        assert expected in editor
+        assert ("PV plane deleted." in editor) == (error is None)
 
 
 class TestPeakpowerHelper:
