@@ -215,28 +215,16 @@ This method is recommended for easy deployment and containerized environments.
 ### 1) Pull the Docker Image (M3)
 
 ```bash
-docker pull akkudoktor/eos:0.4.2
+docker pull akkudoktor/eos:latest
 ```
 
-`main` follows the `main` branch, so it is the current
+`latest` is the newest stable release. `main` follows the `main` branch, so it is the current
 development state. To stay on a certain release, pull its version tag. Release tags have no leading
-`v`, e.g. `0.4.1`:
+`v`, e.g. `0.5.1`:
 
 ```bash
 docker pull akkudoktor/eos:<version>
 ```
-
-% At the first stable release after 0.4.2, remove this note and restore :latest in the pull and
-% run examples. Update the Quick Start and Docker update guide at the same time.
-(docker-latest-note)=
-
-:::{admonition} Note
-:class: note
-`latest` will track the newest stable version starting with the first stable release after 0.4.2. Until then it is
-an old development state that gets no updates. For a new installation, use `0.4.2` instead. If
-you already run `latest`, use `main` until then: `0.4.2` is older and drops settings that were added
-since.
-:::
 
 ### 2) Run the Container (M3)
 
@@ -260,7 +248,7 @@ docker run -d \
   --ulimit nproc=65535:65535 \
   --ulimit nofile=65535:65535 \
   --security-opt seccomp=unconfined \
-  akkudoktor/eos:0.4.2
+  akkudoktor/eos:latest
 ```
 
 `-v eos-data:/data` keeps the configuration and the measurements in the named volume `eos-data`. Without
