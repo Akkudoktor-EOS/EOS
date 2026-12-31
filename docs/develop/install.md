@@ -412,6 +412,8 @@ RuntimeError: NumPy was built with baseline optimizations:
 The traceback may start with `import pandas`, but the failure occurs while pandas imports NumPy.
 It means the installed NumPy binary cannot run on the CPU features visible to that process.
 EOS configuration, Home Assistant credentials and energy settings cannot resolve this import error.
+On a CPU without SSE4.1, NumPy may instead exit with an `Illegal instruction` error before it can
+show a Python traceback or the EOS startup guidance.
 
 NumPy raised its default x86 CPU baseline to x86-64-v2 in
 [NumPy 2.4](https://numpy.org/doc/2.4/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features).

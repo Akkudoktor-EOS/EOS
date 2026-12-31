@@ -39,8 +39,10 @@ except RuntimeError as exc:
                 "If running in a virtual machine, shut it down and configure a compatible CPU "
                 "model (for example x86-64-v2 in Proxmox or CPU passthrough in QNAP "
                 "Virtualization Station), if supported by the host. Then restart the VM. "
-                "If the physical CPU lacks the required instructions, use a compatible host "
-                "or NumPy build. See the error below for the missing instructions.",
+                "If the physical CPU lacks the required instructions, use a compatible host. "
+                "See the error below for the missing instructions and the installation guide: "
+                "https://akkudoktor-eos.readthedocs.io/en/latest/develop/install.html"
+                "#numpy-x86-v2-startup-error",
                 file=sys.stderr,
             )
         except (OSError, ValueError):

@@ -39,6 +39,11 @@ class TestNumpyStartup:
         if baseline_error:
             assert "x86-64-v2 in Proxmox" in result.stderr
             assert "CPU passthrough in QNAP" in result.stderr
+            assert (
+                "https://akkudoktor-eos.readthedocs.io/en/latest/develop/install.html"
+                "#numpy-x86-v2-startup-error"
+            ) in result.stderr
+            assert "or NumPy build" not in result.stderr
 
     @pytest.mark.parametrize("stream_error", ["OSError", "ValueError"])
     def test_numpy_error_survives_unavailable_stderr(self, tmp_path: Path, stream_error: str) -> None:
