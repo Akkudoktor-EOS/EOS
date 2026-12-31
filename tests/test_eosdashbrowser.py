@@ -302,7 +302,8 @@ class TestEOSdashInBrowser:
             ).select_option("270")
             assert dash.page.input_value("#pv-plane-new-surface_azimuth") == "270"
             dash.page.fill("#pv-plane-new-surface_tilt", "25")
-            dash.page.get_by_text("Calculate peak power from modules", exact=True).click()
+            calculator = dash.page.locator("summary:text-is('Calculate peak power from modules')")
+            calculator.click()
             form = dash.page.locator("form:has(input[name=plane_index][value=new])")
             form.get_by_role("button", name="Calculate", exact=True).click()
             assert "positive whole number" in dash.page.inner_text("#pv-plane-new-module-error")
@@ -316,7 +317,6 @@ class TestEOSdashInBrowser:
             assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
             assert requests.get(planes_url, timeout=10).json() == []
             # A closed section with an invalid value opens, so the browser can show its message
-            calculator = dash.page.get_by_text("Calculate peak power from modules", exact=True)
             dash.page.fill("#pv-plane-new-module-count", "1.5")
             calculator.click()
             form.locator("button[type=submit]").click()

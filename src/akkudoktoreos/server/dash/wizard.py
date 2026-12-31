@@ -256,8 +256,8 @@ EOS predicts the yield of your PV system. Select who makes the forecast with
 
 The most important settings of a plane:
 
-- `peakpower` - nominal power of the modules of the plane in kW. **Peak power from modules**
-  below the planes calculates it from the number of modules and the Wp of one module.
+- `peakpower` - nominal power of the modules of the plane in kW. **Calculate peak power
+  from modules** in the form of a plane calculates it from the number of modules and the Wp of one module.
   `PVForecastPVLib` does not use it: there, set `module_model`, `modules_per_string` and
   `strings_per_inverter` instead.
 - `surface_azimuth` - orientation, clockwise from north: north = 0, east = 90, south = 180,
