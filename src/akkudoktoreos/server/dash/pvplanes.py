@@ -259,6 +259,7 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
 
 def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -> tuple[Any, bool]:
     """Validate and atomically add or replace one plane."""
+    data.pop("_uncertain_planes", None)
     try:
         plane = _submitted_plane(data)
         index = str(data.get("plane_index", "new"))
@@ -299,8 +300,10 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
         return Error(
             tr("Could not save the plane. Check the fields: {error}", error=str(exc))
         ), False
-    config_entry_change(eos_host, eos_port, change)
+    previous = config_entry_change(eos_host, eos_port, change)
     if error := config_update_latest[PV_PLANES]["error"]:
+        if isinstance(previous, list):
+            data["_uncertain_planes"] = previous
         return Error(str(error)), False
     return Success(tr("PV plane saved.")), True
 
@@ -466,6 +469,14 @@ def PVPlanesEditor(
     """Render the PV plane editor and one form to add a plane."""
     cards = []
     recover = False
+    if submitted and submitted.get("plane_index") == "new":
+        try:
+            previous = submitted["_uncertain_planes"]
+            candidate = _submitted_plane(submitted)
+            if isinstance(previous, list) and planes.count(candidate) > previous.count(candidate):
+                submitted, status = None, Success(tr("PV plane saved."))
+        except (ValueError, KeyError, TypeError):
+            pass
     if submitted and submitted.get("plane_index") != "new":
         try:
             index = int(submitted["plane_index"])

@@ -882,6 +882,18 @@ class TestPVPlanesEditor:
         assert "Recover unsaved plane as new" not in html
         assert "PV plane saved." in html
 
+    @pytest.mark.parametrize(("appeared", "uncertain"), [(False, True), (True, True), (True, False)])
+    def test_new_plane_after_save_failure(self, appeared: bool, uncertain: bool) -> None:
+        plane = PVForecastPlaneSetting(name="New plane").model_dump(mode="json")
+        data = _plane_form_data(plane)
+        data.update(plane_index="new", shown="{}")
+        if uncertain:
+            data["_uncertain_planes"] = [plane]
+        html = to_xml(pvplanes.PVPlanesEditor([plane] * (1 + appeared), "Save failed", data))
+        saved = appeared and uncertain
+        assert ("PV plane saved." in html) == saved
+        assert ("Save failed" in html) != saved
+
     def test_conflict_after_deletion_keeps_unsaved_plane(self) -> None:
         original = PVForecastPlaneSetting(name="Original").model_dump(mode="json")
         data = _plane_form_data(original)

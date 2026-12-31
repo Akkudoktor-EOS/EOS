@@ -653,7 +653,7 @@ def changed_group(
     return listed[:index] + listed[index + 1 :]
 
 
-def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
+def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) -> Any:
     """Add, delete or change one entry of a group of configuration values on the EOS server.
 
     The group is read as it is now and changed by this one entry, so entries that were added or
@@ -678,6 +678,8 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
     secret = False
     response = None
     hint = UI_HINTS.get(key)
+    before_write = None
+    uncertain_group = None
     try:
         entry_text = data.get("entry")
         entry = json.loads(entry_text) if entry_text else None
@@ -687,8 +689,9 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         response.raise_for_status()
         if not (tag := response.headers.get("ETag")):
             raise ValueError("EOS can not change it safely, update EOS.")
+        current_group = response.json()
         group = changed_group(
-            response.json(),
+            current_group,
             hint is not None and hint.form == "items",
             data["action"],
             data.get("entry_key"),
@@ -697,6 +700,7 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         )
         group_text = json.dumps(group)
         secret = _without_secrets(key, group, group_text) != group_text
+        before_write = current_group if current_group is not None else []
         response = requests.put(
             f"{server}/v1/config/{path}", json=group, headers={"If-Match": tag}, timeout=10
         )
@@ -711,7 +715,9 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         error = _update_error(key, server, err, response, None, secret)
     except requests.exceptions.RequestException as exc:
         error = _no_answer_error(key, exc)
+        uncertain_group = before_write
     _remember_update(key, error, config, "")
+    return uncertain_group
 
 
 def _no_answer_error(key: str, exc: Exception) -> str:
