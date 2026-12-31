@@ -837,6 +837,14 @@ class TestPVPlanesEditor:
         assert 'name="shown"' in html
         assert "Add PV plane" in html
 
+    @pytest.mark.parametrize(("azimuth", "expected"), [(270.0, ["West"]), (200.0, []), (None, [])])
+    def test_stored_direction_is_selected(self, azimuth: float | None, expected: list[str]) -> None:
+        html = to_xml(pvplanes.PVPlanesEditor([{"surface_azimuth": azimuth}]))
+        options = BeautifulSoup(html, "html.parser").select(
+            "#pv-plane-0-surface_azimuth-direction option[selected]"
+        )
+        assert [option.text for option in options] == expected
+
     def test_status_number_is_shown_for_each_plane(self) -> None:
         html = to_xml(pvplanes.PVPlanesEditor([{"name": "Garage"}, {"name": None}]))
         assert "1: Garage" in html

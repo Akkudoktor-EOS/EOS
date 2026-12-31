@@ -102,6 +102,17 @@ SELECT_FIELDS = {
     ),
 }
 
+DIRECTIONS = (
+    ("0", "North"),
+    ("45", "North-east"),
+    ("90", "East"),
+    ("135", "South-east"),
+    ("180", "South"),
+    ("225", "South-west"),
+    ("270", "West"),
+    ("315", "North-west"),
+)
+
 # The browser does not submit a form with an invalid value. It can not show its message at an
 # input in a closed section, so the button would seem to do nothing.
 OPEN_SECTIONS = (
@@ -153,6 +164,13 @@ def _field(name: str, value: Any, suffix: str) -> Div:
             value="" if value is None else str(value),
             type="number" if name in NUMBER_FIELDS | INTEGER_FIELDS else "text",
             step="1" if name in INTEGER_FIELDS else "any" if name in NUMBER_FIELDS else None,
+            oninput=(
+                f"const direction = document.getElementById('{element_id}-direction');"
+                "direction.value = this.value && String(Number(this.value));"
+                "if (direction.selectedIndex < 0) direction.value = ''"
+            )
+            if name == "surface_azimuth"
+            else None,
             oninvalid=OPEN_SECTIONS,
             cls="border rounded px-3 py-2 w-full",
         )
@@ -160,14 +178,11 @@ def _field(name: str, value: Any, suffix: str) -> Div:
     if name == "surface_azimuth":
         direction = Select(
             Option(tr("Choose a direction"), value=""),
-            Option(tr("North"), value="0"),
-            Option(tr("North-east"), value="45"),
-            Option(tr("East"), value="90"),
-            Option(tr("South-east"), value="135"),
-            Option(tr("South"), value="180"),
-            Option(tr("South-west"), value="225"),
-            Option(tr("West"), value="270"),
-            Option(tr("North-west"), value="315"),
+            *(
+                Option(tr(label), value=angle, selected=angle == str(value).removesuffix(".0"))
+                for angle, label in DIRECTIONS
+            ),
+            id=f"{element_id}-direction",
             aria_label=tr("Choose a direction"),
             onchange=f"if (this.value !== '') document.getElementById('{element_id}').value = this.value",
             cls="border rounded px-3 py-2 w-full",
