@@ -328,6 +328,45 @@ class TestPlan:
         assert "No upcoming actions scheduled." in page
         assert "Can not create plan chart" not in page
 
+    @pytest.mark.parametrize("missing_solution", [True, False])
+    def test_missing_plan(self, monkeypatch: pytest.MonkeyPatch, missing_solution: bool) -> None:
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(eosstatus, "eos_solution", None)
+        start = to_datetime("2026-01-01", in_timezone="UTC")
+        solution = make_solution(start, {"grid_energy_wh": [1.0] * 2})
+        missing = requests.Response()
+        missing.status_code = 404
+        responses: list[Mock | requests.Response] = [Mock(json=lambda: {})]
+        if not missing_solution:
+            responses.append(Mock(json=lambda: jsonable_encoder(solution)))
+        responses.append(missing)
+        monkeypatch.setattr(plan.requests, "get", Mock(side_effect=responses))
+
+        page = to_xml(plan.Plan("localhost", 8503))
+        assert "No plan available." in page
+        assert "automatic optimization" in page and "energy management run" in page
+
+    def test_the_plan_page_does_not_print_its_request(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The page logs with the logger, not on standard output."""
+
+        def unreachable(*args: Any, **kwargs: Any) -> None:
+            raise requests.exceptions.ConnectionError("EOS not reachable")
+
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(plan.requests, "get", unreachable)
+
+        page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
+
+        # An answer with an error status would not be shown by htmx.
+        assert "Can not retrieve configuration" in page
+        assert "EOS not reachable" in page
+
+        assert capsys.readouterr().out == ""
+
+
+class TestPlanSchedule:
     def test_schedule_shows_changes_per_device(self, plots: list[Any], config: SettingsEOS) -> None:
         start = to_datetime("2099-01-01T08:00:00Z", in_timezone="UTC")
         schedule = make_plan(
@@ -366,40 +405,3 @@ class TestPlan:
         summary = to_xml(plan.PlanSchedule(schedule, config))
 
         assert "25.10. 02:00 +02:00" in summary and "25.10. 02:00 +01:00" in summary
-
-    @pytest.mark.parametrize("missing_solution", [True, False])
-    def test_missing_plan(self, monkeypatch: pytest.MonkeyPatch, missing_solution: bool) -> None:
-        monkeypatch.setattr(eosstatus, "eos_config", None)
-        monkeypatch.setattr(eosstatus, "eos_solution", None)
-        start = to_datetime("2026-01-01", in_timezone="UTC")
-        solution = make_solution(start, {"grid_energy_wh": [1.0] * 2})
-        missing = requests.Response()
-        missing.status_code = 404
-        responses: list[Mock | requests.Response] = [Mock(json=lambda: {})]
-        if not missing_solution:
-            responses.append(Mock(json=lambda: jsonable_encoder(solution)))
-        responses.append(missing)
-        monkeypatch.setattr(plan.requests, "get", Mock(side_effect=responses))
-
-        page = to_xml(plan.Plan("localhost", 8503))
-        assert "No plan available." in page
-        assert "automatic optimization" in page and "energy management run" in page
-
-    def test_the_plan_page_does_not_print_its_request(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """The page logs with the logger, not on standard output."""
-
-        def unreachable(*args: Any, **kwargs: Any) -> None:
-            raise requests.exceptions.ConnectionError("EOS not reachable")
-
-        monkeypatch.setattr(eosstatus, "eos_config", None)
-        monkeypatch.setattr(plan.requests, "get", unreachable)
-
-        page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
-
-        # An answer with an error status would not be shown by htmx.
-        assert "Can not retrieve configuration" in page
-        assert "EOS not reachable" in page
-
-        assert capsys.readouterr().out == ""
