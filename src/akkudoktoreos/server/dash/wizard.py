@@ -604,13 +604,13 @@ management run EOS then **reads** from Home Assistant:
   `devices/batteries/battery1/profile_adjustment/nominal_capacity_wh`. For settings in W,
   Wh, kW or kWh, EOS converts the unit of the entity, e.g. from kW to W.
 
-After each run EOS **writes** to Home Assistant, with `ems.mode` `OPTIMIZATION` also at the planned
-time of an instruction between two runs:
+After each run EOS **writes** to Home Assistant:
 
 - `device_instruction_entity_ids` - one entity per device, named `sensor.eos_<device_id>`,
   e.g. `sensor.eos_battery1`. The state is the operation mode EOS wants right now in lower
   case, e.g. `self_consumption`, `forced_charge` or `idle`; the attribute
-  `operation_mode_factor` says how much, from `0.0` to `1.0`.
+  `operation_mode_factor` says how much, from `0.0` to `1.0`. With `ems.mode` `OPTIMIZATION`
+  EOS also writes them at their planned time between two runs, except those of home appliances.
 - `solution_entity_ids` - optional values of the current plan for dashboards and debugging,
   named `sensor.eos_<solution key>`, e.g. `sensor.eos_battery1_soc_factor`.
 
