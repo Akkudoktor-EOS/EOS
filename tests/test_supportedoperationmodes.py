@@ -377,6 +377,34 @@ class TestPlanning:
             # The configured price stays the one that AUTO falls back to.
             assert task.objective.terminal_value.fixed_price_per_wh == (0.0 if worthless else 0.0002)
 
+    async def test_a_battery_that_only_sells_is_charged_if_the_sale_pays_off(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        modes = ["NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"]
+        battery = {**BATTERY, "supported_operation_modes": modes}
+        for sale, charged in ((3e-4, True), (1.5e-4, False)):
+            task = await resolve_task(
+                config_eos,
+                {"batteries": {"bat1": battery}, "inverters": {"inv1": INVERTER}},
+                {"bat1": 10},
+                start="2026-09-16T00:00:00+02:00",
+                forecasts={
+                    "pv_forecast_wh": [0.0] * 48,
+                    "total_load": [200.0] * 48,
+                    "electricity_price_per_wh": [2e-4] * 48,
+                    "feed_in_tariff_per_wh": [
+                        sale if hour % 24 in (20, 21) else 5e-5 for hour in range(48)
+                    ],
+                },
+                extra={
+                    "feedintariff": {"direct_marketing_enabled": True},
+                    "optimization": {"horizon_hours": 24, "tail_horizon_hours": 24},
+                },
+            )
+            plan = run_planning(task).energy_management_plan
+            used = {getattr(i, "operation_mode_id") for i in plan.instructions}
+            assert ("FORCED_CHARGE" in used) is charged
+
     async def test_an_action_the_battery_has_to_take_but_does_not_support_is_an_error(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
@@ -405,11 +433,13 @@ class TestPlanning:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("modes", "active"),
+    ("modes", "devices", "active"),
     [
-        (None, {"bat1", "ev1"}),
-        (["SELF_CONSUMPTION", "NON_EXPORT"], {"bat1", "ev1"}),
-        (["SELF_CONSUMPTION"], {"ev1"}),  # only a later instruction needs NON_EXPORT
+        (None, {"bat1", "ev1"}, {"bat1", "ev1"}),
+        (["SELF_CONSUMPTION", "NON_EXPORT"], {"bat1", "ev1"}, {"bat1", "ev1"}),
+        # Only a later instruction needs NON_EXPORT.
+        (["SELF_CONSUMPTION"], {"bat1", "ev1"}, {"ev1"}),
+        (["SELF_CONSUMPTION"], {"bat1"}, set()),
     ],
 )
 async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
@@ -417,6 +447,7 @@ async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
     config_eos: ConfigEOS,
     monkeypatch: pytest.MonkeyPatch,
     modes: Optional[list[str]],
+    devices: set[str],
     active: set[str],
 ) -> None:
     battery = {**BATTERY, "supported_operation_modes": modes}
@@ -443,6 +474,7 @@ async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
                 ("bat1", 1, "NON_EXPORT"),
                 ("ev1", 1, "IDLE"),
             )
+            if device in devices
         ],
     )
     monkeypatch.setattr(EnergyManagement, "_plan", plan)
@@ -454,6 +486,10 @@ async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
             ohmrakel42_request=request_for(3600, SIMPLE_SOC),
         )
     after = ems_world.plan()
-    assert after is not None and after.valid_until == plan.valid_until
+    assert after is not None
+    if not active:  # nothing else to control: the plan stays readable, but ends
+        assert after.instructions == plan.instructions and not after.get_active_instructions()
+        return
+    assert after.valid_until == plan.valid_until
     assert after.instructions == [i for i in plan.instructions if i.resource_id in active]
     assert {instruction.resource_id for instruction in after.get_active_instructions()} == active

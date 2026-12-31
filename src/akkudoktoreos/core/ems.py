@@ -218,7 +218,8 @@ class EnergyManagement(
         Called when a run gave no new plan. A battery loses all its instructions if its running
         or a later one needs an operation mode that ``supported_operation_modes`` does not
         contain (any more): only the last one would otherwise stay active without an end. The
-        instructions of the other devices stay.
+        instructions of the other devices stay. Without another device, the plan keeps the
+        instructions to read, but is no longer valid.
         """
         plan = cls._plan
         supported = {
@@ -246,14 +247,17 @@ class EnergyManagement(
             dropped.add(battery_id)
             logger.error(
                 "The latest plan needs the operation mode {} of battery {} at {}, which is not in "
-                "its supported_operation_modes. The plan has no instructions for it any more.",
+                "its supported_operation_modes. The plan does not control it any more.",
                 mode,
                 battery_id,
                 instruction.execution_time,
             )
         if dropped:
             instructions = [i for i in plan.instructions if i.resource_id not in dropped]
-            cls._plan = plan.model_copy(update={"instructions": instructions})
+            if instructions:
+                cls._plan = plan.model_copy(update={"instructions": instructions})
+            else:  # The plan would show nothing any more: end it instead.
+                cls._plan = plan.model_copy(update={"valid_until": now})
 
     @classmethod
     def optimization_solution(cls) -> Optional[OptimizationSolution]:

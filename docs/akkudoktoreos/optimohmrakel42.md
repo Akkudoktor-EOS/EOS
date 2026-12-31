@@ -533,7 +533,8 @@ control:
   reason.
 - If you change the list and the next run gives no new plan, EOS checks the rest of the last plan.
   If a battery needs a mode there that is no longer in its list, its instructions are removed from
-  the plan. The instructions of the other devices stay.
+  the plan. The instructions of the other devices stay. Without another device, you can still read
+  the plan, but its `valid_until` is set to the time of that run.
 - The value of the energy left at the end of the control horizon assumes that every battery can be
   held (`NON_EXPORT`) and that it saves grid import. In the mode `AUTO` it is zero if no battery has
   `SELF_CONSUMPTION` in its list, also if the battery can sell the energy or cap import peaks.
