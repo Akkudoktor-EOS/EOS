@@ -792,7 +792,7 @@ class TestWizardPage:
         assert "add-on" in html
 
 
-def _plane_form_data(plane):
+def _plane_form_data(plane: dict[str, Any]) -> dict[str, str]:
     """Encode a plane as the browser form sends it."""
     data = {}
     for key in pvplanes.FIELD_LABELS:
@@ -808,7 +808,7 @@ def _plane_form_data(plane):
 class TestPVPlanesEditor:
     """Rendering and recovering PV plane forms."""
 
-    def test_all_model_fields_are_editable_and_translated(self):
+    def test_all_model_fields_are_editable_and_translated(self) -> None:
         assert set(pvplanes.FIELD_LABELS) == set(PVForecastPlaneSetting.model_fields)
         assert set(pvplanes.FIELD_LABELS.values()) <= set(CATALOGUES["de"])
         html = to_xml(pvplanes.PVPlanesEditor([PVForecastPlaneSetting().model_dump(mode="json")]))
@@ -817,7 +817,7 @@ class TestPVPlanesEditor:
         assert 'name="shown"' in html
         assert "Add PV plane" in html
 
-    def test_german_labels_and_explanations(self):
+    def test_german_labels_and_explanations(self) -> None:
         language = wizard.LANGUAGE.set("de")
         try:
             html = to_xml(pvplanes.PVPlanesEditor([]))
@@ -829,12 +829,12 @@ class TestPVPlanesEditor:
         assert "Horizonthöhen" in html
         assert "Erweiterte Einstellungen" in html
 
-    def test_conflict_keeps_form_data(self, monkeypatch):
+    def test_conflict_keeps_form_data(self, monkeypatch: pytest.MonkeyPatch) -> None:
         original = PVForecastPlaneSetting().model_dump(mode="json")
         data = _plane_form_data(original)
         data.update(plane_index="0", shown=json.dumps(original), name="Unsaved")
 
-        def conflict(host, port, payload):
+        def conflict(host: str, port: int, payload: dict[str, Any]) -> None:
             pvplanes.config_update_latest[PV_PLANES] = {"error": "changed meanwhile"}
 
         monkeypatch.setattr(pvplanes, "config_entry_change", conflict)
@@ -851,7 +851,7 @@ class TestPVPlanesEditor:
         assert json.loads(form.select_one("input[name=shown]")["value"]) == original
         assert "Recover unsaved plane as new" in html
 
-    def test_conflict_after_deletion_keeps_unsaved_plane(self):
+    def test_conflict_after_deletion_keeps_unsaved_plane(self) -> None:
         original = PVForecastPlaneSetting(name="Original").model_dump(mode="json")
         data = _plane_form_data(original)
         data.update(plane_index="0", shown=json.dumps(original), name="Unsaved")
@@ -872,7 +872,9 @@ class TestSavePlane:
             ("peakpower", "wrong", "Modulleistung"),
         ],
     )
-    def test_invalid_number_names_the_field_in_german(self, monkeypatch, field, value, expected):
+    def test_invalid_number_names_the_field_in_german(
+        self, monkeypatch: pytest.MonkeyPatch, field: str, value: str, expected: str
+    ) -> None:
         data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
         data.update(plane_index="new", shown="{}", **{field: value})
         monkeypatch.setattr(
@@ -888,7 +890,7 @@ class TestSavePlane:
         assert expected in html
         assert "could not convert" not in html
 
-    def test_update_preserves_all_advanced_values(self, monkeypatch):
+    def test_update_preserves_all_advanced_values(self, monkeypatch: pytest.MonkeyPatch) -> None:
         original = PVForecastPlaneSetting(
             name="West",
             peakpower=3.5,
@@ -900,9 +902,9 @@ class TestSavePlane:
         ).model_dump(mode="json")
         data = _plane_form_data(original)
         data.update(plane_index="0", shown=json.dumps(original), peakpower="4.25")
-        calls = []
+        calls: list[dict[str, Any]] = []
 
-        def change(host, port, payload):
+        def change(host: str, port: int, payload: dict[str, Any]) -> None:
             calls.append(payload)
             pvplanes.config_update_latest[PV_PLANES] = {"error": None}
 
@@ -914,7 +916,7 @@ class TestSavePlane:
         assert result == {**original, "peakpower": 4.25}
         assert calls[0]["action"] == "change_entry"
 
-    def test_invalid_input_never_writes(self, monkeypatch):
+    def test_invalid_input_never_writes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         original = PVForecastPlaneSetting().model_dump(mode="json")
         data = _plane_form_data(original)
         data.update(plane_index="0", shown=json.dumps(original), surface_azimuth="361")
@@ -929,7 +931,7 @@ class TestSavePlane:
 class TestSubmittedPlane:
     """Conversion of the values shown in a plane form."""
 
-    def test_unchanged_empty_horizon_and_whitespace_survive(self):
+    def test_unchanged_empty_horizon_and_whitespace_survive(self) -> None:
         original = PVForecastPlaneSetting(
             name="  roof  ", userhorizon=[]
         ).model_dump(mode="json")
@@ -941,12 +943,14 @@ class TestSubmittedPlane:
 class TestWizardPVOutage:
     """PV form recovery when EOS cannot be reached."""
 
-    def test_failed_save_keeps_form_when_eos_cannot_be_read(self, monkeypatch):
+    def test_failed_save_keeps_form_when_eos_cannot_be_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         original = PVForecastPlaneSetting(name="Unsaved unique roof").model_dump(mode="json")
         data = _plane_form_data(original)
         data.update(wizard_step="pv", action="save_pv_plane", plane_index="new", shown="{}")
 
-        def fail(host, port, change):
+        def fail(host: str, port: int, change: dict[str, Any]) -> None:
             pvplanes.config_update_latest[PV_PLANES] = {"error": "EOS unavailable"}
 
         monkeypatch.setattr(pvplanes, "config_entry_change", fail)
