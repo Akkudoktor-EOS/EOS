@@ -1326,9 +1326,7 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             Error(
                 tr("Can not read the configuration from '{eos_host}': {e}", eos_host=eos_host, e=e)
             ),
-            PVPlaneDraft(data, plane_status)
-            if step.id == "pv" and action == "save_pv_plane"
-            else None,
+            PVPlaneDraft(plane_submitted, plane_status) if plane_submitted else plane_status,
             hx_vals=json.dumps({"wizard_step": step.id}),
             id="wizard",
             cls="space-y-4",

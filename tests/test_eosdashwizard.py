@@ -1012,22 +1012,24 @@ class TestSubmittedPlane:
 class TestWizardPVOutage:
     """PV form recovery when EOS cannot be reached."""
 
-    def test_failed_save_keeps_form_when_eos_cannot_be_read(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("error", ["EOS unavailable", None])
+    def test_only_a_failed_save_keeps_the_form_when_eos_cannot_be_read(
+        self, monkeypatch: pytest.MonkeyPatch, error: str | None
     ) -> None:
         original = PVForecastPlaneSetting(name="Unsaved unique roof").model_dump(mode="json")
         data = _plane_form_data(original)
         data.update(wizard_step="pv", action="save_pv_plane", plane_index="new", shown="{}")
 
         def fail(host: str, port: int, change: dict[str, Any]) -> None:
-            pvplanes.config_update_latest[PV_PLANES] = {"error": "EOS unavailable"}
+            pvplanes.config_update_latest[PV_PLANES] = {"error": error}
 
         monkeypatch.setattr(pvplanes, "config_entry_change", fail)
         monkeypatch.setattr(wizard, "get_config", lambda *args: None)
         html = to_xml(wizard.Wizard("localhost", 8503, data))
-        assert "Unsaved unique roof" in html
-        assert "EOS unavailable" in html
-        assert "check the current planes" in html
+        assert "Can not read the configuration" in html
+        for text in ("Unsaved unique roof", "EOS unavailable", "check the current planes"):
+            assert (text in html) == (error is not None)
+        assert ("PV plane saved." in html) == (error is None)
 
 
 class TestDeletePlane:
