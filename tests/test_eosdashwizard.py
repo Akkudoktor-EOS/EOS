@@ -19,8 +19,7 @@ from akkudoktoreos.config.readiness import (
 )
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.prediction.pvforecast import PVForecastPlaneSetting
-from akkudoktoreos.server.dash import pvplanes
-from akkudoktoreos.server.dash import configuration, geocoding, wizard
+from akkudoktoreos.server.dash import configuration, geocoding, pvplanes, wizard
 from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.dash.translation import CATALOGUES
 from akkudoktoreos.server.dash.wizard import (
@@ -848,7 +847,9 @@ class TestPVPlanesEditor:
             "form:has(input[name=plane_index][value=new])"
         )
         assert form is not None
-        assert json.loads(form.select_one("input[name=shown]")["value"]) == original
+        shown = form.select_one("input[name=shown]")
+        assert shown is not None
+        assert json.loads(str(shown["value"])) == original
         assert "Recover unsaved plane as new" in html
 
     def test_conflict_after_deletion_keeps_unsaved_plane(self) -> None:

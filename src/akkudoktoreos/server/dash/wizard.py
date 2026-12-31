@@ -22,7 +22,18 @@ from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import A, Button, Details, Div, Form, Input, Label, Option, Select, Summary
+from fasthtml.common import (
+    A,
+    Button,
+    Details,
+    Div,
+    Form,
+    Input,
+    Label,
+    Option,
+    Select,
+    Summary,
+)
 from monsterui.franken import (
     H3,
     Card,

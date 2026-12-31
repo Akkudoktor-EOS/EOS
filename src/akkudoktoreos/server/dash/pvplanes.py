@@ -4,14 +4,28 @@ import json
 import math
 from typing import Any, Union
 
-from fasthtml.common import Button, Details, Div, Form, Input, Label, Option, Select, Span, Summary
+from fasthtml.common import (
+    Button,
+    Details,
+    Div,
+    Form,
+    Input,
+    Label,
+    Option,
+    Select,
+    Span,
+    Summary,
+)
 from monsterui.franken import H3, Card, P
 from pydantic import ValidationError
 
 from akkudoktoreos.config.readiness import PV_PLANES
 from akkudoktoreos.prediction.pvforecast import PVForecastPlaneSetting
 from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
-from akkudoktoreos.server.dash.configuration import config_entry_change, config_update_latest
+from akkudoktoreos.server.dash.configuration import (
+    config_entry_change,
+    config_update_latest,
+)
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.translation import translate as tr
 
