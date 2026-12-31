@@ -115,3 +115,16 @@ def test_readiness_translation_preserves_setting_name():
         )
     finally:
         LANGUAGE.reset(token)
+
+
+def test_pv_readiness_uses_the_same_plane_number_as_the_editor() -> None:
+    message = "Plane 1 of pvforecast.planes has no inverter_paco."
+    assert translate_readiness(message) == "Plane 2 of pvforecast.planes has no inverter_paco."
+    token = LANGUAGE.set("de")
+    try:
+        assert (
+            translate_readiness(message)
+            == "In Fläche 2 aus pvforecast.planes fehlen folgende Angaben: inverter_paco."
+        )
+    finally:
+        LANGUAGE.reset(token)
