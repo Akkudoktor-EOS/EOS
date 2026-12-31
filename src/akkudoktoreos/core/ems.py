@@ -229,7 +229,7 @@ class EnergyManagement(
         }
         if plan is None or not supported:
             return
-        now = to_datetime()
+        now = to_datetime(in_timezone=cls.config.general.timezone)
         if plan.valid_until is not None and compare_datetimes(plan.valid_until, now).le:
             return
         remaining = plan.get_active_instructions(now) + [

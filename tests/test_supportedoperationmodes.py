@@ -258,9 +258,14 @@ class TestSearch:
         """The example of the issue: 500 Wh, four loads of 250 Wh, the last two are expensive."""
         problem = home([250.0] * 4, [2e-4, 2e-4, 4e-4, 4e-4])
         settings = search_settings(modes, pv_charge_switchable=modes is not None)
-        found = DeviceSearch(problem, Objective(problem), None, settings).solve()
-        assert not found.violations
-        assert modes_of(found.plan) == expected
+        previous = Plan.idle(problem)
+        previous.battery_discharge_limit[0] = 0.0
+        previous.battery_pv_charge[0] = 1.0
+        assert modes_of(previous) == ["NON_EXPORT"] * 4
+        for start in (None, previous):
+            found = DeviceSearch(problem, Objective(problem), None, settings).solve(start)
+            assert not found.violations
+            assert modes_of(found.plan) == expected
 
     @pytest.mark.parametrize("batteries", [1, 2])
     def test_pv_is_stored_and_kept_for_the_high_price_without_non_export(
