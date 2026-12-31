@@ -331,7 +331,8 @@ With `null` or `NoDB`, learning is explicitly volatile and an old private file i
 not imported. `/status.storage` exposes the selected backend and persistence state.
 EOS logs a warning, adds a hint to `/v1/config/readiness`, and shows it next to
 `pvforecast.provider` in EOSdash when `PVForecastAdaptiveAkkudoktor` is selected
-with `null` or `NoDB`.
+with `null` or `NoDB`. What was learned in memory until then is not copied to the
+database: learning starts anew when you select one.
 Changing the global database provider also affects other EOS persistence; choose it
 as part of the installation configuration.
 
