@@ -36,12 +36,17 @@ from akkudoktoreos.server.dash.bokeh import (
 from akkudoktoreos.server.dash.components import Error
 from akkudoktoreos.server.dash.translation import LANGUAGE
 from akkudoktoreos.server.dash.translation import translate as tr
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime
+
+
+def _next_day(day: DateTime) -> DateTime:
+    """Start of the next local day, also if the clock skips midnight."""
+    return start_of_day(day.set(hour=12).add(days=1))
 
 
 def _day(overview: dict, day: DateTime, dark: bool) -> FT:
     start = day.int_timestamp * 1000
-    end = day.add(days=1).int_timestamp * 1000
+    end = _next_day(day).int_timestamp * 1000
     zone = overview["timezone"]
     window = Range1d(start=start, end=end)
     ink = "white" if dark else "black"
@@ -426,8 +431,9 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
     today = to_datetime(overview["today"] / 1000, in_timezone=overview["timezone"])
     choices = []
     panels = []
-    for offset, title in enumerate((tr("Today"), tr("Tomorrow"))):
-        day = today.add(days=offset)
+    for offset, (title, day) in enumerate(
+        ((tr("Today"), today), (tr("Tomorrow"), _next_day(today)))
+    ):
         date_label = to_datetime(day, as_string="DD.MM.", in_timezone=overview["timezone"])
         choices.append(
             FormLabel(

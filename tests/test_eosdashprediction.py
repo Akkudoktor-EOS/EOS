@@ -321,6 +321,36 @@ class TestPrediction:
             for gap in today[2].select(type=prediction.BoxAnnotation)
         )
 
+    @pytest.mark.parametrize(("date", "hours"), [("2026-09-05", (24, 23)), ("2026-09-06", (23, 24))])
+    def test_the_clock_skips_midnight(
+        self, monkeypatch: pytest.MonkeyPatch, date: str, hours: tuple[int, int]
+    ) -> None:
+        """In Santiago, 2026-09-06 starts at 01:00."""
+        zone = "America/Santiago"
+        noon = to_datetime(f"{date}T12:00:00", in_timezone=zone).int_timestamp * 1000
+        today = noon - (hours[0] - 12) * 3_600_000
+        tomorrow = today + hours[0] * 3_600_000
+        overview = {
+            "timezone": zone,
+            "today": today,
+            "generated_at": noon,
+            "load": {
+                "forecast": [[today + i * 3_600_000, 1000] for i in range(47)],
+                "daily": [
+                    {"day": day, "forecast_kwh": count, "complete": True}
+                    for day, count in zip((today, tomorrow), hours)
+                ],
+            },
+        }
+        monkeypatch.setattr(
+            prediction.requests,
+            "get",
+            lambda url, **kwargs: Mock(json=lambda: overview if url.endswith("/overview") else {}),
+        )
+        page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")
+        for panel, count in zip(page.select("[data-forecast-day]"), hours):
+            assert f"{count}.00 kWh" in panel.text and "partial" not in panel.text
+
     @pytest.mark.parametrize("tomorrow_count", [1, 2])
     def test_quarter_hour_price_with_hourly_power(
         self, monkeypatch: pytest.MonkeyPatch, tomorrow_count: int
