@@ -62,6 +62,7 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
     totals = []
     headings = []
     plots = []
+    power_min = 0.0
     power_max = 1.0
     boundaries = {start, end}
     readings = []
@@ -94,6 +95,7 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
         readings.append((title, times, stops, labels))
         complete = not gaps
         if key != "price":
+            power_min = min(power_min, min(values, default=0))
             power_max = max(power_max, max(values, default=0))
             daily = next((row for row in series.get("daily", []) if row["day"] == start), None)
             complete = complete and bool(daily and daily["complete"])
@@ -169,7 +171,7 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
         plot.add_layout(marker)
         bokey_apply_theme_to_plot(plot, dark)
         plots.append(plot)
-    plots[0].y_range = plots[1].y_range = Range1d(start=0, end=power_max * 1.05)
+    plots[0].y_range = plots[1].y_range = Range1d(start=power_min * 1.05, end=power_max * 1.05)
 
     controls = _interval_controls(overview, sorted(boundaries), readings, marker, plots)
     script, divs = components(tuple(plots))

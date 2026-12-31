@@ -1,3 +1,4 @@
+from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -237,14 +238,16 @@ class TestAvailablePredictionSeries:
 
 class TestPrediction:
     @pytest.mark.parametrize("missing", [False, True])
-    def test_mixed_intervals_within_a_day(self, missing: bool) -> None:
+    def test_mixed_intervals_within_a_day(
+        self, monkeypatch: pytest.MonkeyPatch, missing: bool
+    ) -> None:
         day = to_datetime("2026-10-24", in_timezone="Europe/Berlin")
         start = day.int_timestamp * 1000
         quarter = 900_000
         quarters = [*range(48), *range(48, 96, 4)]
         if missing:
             quarters.remove(20)
-        overview = {
+        overview: dict[str, Any] = {
             "timezone": "Europe/Berlin",
             "today": start,
             "generated_at": start + 57 * quarter,
@@ -256,7 +259,12 @@ class TestPrediction:
                 "price": [[start + q * quarter, 10] for q in [*range(-14, 2, 4), *range(2, 96)]]
             },
         }
+        if missing:
+            overview["load"]["forecast"][0][1] = -300
+        render = Mock(wraps=prediction.components)
+        monkeypatch.setattr(prediction, "components", render)
         panel = BeautifulSoup(to_xml(prediction._day(overview, day, False)), "html.parser")
+        assert (render.call_args.args[0][1].y_range.start <= -300) == missing
         if missing:
             assert "Incomplete (23.75/24 h)" in panel.text
         else:
