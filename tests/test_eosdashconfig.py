@@ -492,3 +492,12 @@ class TestConfigurationPage:
             assert "SQLite" in text and "LMDB" in text
         else:
             assert alerts == []
+
+    def test_adaptive_pv_notice_is_translated(
+        self, client: TestClient, values: dict[str, Any]
+    ) -> None:
+        values["pvforecast"]["provider"] = "PVForecastAdaptiveAkkudoktor"
+        values["database"]["provider"] = "NoDB"
+        client.cookies.set("eosdash_language", "de")
+        page = BeautifulSoup(config_page(client, "pvforecast.provider").html, "html.parser")
+        assert "Arbeitsspeicher" in page.select("#config-sections [role='alert']")[0].get_text()
