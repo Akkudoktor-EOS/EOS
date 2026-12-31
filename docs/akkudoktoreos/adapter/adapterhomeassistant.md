@@ -24,7 +24,8 @@ before each energy management run.
 
 EOS **publishes results** by writing states and attributes to Home Assistant entities.
 After each optimisation run, these values are available as standard Home Assistant entities
-and can be used like any other sensor or state.
+and can be used like any other sensor or state. With `ems.mode` `OPTIMIZATION`, EOS also writes the
+instructions of batteries and vehicles at their planned time between two runs.
 
 Typical use cases in Home Assistant:
 
@@ -137,7 +138,8 @@ template:
 
 After each energy optimisation run, EOS produces **device instructions** for the
 controlled resources. These instructions are written back to Home Assistant via
-dedicated entities.
+dedicated entities, at the end of the run and, with `ems.mode` `OPTIMIZATION`, also at their planned
+time between two runs (not those of home appliances).
 
 * The **entity state** represents the device's selected **operation mode**.
 * **Entity attributes** provide additional parameters for the operation mode, such as:

@@ -75,10 +75,11 @@ at 14:00:20. The next run starts at about 14:05:20, the one after that about fiv
 the end of the second run.
 
 Between two runs, the `dispatch_instructions` job sends the instructions of the current plan at
-their time, without a new optimization. On each tick it checks whether an instruction became active
-since the last time the adapters sent. If so, the adapters send all active instructions, except those
-of home appliances. If the plan switches a battery to `NON_EXPORT` at 14:15 and runs end at
-14:12:20 and 14:17:35, Home Assistant, MQTT or Node-RED receive the change at about 14:15:05.
+their time, without a new optimization (stage `INSTRUCTION_DISPATCH`). On each tick it checks
+whether an instruction became active since the last time the adapters sent. If so, the adapters send
+all active instructions, except those of home appliances. If the plan switches a battery to
+`NON_EXPORT` at 14:15 and runs end at 14:12:20 and 14:17:35, Home Assistant, MQTT or Node-RED
+receive the change at about 14:15:05.
 
 Two things are still sent only at the end of a run:
 
@@ -91,7 +92,9 @@ that a client requested.
 
 An instruction can still arrive late or change shortly after it was sent:
 
-- While a run is in progress, the instruction is sent at the end of that run, from the new plan.
+- While a run is in progress, nothing is sent. The instruction follows at the end of that run, from
+  the new plan. If the run fails or only updates the forecasts, it follows within a few seconds,
+  from the last plan.
 - The instruction comes from the last plan. The next run plans with the current measurements and can
   replace it.
 - If runs fail, the instructions of the last plan are sent until that plan expires, except those of

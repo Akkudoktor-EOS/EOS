@@ -76,7 +76,8 @@ After the run, EOS provides:
 ### 2.1 Device instruction (Control Dispatch)
 
 After each energy optimisation run, EOS produces **device instructions** for the
-controlled resources.
+controlled resources. With `ems.mode` `OPTIMIZATION`, it also sends them at their planned time
+between two runs, then without the keys of home appliances.
 
 E.g.:
 `{"battery1_op_mode":"SELF_CONSUMPTION","battery1_op_factor":1,"ev11_op_mode":"IDLE","ev11_op_factor":1,"homeappliance1_op_mode":"RUN","homeappliance1_op_factor":1}`
