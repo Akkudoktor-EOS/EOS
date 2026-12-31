@@ -22,6 +22,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.optimization.kernel.problem import GridConnection, PlanningProblem
 from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
@@ -349,15 +350,17 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             unit.max_discharge_power_w * max(search.discharge_levels_of(index), default=0.0)
             for index, unit in enumerate(problem.batteries)
         )
-        # Energy that no supported operation mode of a battery can ever give away is worth nothing.
+        # AUTO values the energy with the grid import it avoids later. If no battery supplies the
+        # house, it avoids none: a sale brings less, and an import peak needs little of it.
         # A fixed value is the user's own.
-        usable = not problem.batteries or any(
-            search.discharge_levels_of(index)
-            or export_levels[index]
-            or (unit.peak_shaving and problem.grid.import_limit_w is not None)
-            for index, unit in enumerate(problem.batteries)
+        worthless = (
+            auto
+            and bool(problem.batteries)
+            and not any(
+                search.supports(index, BatteryOperationMode.SELF_CONSUMPTION)
+                for index in range(len(problem.batteries))
+            )
         )
-        worthless = auto and not usable
         terminal = TerminalValueSettings(
             mode="AUTO" if auto and not worthless else "FIXED",
             fixed_price_per_wh=0.0 if worthless else settings.terminal_value_euro_per_kwh / 1000,

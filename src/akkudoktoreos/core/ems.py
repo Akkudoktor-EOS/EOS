@@ -212,12 +212,13 @@ class EnergyManagement(
         return cls._plan
 
     @classmethod
-    def _expire_unsupported_plan(cls) -> None:
-        """End the validity of the latest plan if a battery no longer supports it.
+    def _drop_unsupported_instructions(cls) -> None:
+        """Remove the instructions of the batteries that no longer support the latest plan.
 
-        Called when a run gave no new plan. The plan stays available, but has no active
-        instructions any more if the running or a later instruction of a battery needs an
-        operation mode that ``supported_operation_modes`` does not contain (any more).
+        Called when a run gave no new plan. A battery loses all its instructions if its running
+        or a later one needs an operation mode that ``supported_operation_modes`` does not
+        contain (any more): only the last one would otherwise stay active without an end. The
+        instructions of the other devices stay.
         """
         plan = cls._plan
         supported = {
@@ -235,19 +236,24 @@ class EnergyManagement(
             for instruction in plan.instructions
             if compare_datetimes(instruction.execution_time, now).gt
         ]
+        dropped: set[str] = set()
         for instruction in remaining:
-            modes = supported.get(instruction.resource_id)
+            battery_id = instruction.resource_id
+            modes = supported.get(battery_id)
             mode = getattr(instruction, "operation_mode_id", None)
-            if modes is not None and mode is not None and mode not in modes:
-                logger.error(
-                    "The latest plan needs the operation mode {} of battery {} at {}, which is not "
-                    "in its supported_operation_modes. The plan is no longer valid.",
-                    mode,
-                    instruction.resource_id,
-                    instruction.execution_time,
-                )
-                cls._plan = plan.model_copy(update={"valid_until": now})
-                return
+            if modes is None or mode is None or mode in modes or battery_id in dropped:
+                continue
+            dropped.add(battery_id)
+            logger.error(
+                "The latest plan needs the operation mode {} of battery {} at {}, which is not in "
+                "its supported_operation_modes. The plan has no instructions for it any more.",
+                mode,
+                battery_id,
+                instruction.execution_time,
+            )
+        if dropped:
+            instructions = [i for i in plan.instructions if i.resource_id not in dropped]
+            cls._plan = plan.model_copy(update={"instructions": instructions})
 
     @classmethod
     def optimization_solution(cls) -> Optional[OptimizationSolution]:
@@ -528,7 +534,7 @@ class EnergyManagement(
                 # A failed planning is loud: the cause goes to the caller, no plan is made up.
                 logger.exception(f"{algorithm}: Energy management optimization failed.")
                 events.append(DiagnosticEvent.OPTIMIZATION_FAILED)
-                self._expire_unsupported_plan()
+                self._drop_unsupported_instructions()
                 raise
 
             # Publish a consistent set without yielding to another coroutine.

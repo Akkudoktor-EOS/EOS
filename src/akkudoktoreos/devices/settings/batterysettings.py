@@ -465,7 +465,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with "
                 "'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with "
                 "'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left "
-                "out. Stationary batteries only: leave it out for electric vehicles."
+                "out. A periodic full charge with 'full_charge_allow_grid' and "
+                "'full_charge_completion' 'measurement' needs FORCED_CHARGE or NON_EXPORT. "
+                "Stationary batteries only: leave it out for electric vehicles."
             ),
             "examples": [None, ["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"]],
         },
@@ -1652,6 +1654,17 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             raise ValueError(
                 "supported_operation_modes contains IDLE, which needs pv_charge_switchable = true. "
                 "Set it or remove IDLE."
+            )
+        if (
+            self.full_charge_allow_grid
+            and self.full_charge_completion == "measurement"
+            and not {"FORCED_CHARGE", "NON_EXPORT"} & set(modes)
+            and self.resolve_full_charge().interval_days is not None
+        ):
+            raise ValueError(
+                "A full charge from the grid (full_charge_allow_grid) that waits for its "
+                "measurement (full_charge_completion) holds the battery and needs FORCED_CHARGE "
+                "or NON_EXPORT in supported_operation_modes."
             )
         # A window without a value uses reserve_soc_percentage. No window means every slot.
         windows = self.reserve_soc_time_windows.windows if self.reserve_soc_time_windows else []

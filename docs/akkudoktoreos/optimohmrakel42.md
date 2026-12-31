@@ -526,13 +526,15 @@ control:
   it limits the discharge. A battery with `SELF_CONSUMPTION` in its list then also needs
   `NON_EXPORT`, and `IDLE` with `adapter_supports_pv_charge_limit`.
 - A periodic full charge is held with PV only if `FORCED_CHARGE` is not in the list. If
-  `NON_EXPORT` is missing as well, the run fails with the battery, the time slot and the reason.
+  `NON_EXPORT` is missing as well, a full charge from the grid (`full_charge_allow_grid`) that waits
+  for its measurement (`full_charge_completion` `measurement`) is rejected. With an inverter that
+  cannot charge from the grid, the run fails with the battery, the time slot and the reason.
 - If you change the list and the next run gives no new plan, EOS checks the rest of the last plan.
-  If it needs a mode that is no longer in the list, its `valid_until` is set to the time of that
-  run: you can still read the plan, but it has no active instructions any more.
+  If a battery needs a mode there that is no longer in its list, its instructions are removed from
+  the plan. The instructions of the other devices stay.
 - The value of the energy left at the end of the control horizon assumes that every battery can be
-  held (`NON_EXPORT`). In the mode `AUTO` it is zero if no
-  battery can discharge with its list.
+  held (`NON_EXPORT`) and that it saves grid import. In the mode `AUTO` it is zero if no battery has
+  `SELF_CONSUMPTION` in its list, also if the battery can sell the energy or cap import peaks.
 
 The electrical instruction plan expires at `valid_until`, the end of its control horizon.
 An adapter that schedules instructions locally must also expire them at this time. The

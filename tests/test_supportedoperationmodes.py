@@ -55,6 +55,11 @@ from akkudoktoreos.utils.datetimeutil import to_datetime
 
 ALL_MODES = ["IDLE", "SELF_CONSUMPTION", "NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"]
 RESERVE = {"adapter_supports_peak_shaving": True, "reserve_soc_percentage": 40}
+FULL_CHARGE = {
+    "full_charge_allow_grid": True,
+    "full_charge_completion": "measurement",
+    "profile_adjustment": {"nominal_capacity_wh": 8000, "full_charge_interval_days": 14},
+}
 
 
 def home(
@@ -129,6 +134,7 @@ class TestSetting:
                 {**RESERVE, "adapter_supports_pv_charge_limit": True},
                 "needs IDLE in",
             ),
+            (["SELF_CONSUMPTION"], FULL_CHARGE, "needs FORCED_CHARGE or NON_EXPORT"),
         ],
     )
     def test_lists_that_cannot_be_planned_are_rejected(
@@ -142,6 +148,15 @@ class TestSetting:
         assert battery_settings(ALL_MODES, **RESERVE).supported_operation_modes == ALL_MODES
         # A battery that never discharges for the house is never held at its reserve.
         assert battery_settings(["NON_EXPORT"], **RESERVE).reserve_soc_percentage == 40
+        # A full charge is held by charging or without discharging; without an interval there is none.
+        for modes, change in (
+            (["SELF_CONSUMPTION", "FORCED_CHARGE"], {}),
+            (["SELF_CONSUMPTION", "NON_EXPORT"], {}),
+            (["SELF_CONSUMPTION"], {"profile_adjustment": {"nominal_capacity_wh": 8000}}),
+            (["SELF_CONSUMPTION"], {"full_charge_completion": "soc"}),
+            (["SELF_CONSUMPTION"], {"full_charge_allow_grid": False}),
+        ):
+            assert battery_settings(modes, **{**FULL_CHARGE, **change}).full_charge_soc_percentage
         # A reserve at the minimum state of charge never holds the battery.
         at_minimum = {**RESERVE, "min_soc_percentage": 40}
         assert battery_settings(["SELF_CONSUMPTION"], **at_minimum).reserve_soc_percentage == 40
@@ -304,16 +319,30 @@ class TestPlanning:
         plan = run_planning(task).energy_management_plan
         assert {getattr(i, "operation_mode_id") for i in plan.instructions} <= set(modes)
 
-    async def test_energy_no_mode_can_use_is_worth_nothing_at_the_end(
+    async def test_energy_that_saves_no_import_is_worth_nothing_at_the_end(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        for modes, worthless in ((["NON_EXPORT", "FORCED_CHARGE"], True), (None, False)):
-            battery = {**BATTERY, "supported_operation_modes": modes}
+        # The battery can sell its energy or cap import peaks, but not supply the house.
+        for modes, worthless in (
+            (["NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"], True),
+            (["SELF_CONSUMPTION", "FORCED_CHARGE"], False),
+            (None, False),
+        ):
+            battery = {
+                **BATTERY,
+                "supported_operation_modes": modes,
+                "adapter_supports_peak_shaving": True,
+            }
             task = await resolve_task(
                 config_eos,
-                {"batteries": {"bat1": battery}, "inverters": {"inv1": INVERTER}},
+                {
+                    "batteries": {"bat1": battery},
+                    "inverters": {"inv1": INVERTER},
+                    "grid_connection": {"import_limit_w": 6000},
+                },
                 {"bat1": 10},
                 extra={
+                    "feedintariff": {"direct_marketing_enabled": True},
                     "optimization": {
                         "terminal_value_mode": "AUTO",
                         "terminal_value_euro_per_kwh": 0.2,
@@ -356,17 +385,17 @@ class TestPlanning:
 @pytest.mark.parametrize(
     ("modes", "active"),
     [
-        (None, True),
-        (["SELF_CONSUMPTION", "NON_EXPORT"], True),
-        (["SELF_CONSUMPTION"], False),  # only a later instruction needs NON_EXPORT
+        (None, {"bat1", "ev1"}),
+        (["SELF_CONSUMPTION", "NON_EXPORT"], {"bat1", "ev1"}),
+        (["SELF_CONSUMPTION"], {"ev1"}),  # only a later instruction needs NON_EXPORT
     ],
 )
-async def test_a_failed_run_ends_the_last_plan_if_a_mode_is_no_longer_supported(
+async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
     ems_world: EnergyManagement,
     config_eos: ConfigEOS,
     monkeypatch: pytest.MonkeyPatch,
     modes: Optional[list[str]],
-    active: bool,
+    active: set[str],
 ) -> None:
     battery = {**BATTERY, "supported_operation_modes": modes}
     configure(config_eos, {**SIMPLE_DEVICES, "batteries": {"bat1": battery}})
@@ -379,13 +408,19 @@ async def test_a_failed_run_ends_the_last_plan_if_a_mode_is_no_longer_supported(
         valid_until=now.add(hours=2),
         instructions=[
             FRBCInstruction(
-                resource_id="bat1",
-                actuator_id="bat1",
+                resource_id=device,
+                actuator_id=device,
                 execution_time=now.add(hours=hours),
                 operation_mode_id=mode,
                 operation_mode_factor=1.0,
             )
-            for hours, mode in ((-2, "IDLE"), (-1, "SELF_CONSUMPTION"), (1, "NON_EXPORT"))
+            for device, hours, mode in (
+                ("bat1", -2, "IDLE"),
+                ("bat1", -1, "SELF_CONSUMPTION"),
+                ("ev1", -1, "GRID_SUPPORT_IMPORT"),
+                ("bat1", 1, "NON_EXPORT"),
+                ("ev1", 1, "IDLE"),
+            )
         ],
     )
     monkeypatch.setattr(EnergyManagement, "_plan", plan)
@@ -397,5 +432,6 @@ async def test_a_failed_run_ends_the_last_plan_if_a_mode_is_no_longer_supported(
             ohmrakel42_request=request_for(3600, SIMPLE_SOC),
         )
     after = ems_world.plan()
-    assert after is not None and after.instructions == plan.instructions
-    assert bool(after.get_active_instructions()) == active
+    assert after is not None and after.valid_until == plan.valid_until
+    assert after.instructions == [i for i in plan.instructions if i.resource_id in active]
+    assert {instruction.resource_id for instruction in after.get_active_instructions()} == active
