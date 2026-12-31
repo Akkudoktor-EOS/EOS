@@ -7,7 +7,8 @@ from typing import Optional, Union
 import numpy as np
 import pandas as pd
 import requests
-from babel.numbers import format_decimal
+from babel.core import get_global
+from babel.numbers import format_decimal, get_territory_currencies
 from bokeh.document import Document
 from bokeh.embed import components
 from bokeh.models import (
@@ -324,6 +325,12 @@ def ElectricityPriceForecast(
 ) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["elecprice"]["provider"]
+    # EOS has no setting for the currency, the Plan page takes it from the time zone too.
+    territory = get_global("zone_territories").get(str(date_time_tz))
+    currencies = get_territory_currencies(territory) if territory else []
+    price_label = tr("Price [Amt./kWh]")
+    if currencies:
+        price_label = f"{tr('Market Price')} [{currencies[0]}/kWh]"
 
     plot = create_figure(
         x_axis_type="datetime",
@@ -334,7 +341,7 @@ def ElectricityPriceForecast(
         ),
         title=tr("Electricity Price Prediction ({provider})", provider=provider),
         x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
-        y_axis_label=tr("Price [Amt./kWh]"),
+        y_axis_label=price_label,
         sizing_mode="stretch_width",
         height=400,
     )

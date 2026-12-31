@@ -230,6 +230,20 @@ class TestAvailablePredictionSeries:
             assert period.start == pd.Timestamp("2026-10-30T00:45")
             assert period.end == pd.Timestamp("2026-10-30T04:15")
 
+    @pytest.mark.parametrize(
+        ("zone", "label"),
+        [
+            ("Europe/Berlin", "Market Price [EUR/kWh]"),
+            ("Europe/Zurich", "Market Price [CHF/kWh]"),
+            ("UTC", "Price [Amt./kWh]"),
+        ],
+    )
+    def test_the_price_axis_names_the_price_and_the_currency(self, zone: str, label: str) -> None:
+        times = pd.date_range("2026-10-30", periods=2, freq="h")
+        frame = pd.DataFrame({"date_time": times, "elecprice_marketprice_kwh": [0.1, 0.2]})
+        chart = prediction.ElectricityPriceForecast(frame, self.config, zone, False)
+        assert chart.yaxis[0].axis_label == label
+
     def test_unavailable_charts_are_skipped(self):
         self.available = ["loadforecast_power_w", "loadakkudoktor_mean_power_w"]
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
