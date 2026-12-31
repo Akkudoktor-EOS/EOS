@@ -471,6 +471,13 @@ def PVPlanesEditor(
             index = int(submitted["plane_index"])
             shown = json.loads(str(submitted["shown"]))
             recover = index < 0 or index >= len(planes) or planes[index] != shown
+            if (
+                recover
+                and 0 <= index < len(planes)
+                and planes[index] == _submitted_plane(submitted)
+            ):
+                # EOS saved the plane, but its answer was lost: as a new plane it would count twice
+                recover, submitted, status = False, None, Success(tr("PV plane saved."))
         except (ValueError, KeyError, TypeError):
             recover = True
     for index, plane in enumerate(planes):

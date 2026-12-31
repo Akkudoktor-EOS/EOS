@@ -873,6 +873,15 @@ class TestPVPlanesEditor:
         assert json.loads(str(shown["value"])) == original
         assert "Recover unsaved plane as new" in html
 
+    def test_saved_plane_with_lost_answer_is_not_offered_as_new(self) -> None:
+        original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")
+        saved = {**original, "peakpower": 4.0}
+        data = _plane_form_data(saved)
+        data.update(plane_index="0", shown=json.dumps(original))
+        html = to_xml(pvplanes.PVPlanesEditor([saved], "EOS did not answer", data))
+        assert "Recover unsaved plane as new" not in html
+        assert "PV plane saved." in html
+
     def test_conflict_after_deletion_keeps_unsaved_plane(self) -> None:
         original = PVForecastPlaneSetting(name="Original").model_dump(mode="json")
         data = _plane_form_data(original)
