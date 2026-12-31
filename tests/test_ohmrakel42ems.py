@@ -3,6 +3,7 @@
 import itertools
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -34,6 +35,7 @@ from akkudoktoreos.core.emplan import (
     OMBCInstruction,
 )
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
+from akkudoktoreos.core.emsdiagnostics import DiagnosticEvent
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.request import grid as grid_module
@@ -803,6 +805,37 @@ class TestDispatchDueInstructions:
         assert ems_world.adapter.update_data.await_count == 1
         assert EnergyManagement.stage() == EnergyManagementStage.IDLE
         assert not EnergyManagement._run_lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_an_instruction_due_while_sending_is_sent_afterwards(
+        self, ems_world: Any, planned: Any
+    ) -> None:
+        planned(14.9)
+        ems_world.adapter.update_data.side_effect = lambda: planned(15.1)  # slow adapter
+        await ems_world._dispatch(EnergyManagementStage.CONTROL_DISPATCH)
+        assert EnergyManagement.instruction_due()
+
+    @pytest.mark.asyncio
+    async def test_a_run_records_a_failed_dispatch(
+        self,
+        ems_world: Any,
+        planned: Any,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The run still ends with its solution."""
+        events: list[DiagnosticEvent] = []
+
+        def send() -> None:
+            if EnergyManagement.stage() == EnergyManagementStage.CONTROL_DISPATCH:
+                raise RuntimeError("unreachable")
+
+        configure(config_eos, SIMPLE_DEVICES)
+        planned(20)
+        ems_world.adapter.update_data.side_effect = send
+        monkeypatch.setattr(ems_world, "_diagnose_run", lambda *, periodic: nullcontext(events))
+        assert await ems_world.run(ohmrakel42_request=request_for(3600, SIMPLE_SOC))
+        assert events[-1] == DiagnosticEvent.DISPATCH_FAILED
 
     @pytest.mark.asyncio
     async def test_a_run_sends_its_plan_itself(
