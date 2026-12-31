@@ -159,8 +159,10 @@ and can report a target and lower limit below protection.
 
 A battery discharges into the grid only with `feedintariff.direct_marketing_enabled`, which is off
 by default. Despite its name, the setting also works with a fixed feed-in tariff. The search
-then sells stored energy whenever the cost balance improves. For example, it can empty the battery
-before hours with a negative electricity price, so that the battery can charge more in these hours.
+then sells stored energy when the sale is worth more than keeping the energy for later. At a tariff
+far below the electricity price, it therefore often sells nothing. An exception is energy that can be
+replaced cheaply: the search can empty the battery before hours with a negative electricity price,
+so that the battery can charge more in these hours.
 
 - EOS exports a battery only in slots with a feed-in tariff above 0.
 - The controller must carry out the mode `GRID_SUPPORT_EXPORT`, see
