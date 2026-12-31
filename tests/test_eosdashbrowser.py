@@ -302,7 +302,15 @@ class TestEOSdashInBrowser:
             ).select_option("270")
             assert dash.page.input_value("#pv-plane-new-surface_azimuth") == "270"
             dash.page.fill("#pv-plane-new-surface_tilt", "25")
-            dash.page.fill("#pv-plane-new-peakpower", "3.5")
+            dash.page.get_by_text("Calculate peak power from modules", exact=True).click()
+            form = dash.page.locator("form:has(input[name=plane_index][value=new])")
+            form.get_by_role("button", name="Calculate", exact=True).click()
+            assert "positive whole number" in dash.page.inner_text("#pv-plane-new-module-error")
+            dash.page.fill("#pv-plane-new-module-count", "7")
+            dash.page.fill("#pv-plane-new-module-power", "500")
+            form.get_by_role("button", name="Calculate", exact=True).click()
+            assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
+            assert requests.get(planes_url, timeout=10).json() == []
             dash.page.fill("#pv-plane-new-inverter_paco", "3000")
             dash.page.get_by_text("Advanced settings", exact=True).click()
             dash.page.fill("#pv-plane-new-measurement_key", "pv-west-w")
@@ -600,12 +608,13 @@ class TestEOSdashInBrowser:
         dash.page.select_option(provider_select, "PVForecastAkkudoktor")
         dash.page.click("#pvforecast-provider-update-value-form button")
         planes = "#wizard summary:has-text('pvforecast.planes')"
+        dash.page.get_by_text("Expert configuration", exact=True).click()
         dash.page.wait_for_selector(planes)
         assert dash.page.locator(provider_select).input_value() == "PVForecastAkkudoktor"
 
         # The card of a list of items sends its updates to the wizard, too
         dash.page.click(f"{planes} button:has-text('Add item')")
-        dash.page.wait_for_selector(f"{planes} >> text=1 item")
+        dash.page.wait_for_selector(f"{planes} >> text=1 item", state="attached")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
 
         response = requests.put(

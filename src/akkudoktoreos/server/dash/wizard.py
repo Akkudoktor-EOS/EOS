@@ -1350,13 +1350,17 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                     plane_status = Success(tr("PV plane deleted."))
             content.append(PVPlanesEditor(planes, plane_status, plane_submitted))
             if card is not None:
-                content.append(Details(Summary(tr("Expert configuration")), card))
+                helper = (
+                    PeakpowerHelper(config_details, peakpower_status)
+                    if "peakpower"
+                    in PLANE_REQUIREMENTS.get(
+                        config_value(config_details, "pvforecast.provider"), ("peakpower",)
+                    )
+                    else None
+                )
+                content.append(Details(Summary(tr("Expert configuration")), card, helper))
         elif card is not None:
             content.append(card)
-        if name == PV_PLANES and "peakpower" in PLANE_REQUIREMENTS.get(
-            config_value(config_details, "pvforecast.provider"), ("peakpower",)
-        ):
-            content.append(PeakpowerHelper(config_details, peakpower_status))
 
     if step is WIZARD_STEPS[-1]:
         summary = [

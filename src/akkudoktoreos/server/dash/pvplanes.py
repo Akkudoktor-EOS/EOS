@@ -4,7 +4,7 @@ import json
 import math
 from typing import Any, Union
 
-from fasthtml.common import Details, Div, Form, Input, Label, Option, Select, Span, Summary
+from fasthtml.common import Button, Details, Div, Form, Input, Label, Option, Select, Span, Summary
 from monsterui.franken import H3, Card, P
 from pydantic import ValidationError
 
@@ -272,6 +272,25 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
             values[name] = {"true": True, "false": False, "": None}.get(
                 str(values[name]), values[name]
             )
+    count_id = f"pv-plane-{index}-module-count"
+    module_power_id = f"pv-plane-{index}-module-power"
+    message_id = f"pv-plane-{index}-module-error"
+    peak_id = f"pv-plane-{index}-peakpower"
+    invalid_message = json.dumps(
+        tr(
+            "Enter a positive whole number of modules and a module power above 0 and at most 2000 Wp."
+        )
+    )
+    calculate = (
+        f"const count = document.getElementById('{count_id}');"
+        f"const power = document.getElementById('{module_power_id}');"
+        f"const message = document.getElementById('{message_id}');"
+        "if (!count.value || !power.value || !count.checkValidity() || !power.checkValidity()"
+        f" || Number(power.value) <= 0) {{ message.textContent = {invalid_message}; return; }}"
+        "message.textContent = '';"
+        f"document.getElementById('{peak_id}').value = "
+        "String(Math.round(Number(count.value) * Number(power.value)) / 1000);"
+    )
     return Form(
         Input(type="hidden", name="action", value="save_pv_plane"),
         Input(type="hidden", name="plane_index", value=index),
@@ -285,6 +304,50 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
         Div(
             *(_field(name, values.get(name), index) for name in PRIMARY_FIELDS),
             cls="grid gap-4 md:grid-cols-2",
+        ),
+        Details(
+            Summary(tr("Calculate peak power from modules"), cls="cursor-pointer font-medium"),
+            P(
+                tr(
+                    "Enter the module count and the Wp on one module's label. The result is inserted above; save the plane to apply it."
+                )
+            ),
+            Div(
+                Div(
+                    Label(tr("Number of modules"), fr=count_id),
+                    Input(
+                        type="number",
+                        name="calculator_count",
+                        id=count_id,
+                        min="1",
+                        step="1",
+                        value=str(submitted.get("calculator_count", "")) if submitted else "",
+                    ),
+                    cls="space-y-1",
+                ),
+                Div(
+                    Label(tr("Module power (Wp)"), fr=module_power_id),
+                    Input(
+                        type="number",
+                        name="calculator_power",
+                        id=module_power_id,
+                        min="0",
+                        max="2000",
+                        step="any",
+                        value=str(submitted.get("calculator_power", "")) if submitted else "",
+                    ),
+                    cls="space-y-1",
+                ),
+                cls="grid gap-4 md:grid-cols-2",
+            ),
+            Button(
+                tr("Calculate"),
+                type="button",
+                onclick=calculate,
+                cls="mt-2 px-3 py-1 border rounded",
+            ),
+            P("", id=message_id, aria_live="polite", cls="text-sm text-destructive"),
+            cls="mt-4",
         ),
         Details(
             Summary(tr("Advanced settings"), cls="cursor-pointer font-medium"),
