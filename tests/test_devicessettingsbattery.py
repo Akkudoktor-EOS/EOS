@@ -1910,12 +1910,19 @@ class TestProfileCheck:
             assert len(warnings) == 1
             assert f"'min_charge_power_w' {least_w} W is above the {highest_w} W" in warnings[0]
 
-    @pytest.mark.parametrize("modes", [["SELF_CONSUMPTION"], ["NON_EXPORT"]])
+    @pytest.mark.parametrize(
+        ("modes", "interval_days", "warned"),
+        [
+            (["SELF_CONSUMPTION"], 14.0, True),
+            (["NON_EXPORT"], 14.0, False),
+            (["SELF_CONSUMPTION"], None, False),  # no periodic full charge
+        ],
+    )
     def test_a_full_charge_of_the_profile_no_mode_can_hold_is_a_warning(
-        self, modes, make_profiled_settings
+        self, modes, interval_days, warned, make_profiled_settings
     ):
         settings = make_profiled_settings(
-            make_profile(0.5, full_charge_interval_days=14.0),
+            make_profile(0.5, full_charge_interval_days=interval_days),
             capacity_wh=10000,
             supported_operation_modes=modes,
             full_charge_allow_grid=True,
@@ -1924,7 +1931,7 @@ class TestProfileCheck:
         errors, warnings = settings.check_profile()
         assert errors == []
         held = [text for text in warnings if "needs FORCED_CHARGE or NON_EXPORT" in text]
-        assert len(held) == (modes == ["SELF_CONSUMPTION"])
+        assert len(held) == warned
 
     def test_no_charging_at_the_reference_point_is_an_error(self, make_profiled_settings):
         """A profile that cannot charge at the reference temperature is a configuration error."""

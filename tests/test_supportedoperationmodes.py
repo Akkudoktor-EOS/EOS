@@ -230,14 +230,15 @@ class TestSetting:
         assert "pv_charge_switchable" in refused.text
 
     @pytest.mark.parametrize(
-        ("others", "version", "variable", "planned"),
+        ("others", "version", "environment", "planned"),
         [
             # Checked while the settings are loaded: no profile can be read yet.
-            ({**FULL_CHARGE, "profile_adjustment": {}}, __version__, None, True),
-            (FULL_CHARGE, __version__, None, False),
-            (FULL_CHARGE, "0.3.0", None, False),
+            ({**FULL_CHARGE, "profile_adjustment": {}}, __version__, {}, True),
+            (FULL_CHARGE, __version__, {}, False),
+            (FULL_CHARGE, "0.3.0", {}, False),
             # The environment holds a setting of the devices, but not the one that is missing.
-            (FULL_CHARGE, "0.3.0", "MIN_SOC_PERCENTAGE", False),
+            (FULL_CHARGE, "0.3.0", {"MIN_SOC_PERCENTAGE": "5"}, False),
+            (FULL_CHARGE, "0.3.0", {"FULL_CHARGE_ALLOW_GRID": "false"}, True),
         ],
     )
     def test_eos_starts_with_every_list_and_keeps_an_invalid_file(
@@ -246,11 +247,11 @@ class TestSetting:
         monkeypatch: pytest.MonkeyPatch,
         others: dict[str, Any],
         version: str,
-        variable: Optional[str],
+        environment: dict[str, str],
         planned: bool,
     ) -> None:
-        if variable is not None:
-            monkeypatch.setenv(f"EOS_DEVICES__BATTERIES__b__{variable}", "5")
+        for name, value in environment.items():
+            monkeypatch.setenv(f"EOS_DEVICES__BATTERIES__b__{name}", value)
         battery = {"device_id": "b", "supported_operation_modes": ["SELF_CONSUMPTION"], **others}
         text = json.dumps(
             {"general": {"version": version}, "devices": {"batteries": {"b": battery}}}
@@ -409,33 +410,40 @@ class TestPlanning:
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
         # The battery can sell its energy or cap import peaks, but not supply the house.
-        for modes, worthless in (
-            (["NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"], True),
-            (["SELF_CONSUMPTION", "FORCED_CHARGE"], False),
-            (None, False),
+        sells = ["NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"]
+        for lists, mode, worthless in (
+            ([sells], "AUTO", True),
+            ([sells], "FIXED", False),  # the value is the user's own
+            ([sells, ["SELF_CONSUMPTION", "FORCED_CHARGE"]], "AUTO", False),
+            ([None], "AUTO", False),
         ):
-            battery = {
-                **BATTERY,
-                "supported_operation_modes": modes,
-                "adapter_supports_peak_shaving": True,
+            batteries = {
+                f"bat{number}": {
+                    **BATTERY,
+                    "supported_operation_modes": modes,
+                    "adapter_supports_peak_shaving": True,
+                }
+                for number, modes in enumerate(lists, start=1)
             }
             task = await resolve_task(
                 config_eos,
                 {
-                    "batteries": {"bat1": battery},
-                    "inverters": {"inv1": INVERTER},
+                    "batteries": batteries,
+                    "inverters": {
+                        f"inv_{name}": {**INVERTER, "battery_id": name} for name in batteries
+                    },
                     "grid_connection": {"import_limit_w": 6000},
                 },
-                {"bat1": 10},
+                dict.fromkeys(batteries, 10),
                 extra={
                     "feedintariff": {"direct_marketing_enabled": True},
                     "optimization": {
-                        "terminal_value_mode": "AUTO",
+                        "terminal_value_mode": mode,
                         "terminal_value_euro_per_kwh": 0.2,
                     }
                 },
             )
-            full = np.array([task.problem.batteries[0].capacity_wh])
+            full = np.array([unit.capacity_wh for unit in task.problem.batteries])
             credit = Objective(task.problem, task.objective).terminal_credit(full)
             assert (credit == 0.0) is worthless
             # The configured price stays the one that AUTO falls back to.
@@ -504,6 +512,8 @@ class TestPlanning:
         # Only a later instruction needs NON_EXPORT.
         (["SELF_CONSUMPTION"], {"bat1", "ev1"}, {"ev1"}),
         (["SELF_CONSUMPTION"], {"bat1"}, set()),
+        # Only the running instruction needs SELF_CONSUMPTION.
+        (["NON_EXPORT"], {"bat1", "ev1"}, {"ev1"}),
     ],
 )
 async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
@@ -543,16 +553,22 @@ async def test_a_failed_run_drops_the_instructions_a_battery_no_longer_supports(
     )
     monkeypatch.setattr(EnergyManagement, "_plan", plan)
     monkeypatch.setattr(planner, "run_planning", Mock(side_effect=ValueError("no plan")))
-    with pytest.raises(ValueError, match="no plan"):
-        await ems_world.run(
-            start_datetime=now,
-            mode=EnergyManagementMode.OPTIMIZATION,
-            ohmrakel42_request=request_for(3600, SIMPLE_SOC),
-        )
-    after = ems_world.plan()
-    assert after is not None
+    plans: list[EnergyManagementPlan] = []
+    for _ in range(2):  # the second run changes nothing more
+        with pytest.raises(ValueError, match="no plan"):
+            await ems_world.run(
+                start_datetime=now,
+                mode=EnergyManagementMode.OPTIMIZATION,
+                ohmrakel42_request=request_for(3600, SIMPLE_SOC),
+            )
+        last = ems_world.plan()
+        assert last is not None
+        plans.append(last)
+    after = plans[-1]
+    assert after.valid_until is not None and after.valid_until == plans[0].valid_until
     if not active:  # nothing else to control: the plan stays readable, but ends
         assert after.instructions == plan.instructions and not after.get_active_instructions()
+        assert after.valid_until.timezone_name == config_eos.general.timezone
         return
     assert after.valid_until == plan.valid_until
     assert after.instructions == [i for i in plan.instructions if i.resource_id in active]
