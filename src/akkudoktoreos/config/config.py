@@ -1316,7 +1316,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     # Device profile problems logged last, see _log_device_profile_problems().
     _device_profile_problems: ClassVar[tuple[tuple[str, ...], tuple[str, ...]]] = ((), ())
     # Adaptive PV database warning logged last, see log_adaptive_pv_database_warning().
-    _adaptive_pv_database_warning: ClassVar[tuple[str, ...]] = ()
+    # None until the EOS server has set up its logging, and always in other processes.
+    _adaptive_pv_database_warning: ClassVar[Optional[tuple[str, ...]]] = None
 
     def __hash__(self) -> int:
         # ConfigEOS is a singleton
@@ -1799,10 +1800,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         planning_block = ConfigEOS._planning_block
         file_content = ConfigEOS._config_file_content
         load_error = ConfigEOS._config_file_load_error
-        was_initialized = hasattr(self, "_initialized")
         # A new instance is a start of EOS: no file settings are in use yet, so an
         # unreadable file falls back to the defaults instead of raising.
-        file_in_use = ConfigEOS._config_file_in_use if was_initialized else False
+        file_in_use = ConfigEOS._config_file_in_use if hasattr(self, "_initialized") else False
         ConfigEOS._config_file_in_use = file_in_use
         source_settings = ConfigEOS._source_settings
         tracked_values = self._tracked_values()
@@ -1851,8 +1851,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     # The settings are valid and in use. An error raised here would make the
                     # caller take back the runtime settings only.
                     logger.exception(f"The change of '{path}' did not take full effect.")
-        if was_initialized:
-            self.log_adaptive_pv_database_warning()
+        self.log_adaptive_pv_database_warning()
 
     def _tracked_values(self) -> dict[str, Any]:
         """Return the current values somebody tracks as plain data, see `track_nested_value`."""
@@ -1940,10 +1939,13 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     def log_adaptive_pv_database_warning(self, *, force: bool = False) -> None:
         """Warn when adaptive PV learning runs without a persistent database.
 
-        Logged when the warning state changes, not on every settings update, unless
-        ``force`` is True (used once the configured logger is ready at startup).
+        Logged when the warning state changes, not on every settings update. The EOS server
+        reports it first, with ``force``, once its configured logger is ready at the start.
+        Before that, and in other processes such as EOSdash, nothing is logged.
         """
         if self.documentation_mode():
+            return
+        if not force and ConfigEOS._adaptive_pv_database_warning is None:
             return
         warnings = tuple(
             hint_pv(

@@ -2515,6 +2515,31 @@ class TestAdaptivePVDatabaseWarning:
         finally:
             logger.remove(sink_id)
 
+    def test_only_the_eos_server_logs_adaptive_pv_database_warning(self, config_eos, monkeypatch):
+        """EOSdash resets its own configuration at the start, and must not repeat the warning."""
+        from loguru import logger
+
+        from akkudoktoreos.server import eos
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", None)
+        monkeypatch.setattr(eos, "logger", SimpleNamespace(remove=lambda: None))
+        monkeypatch.setattr(eos, "logging_track_config", lambda *args: None)
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            config_eos.merge_settings_from_dict(
+                {"pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"}}
+            )
+            config_eos.set_nested_value("database/provider", "NoDB")
+            assert not [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+
+            eos.setup_eos_config(config_eos)
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
     def test_reset_and_revert_update_adaptive_pv_database_warning(self, config_eos, monkeypatch):
         from loguru import logger
 
