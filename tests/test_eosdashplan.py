@@ -347,12 +347,22 @@ class TestPlan:
                 )
             )
         plan.plan_settings().alias[plan.mode_key("IDLE")] = "Wait"
+        plan.plan_settings().device_alias.update(battery1="Storage", car="Storage")
 
         summary = to_xml(plan.PlanSchedule(schedule, config))
 
-        assert summary.count("battery1") == 2
+        # The timeline names two devices with the same alias in the same way.
+        assert summary.count(">Storage<") == 2 and summary.count(">Storage (car)<") == 3
         assert summary.index("Wait") < summary.index("Hold, charge from PV only")
         assert summary.index("Charge 50%") < summary.index("Charge 75%") < summary.index(">Charge<")
+
+    def test_schedule_tells_the_repeated_hour_apart(self, config: SettingsEOS) -> None:
+        start = to_datetime("2099-10-25T02:00:00+02:00", in_timezone=BERLIN)
+        schedule = make_plan((start, "FORCED_CHARGE"), (start.add(hours=1), "IDLE"))
+
+        summary = to_xml(plan.PlanSchedule(schedule, config))
+
+        assert "25.10. 02:00 +02:00" in summary and "25.10. 02:00 +01:00" in summary
 
     @pytest.mark.parametrize("missing_solution", [True, False])
     def test_missing_plan(self, monkeypatch: pytest.MonkeyPatch, missing_solution: bool) -> None:

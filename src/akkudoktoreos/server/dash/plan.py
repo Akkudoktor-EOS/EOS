@@ -1600,6 +1600,22 @@ def plan_color(mode: str) -> str:
     return solution_column_color(mode_key(mode))
 
 
+def plan_resource_labels(plan: EnergyManagementPlan, config: SettingsEOS) -> dict[str, str]:
+    """Unique display names of the devices with instructions, in the order of the timeline."""
+    resource_ids = {i.resource_id for i in plan.instructions if i.id is not None}
+    # Order the devices like in the configuration: batteries, cars, appliances
+    resources = [r for r in config_device_ids(config) if r in resource_ids]
+    resources += sorted(resource_ids.difference(resources))
+
+    labels: dict[str, str] = {}
+    for resource_id in resources:
+        label = device_alias(resource_id)
+        if label in labels.values():
+            label = f"{label} ({resource_id})"
+        labels[resource_id] = label
+    return labels
+
+
 def PlanChartCard(
     plan: EnergyManagementPlan,
     solution: OptimizationSolution,
@@ -1648,18 +1664,8 @@ def PlanChartCard(
     plan_start = solution_times.min()
     plan_end = solution_times.max() + step
 
-    # Order the rows like the devices in the configuration: batteries, cars, appliances
-    device_order = config_device_ids(config)
-    resources = [r for r in device_order if r in resource_steps]
-    resources += sorted(r for r in resource_steps if r not in resources)
-
-    # Rows are named by alias, the names must be unique
-    resource_labels: dict[str, str] = {}
-    for resource_id in resources:
-        label = device_alias(resource_id)
-        if label in resource_labels.values():
-            label = f"{label} ({resource_id})"
-        resource_labels[resource_id] = label
+    resource_labels = plan_resource_labels(plan, config)
+    resources = list(resource_labels)
 
     bars: dict[str, list] = {
         k: []
@@ -2014,6 +2020,10 @@ def PlanSchedule(plan: EnergyManagementPlan, config: SettingsEOS) -> Div:
         "PPBCStartInterruptionInstruction": tr("Pause power sequence"),
         "PPBCEndInterruptionInstruction": tr("Resume power sequence"),
     }
+    names = plan_resource_labels(plan, config)
+    # Around a change of the clock, the UTC offset tells the repeated hour apart.
+    offsets = {to_datetime(t, in_timezone=zone).utcoffset() for t in steps}
+    time_format = "DD.MM. HH:mm Z" if len(offsets) > 1 else "DD.MM. HH:mm"
     previous: dict[str, str] = {}
     actions = []
     for instant, devices in sorted(steps.items()):
@@ -2033,14 +2043,14 @@ def PlanSchedule(plan: EnergyManagementPlan, config: SettingsEOS) -> Div:
                 continue
             changes.append(
                 Div(
-                    P(device_alias(resource_id), cls="font-medium"),
+                    P(names[resource_id], cls="font-medium"),
                     P(label),
                     cls="sm:grid sm:grid-cols-[minmax(0,16rem)_1fr] sm:gap-4",
                 )
             )
         if not changes:
             continue
-        when = to_datetime(instant, in_timezone=zone, as_string="DD.MM. HH:mm")
+        when = to_datetime(instant, in_timezone=zone, as_string=time_format)
         actions.append(
             Li(
                 P(when, cls="font-semibold tabular-nums whitespace-nowrap"),
