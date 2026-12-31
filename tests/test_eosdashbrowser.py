@@ -347,7 +347,7 @@ class TestEOSdashInBrowser:
             )
             assert plane["measurement_key"] == "pv-west-w"
             assert plane["userhorizon"] == [1, 2, 3]
-            dash.page.get_by_text("West", exact=True).first.click()
+            dash.page.get_by_text("1: West", exact=True).first.click()
             dash.page.fill("#pv-plane-0-peakpower", "3.7")
             requests.put(planes_url, json=[], timeout=10).raise_for_status()
             dash.swap(
@@ -363,7 +363,7 @@ class TestEOSdashInBrowser:
                 ).click()
             )
             assert requests.get(planes_url, timeout=10).json()[0]["peakpower"] == 3.7
-            dash.page.get_by_text("West", exact=True).first.click()
+            dash.page.get_by_text("1: West", exact=True).first.click()
             dash.page.fill("#pv-plane-0-peakpower", "4.2")
             dash.swap(
                 lambda: dash.page.locator(
@@ -372,7 +372,7 @@ class TestEOSdashInBrowser:
             )
             assert requests.get(planes_url, timeout=10).json()[0]["peakpower"] == 4.2
             assert requests.get(planes_url, timeout=10).json()[0]["measurement_key"] == "pv-west-w"
-            dash.page.get_by_text("West", exact=True).first.click()
+            dash.page.get_by_text("1: West", exact=True).first.click()
             dash.page.get_by_text("Delete plane", exact=True).click()
             dash.swap(
                 lambda: dash.page.get_by_role("button", name="Confirm delete", exact=True).click()

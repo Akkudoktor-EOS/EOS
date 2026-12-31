@@ -837,6 +837,11 @@ class TestPVPlanesEditor:
         assert 'name="shown"' in html
         assert "Add PV plane" in html
 
+    def test_status_number_is_shown_for_each_plane(self) -> None:
+        html = to_xml(pvplanes.PVPlanesEditor([{"name": "Garage"}, {"name": None}]))
+        assert "1: Garage" in html
+        assert "Plane 2" in html
+
     def test_german_labels_and_explanations(self) -> None:
         language = wizard.LANGUAGE.set("de")
         try:

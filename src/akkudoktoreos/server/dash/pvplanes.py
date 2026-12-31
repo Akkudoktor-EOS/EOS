@@ -520,7 +520,11 @@ def PVPlanesEditor(
             recover = True
     for index, plane in enumerate(planes):
         index_text = str(index)
-        name = plane.get("name") or tr("Plane {number}", number=index + 1)
+        name = (
+            f"{index + 1}: {plane['name']}"
+            if plane.get("name")
+            else tr("Plane {number}", number=index + 1)
+        )
         summary = " · ".join(
             f"{plane[field]} {unit}"
             for field, unit in (
