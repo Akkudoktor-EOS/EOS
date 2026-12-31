@@ -783,6 +783,21 @@ class TestEOSdashInBrowser:
         assert dash.page.locator(SEARCH_BOX).input_value() == ""
         assert dash.errors == []
 
+    def test_prediction_shows_the_selected_day_after_back(self, dash: DashPage) -> None:
+        """The browser does not select **Tomorrow** again while the page shows today."""
+        address = f"{dash.base_url}/eosdash/prediction"
+        dash.page.goto(address, wait_until="networkidle")
+        tomorrow = dash.page.locator("input[name=prediction-day][value='1']")
+        tomorrow.check(force=True)
+        assert dash.page.locator("[data-forecast-day='1']").is_visible()
+        dash.page.goto(f"{dash.base_url}/eosdash/about", wait_until="networkidle")
+        dash.page.go_back(wait_until="networkidle")
+
+        assert dash.page.url == address
+        assert dash.page.locator("[data-forecast-day='0']").is_visible()
+        assert not tomorrow.is_checked()
+        assert dash.errors == []
+
     def test_back_from_the_cache_of_the_browser_loads_the_page_again(
         self, chromium: Browser, servers: dict[str, Any]
     ) -> None:

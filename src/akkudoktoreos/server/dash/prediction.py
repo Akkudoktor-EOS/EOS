@@ -261,6 +261,7 @@ def _interval_controls(
             min=0,
             max=len(intervals) - 1,
             value=selected,
+            autocomplete="off",
             aria_label=tr("Time interval"),
             aria_valuetext=intervals[selected],
             cls="w-full h-9 cursor-pointer accent-green-700 dark:accent-green-400",
@@ -435,6 +436,8 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
                     name="prediction-day",
                     value=str(offset),
                     checked=offset == 0,
+                    # The browser would restore the selection, but not the day that shows.
+                    autocomplete="off",
                     cls="sr-only",
                     onchange="document.querySelectorAll('[data-forecast-day]').forEach(p => p.hidden = p.dataset.forecastDay !== this.value)",
                 ),
