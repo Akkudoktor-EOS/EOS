@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from typing import Any, Union
 
 from fasthtml.common import (
@@ -210,6 +211,14 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(tr("Choose a valid value."))
             values[name] = raw == "true"
         elif name == "userhorizon":
+            if re.search(r",\s", raw) and re.search(r",\S", raw):
+                # "10,5, 20,5": a decimal comma would silently become two elevations
+                raise ValueError(
+                    tr(
+                        "Use a decimal point and separate all numbers the same way for {field}, e.g. 10.5, 20.",
+                        field=tr(FIELD_LABELS[name]),
+                    )
+                )
             try:
                 values[name] = [float(part.strip()) for part in raw.split(",")]
             except ValueError:

@@ -890,6 +890,7 @@ class TestSavePlane:
         ("field", "value", "expected"),
         [
             ("userhorizon", "north", "Horizonthöhen"),
+            ("userhorizon", "10,5, 20,5", "Dezimalpunkt"),
             ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
             ("peakpower", "wrong", "Modulleistung"),
         ],
