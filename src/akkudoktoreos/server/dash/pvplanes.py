@@ -305,6 +305,8 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
         f"document.getElementById('{peak_id}').value = "
         "String(Math.round(Number(count.value) * Number(power.value)) / 1000);"
     )
+    # Enter in the calculator would submit the form and save the plane without the result
+    calculate_on_enter = f"if (event.key === 'Enter') {{ event.preventDefault(); {calculate} }}"
     return Form(
         Input(type="hidden", name="action", value="save_pv_plane"),
         Input(type="hidden", name="plane_index", value=index),
@@ -336,6 +338,8 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
                         min="1",
                         step="1",
                         value=str(submitted.get("calculator_count", "")) if submitted else "",
+                        onkeydown=calculate_on_enter,
+                        cls="border rounded px-3 py-2 w-full",
                     ),
                     cls="space-y-1",
                 ),
@@ -349,6 +353,8 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
                         max="2000",
                         step="any",
                         value=str(submitted.get("calculator_power", "")) if submitted else "",
+                        onkeydown=calculate_on_enter,
+                        cls="border rounded px-3 py-2 w-full",
                     ),
                     cls="space-y-1",
                 ),

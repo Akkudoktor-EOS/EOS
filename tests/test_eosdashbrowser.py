@@ -310,6 +310,10 @@ class TestEOSdashInBrowser:
             dash.page.fill("#pv-plane-new-module-power", "500")
             form.get_by_role("button", name="Calculate", exact=True).click()
             assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
+            # Enter calculates, too, and does not save the plane without the result
+            dash.page.fill("#pv-plane-new-peakpower", "")
+            dash.page.press("#pv-plane-new-module-power", "Enter")
+            assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
             assert requests.get(planes_url, timeout=10).json() == []
             dash.page.fill("#pv-plane-new-inverter_paco", "3000")
             dash.page.get_by_text("Advanced settings", exact=True).click()
@@ -493,8 +497,10 @@ class TestEOSdashInBrowser:
 
         select.select_option("None")
         with dash.page.expect_response(
-            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
-            and response.request.method == "PUT"
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
         ) as response_info:
             set_button.click()
         response = response_info.value
@@ -635,8 +641,10 @@ class TestEOSdashInBrowser:
         dropdown.evaluate("field => field.closest('details').open = true")
         previous_dropdown = dropdown.element_handle()
         with dash.page.expect_response(
-            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
-            and response.request.method == "PUT"
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
         ) as response_info:
             dash.page.click("#pvforecast-provider-update-value-form button")
         assert response_info.value.ok

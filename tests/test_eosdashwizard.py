@@ -160,8 +160,10 @@ class TestWizardSteps:
                 for values in choice.config_names.values():
                     names.update(values)
         missing = [
-            name for name in sorted(names)
-            if name in config_details and config_details[name]["description"] not in CATALOGUES["de"]
+            name
+            for name in sorted(names)
+            if name in config_details
+            and config_details[name]["description"] not in CATALOGUES["de"]
         ]
         assert not missing, f"Untranslated configuration descriptions: {missing}"
 
@@ -179,7 +181,8 @@ class TestWizardSteps:
         for model in (BatteriesCommonSettings, InverterCommonSettings, HomeApplianceCommonSettings):
             details = create_config_details(model, {})
             missing = [
-                name for name, value in details.items()
+                name
+                for name, value in details.items()
                 if value["description"] and value["description"] not in CATALOGUES["de"]
             ]
             assert not missing, f"Untranslated {model.__name__} descriptions: {missing}"
@@ -638,11 +641,24 @@ class TestWizardPage:
 
         monkeypatch.setattr(wizard, "search_locations", fail)
         monkeypatch.setattr(wizard.requests, "put", lambda *a, **k: pytest.fail("unexpected write"))
-        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location", "wizard_language": "de", "action": "search_location", "location_query": "Berlin"}))
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "wizard_language": "de",
+                    "action": "search_location",
+                    "location_query": "Berlin",
+                },
+            )
+        )
         assert "Die Ortssuche ist nicht erreichbar" in html
 
     def test_german_device_card_controls(self, eos):
-        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "devices", "wizard_language": "de"}))
+        html = to_xml(
+            Wizard("localhost", 8503, {"wizard_step": "devices", "wizard_language": "de"})
+        )
         assert "0 Einträge" in html
         assert "Eintrag hinzufügen" in html
 
@@ -688,7 +704,12 @@ class TestWizardPage:
         page = Wizard(
             "localhost",
             8503,
-            {"wizard_step": "location", "action": "update", "key": "general.latitude", "value": "1"},
+            {
+                "wizard_step": "location",
+                "action": "update",
+                "key": "general.latitude",
+                "value": "1",
+            },
         )
         assert "Check whether general.latitude was changed" in to_xml(page)
 
@@ -933,9 +954,7 @@ class TestSubmittedPlane:
     """Conversion of the values shown in a plane form."""
 
     def test_unchanged_empty_horizon_and_whitespace_survive(self) -> None:
-        original = PVForecastPlaneSetting(
-            name="  roof  ", userhorizon=[]
-        ).model_dump(mode="json")
+        original = PVForecastPlaneSetting(name="  roof  ", userhorizon=[]).model_dump(mode="json")
         data = _plane_form_data(original)
         data["shown"] = json.dumps(original)
         assert pvplanes._submitted_plane(data) == original
