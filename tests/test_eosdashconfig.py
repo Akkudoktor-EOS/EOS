@@ -478,12 +478,13 @@ class TestConfigurationPage:
         """The pvforecast.provider card warns when adaptive PV learning has no persistent DB."""
         values["pvforecast"]["provider"] = pv_provider
         values["database"]["provider"] = db_provider
-        page = BeautifulSoup(config_page(client, "pvforecast.provider").html, "html.parser")
+        page = BeautifulSoup(config_page(client, ".provider").html, "html.parser")
         card = page.select_one("#pvforecast-provider-value-select")
         assert card is not None
         wrapper = card.find_parent("details")
         assert wrapper is not None and wrapper.parent is not None
         alerts = wrapper.parent.select("[role='alert']")
+        assert page.select("#config-sections [role='alert']") == alerts  # On no other card
         if expect_notice:
             assert len(alerts) == 1
             text = alerts[0].get_text()
