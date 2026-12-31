@@ -230,17 +230,27 @@ class TestSetting:
         assert "pv_charge_switchable" in refused.text
 
     @pytest.mark.parametrize(
-        ("others", "version", "planned"),
+        ("others", "version", "variable", "planned"),
         [
             # Checked while the settings are loaded: no profile can be read yet.
-            ({**FULL_CHARGE, "profile_adjustment": {}}, __version__, True),
-            (FULL_CHARGE, __version__, False),
-            (FULL_CHARGE, "0.3.0", False),
+            ({**FULL_CHARGE, "profile_adjustment": {}}, __version__, None, True),
+            (FULL_CHARGE, __version__, None, False),
+            (FULL_CHARGE, "0.3.0", None, False),
+            # The environment holds a setting of the devices, but not the one that is missing.
+            (FULL_CHARGE, "0.3.0", "MIN_SOC_PERCENTAGE", False),
         ],
     )
     def test_eos_starts_with_every_list_and_keeps_an_invalid_file(
-        self, uncreated_config: Path, others: dict[str, Any], version: str, planned: bool
+        self,
+        uncreated_config: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        others: dict[str, Any],
+        version: str,
+        variable: Optional[str],
+        planned: bool,
     ) -> None:
+        if variable is not None:
+            monkeypatch.setenv(f"EOS_DEVICES__BATTERIES__b__{variable}", "5")
         battery = {"device_id": "b", "supported_operation_modes": ["SELF_CONSUMPTION"], **others}
         text = json.dumps(
             {"general": {"version": version}, "devices": {"batteries": {"b": battery}}}
