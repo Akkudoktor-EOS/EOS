@@ -188,15 +188,34 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(tr("Choose a valid value."))
             values[name] = raw == "true"
         elif name == "userhorizon":
-            values[name] = [float(part.strip()) for part in raw.split(",")]
+            try:
+                values[name] = [float(part.strip()) for part in raw.split(",")]
+            except ValueError:
+                raise ValueError(
+                    tr("Enter comma-separated numbers for {field}.", field=tr(FIELD_LABELS[name]))
+                ) from None
             if not all(math.isfinite(value) for value in values[name]):
-                raise ValueError(tr("Enter finite numbers."))
+                raise ValueError(
+                    tr("Enter a finite number for {field}.", field=tr(FIELD_LABELS[name]))
+                )
         elif name in INTEGER_FIELDS:
-            values[name] = int(raw)
+            try:
+                values[name] = int(raw)
+            except ValueError:
+                raise ValueError(
+                    tr("Enter a whole number for {field}.", field=tr(FIELD_LABELS[name]))
+                ) from None
         elif name in NUMBER_FIELDS:
-            values[name] = float(raw.replace(",", "."))
+            try:
+                values[name] = float(raw.replace(",", "."))
+            except ValueError:
+                raise ValueError(
+                    tr("Enter a number for {field}.", field=tr(FIELD_LABELS[name]))
+                ) from None
             if not math.isfinite(values[name]):
-                raise ValueError(tr("Enter finite numbers."))
+                raise ValueError(
+                    tr("Enter a finite number for {field}.", field=tr(FIELD_LABELS[name]))
+                )
         else:
             values[name] = text
     return PVForecastPlaneSetting.model_validate(values).model_dump(mode="json")

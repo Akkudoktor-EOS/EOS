@@ -864,6 +864,30 @@ class TestPVPlanesEditor:
 class TestSavePlane:
     """Validated and atomic PV plane writes."""
 
+    @pytest.mark.parametrize(
+        ("field", "value", "expected"),
+        [
+            ("userhorizon", "north", "Horizonthöhen"),
+            ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
+            ("peakpower", "wrong", "Modulleistung"),
+        ],
+    )
+    def test_invalid_number_names_the_field_in_german(self, monkeypatch, field, value, expected):
+        data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        data.update(plane_index="new", shown="{}", **{field: value})
+        monkeypatch.setattr(
+            pvplanes, "config_entry_change", lambda *args: pytest.fail("unexpected write")
+        )
+        language = wizard.LANGUAGE.set("de")
+        try:
+            status, saved = pvplanes.save_plane("localhost", 8503, data)
+        finally:
+            wizard.LANGUAGE.reset(language)
+        assert not saved
+        html = to_xml(status)
+        assert expected in html
+        assert "could not convert" not in html
+
     def test_update_preserves_all_advanced_values(self, monkeypatch):
         original = PVForecastPlaneSetting(
             name="West",
