@@ -37,7 +37,12 @@ from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization import planner
-from akkudoktoreos.optimization.kernel import GridConnection, Plan, PlanningProblem
+from akkudoktoreos.optimization.kernel import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+    simulate,
+)
 from akkudoktoreos.optimization.objective import (
     FullChargeTarget,
     Objective,
@@ -45,7 +50,11 @@ from akkudoktoreos.optimization.objective import (
 )
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.search import DeviceSearch, SearchSettings, check_plan
-from akkudoktoreos.optimization.search.actions import battery_actions, release_pv_limit
+from akkudoktoreos.optimization.search.actions import (
+    battery_actions,
+    drop_cut_charge,
+    release_pv_limit,
+)
 from akkudoktoreos.optimization.search.warmstart import secure_full_charge
 from akkudoktoreos.optimization.solution import (
     battery_instruction_modes,
@@ -327,6 +336,46 @@ class TestSearch:
         plan.battery_pv_charge[0] = 0.0
         released = release_pv_limit(problem, Objective(problem), plan, settings)
         assert modes_of(released) == ["IDLE", "IDLE"]
+
+    def test_the_start_plan_does_not_count_on_pv_an_idle_battery_leaves_out(self) -> None:
+        problem = home(
+            [0.0] * 4,
+            [1e-4, 2e-4, 3e-4, 4e-4],
+            pv_wh=[0.0, 0.0, 500.0, 0.0],
+            charge_rates=(0.0, 0.5),
+            initial_soc_pct=0.0,
+        )
+        objective = Objective(
+            problem, ObjectiveSettings(full_charge_targets=(FullChargeTarget(100.0, 3, 0),))
+        )
+        settings = search_settings(["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"])
+        plan = secure_full_charge(problem, objective, Plan.idle(problem), None, settings)
+        assert simulate(problem, plan).soc_wh[0].max() == pytest.approx(1000.0)
+
+    def test_a_hold_with_pv_charging_needs_non_export(self) -> None:
+        problem = home(
+            [0.0, 0.0], [3e-4] * 2, pv_wh=[3000.0, 0.0], export_limit_w=2500.0, charge_rates=(0.0,)
+        )
+        hold = Plan.idle(problem)
+        hold.battery_discharge_limit[0] = 0.0
+        for modes, supported in ((None, True), (["IDLE", "SELF_CONSUMPTION"], False)):
+            settings = search_settings(modes, battery_pv_limitable=(True,))
+            assert (not check_plan(problem, hold, None, settings)) is supported
+            # The search offers it only to a battery that supports it, also with a PV limit.
+            values = battery_actions(problem, Objective(problem), settings, hold, 0).values[0]
+            offered = (values[:, 0] <= 0) & (values[:, 1] <= 0) & (values[:, 2] > 0)
+            assert (offered & (values[:, 3] <= 0)).any() == supported
+
+    def test_a_charge_the_import_limit_cuts_stays_without_non_export(self) -> None:
+        """The other batteries get a hold instead, which is NON_EXPORT."""
+        problem = home([500.0, 500.0], [3e-4] * 2, charge_rates=(0.0, 1.0), peak_shaving=True)
+        problem = replace(problem, grid=GridConnection(import_limit_w=500.0))
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[0] = 0.0
+        plan.battery_grid_charge[0] = 1.0
+        assert modes_of(drop_cut_charge(problem, plan)) == ["NON_EXPORT"] * 2
+        settings = search_settings(["SELF_CONSUMPTION", "FORCED_CHARGE"])
+        assert modes_of(drop_cut_charge(problem, plan, settings)) == ["FORCED_CHARGE"] * 2
 
 
 @pytest.mark.asyncio
