@@ -94,7 +94,12 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
-from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
+from akkudoktoreos.core.ems import (
+    EnergyManagement,
+    PredictionUpdateError,
+    ems_dispatch_instructions,
+    ems_manage_energy,
+)
 from akkudoktoreos.core.emsdiagnostics import (
     ReportSummary,
     list_reports,
@@ -494,6 +499,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         ems_manage_energy,
         interval_attr="ems/interval",
         startup_delay_attr="ems/startup_delay",
+    )
+    manager.register(
+        "dispatch_instructions",
+        ems_dispatch_instructions,
+        interval_attr="ems/interval",
+        due=EnergyManagement.instruction_due,
     )
 
     # Start the manager an by this all EOS repeated tasks

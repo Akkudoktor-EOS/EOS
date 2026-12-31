@@ -1234,8 +1234,13 @@ class TestHomeAssistantAdapterDispatch:
             yield ad, set_state
 
     @pytest.mark.asyncio
-    async def test_writes_configured_entities(self, adapter):
+    @pytest.mark.parametrize(
+        "stage",
+        [EnergyManagementStage.CONTROL_DISPATCH, EnergyManagementStage.INSTRUCTION_DISPATCH],
+    )
+    async def test_writes_configured_entities(self, adapter, stage):
         ad, set_state = adapter
+        ad.ems.stage.return_value = stage
         await ad.update_data()
         assert set_state.call_args_list == [
             call("sensor.eos_costs_amt", 0.5),

@@ -25,7 +25,10 @@ EOS **receives** e.g. measurements via HTTP-IN by Node-RED before each energy ma
 (The HTTP-IN Node "eos_data_acquisition" is NOT yet functional)
 
 EOS **provides control instructions** via HTTP-IN to Node-RED after each successful optimisation
-run. After a failed run it sends no new instructions and does not withdraw the last ones. Check
+run, and with `ems.mode` `OPTIMIZATION` also at the planned time of an instruction between two runs.
+Between two runs the message has no keys of home appliances, as only a run starts or stops them.
+After a failed run EOS has no new instructions and does not withdraw the last ones: the later
+instructions of the last successful plan are still sent, until that plan expires. Check
 `generated_at` of `GET /v1/energy-management/plan` before a flow relies on them.
 
 Typical use cases with Node-RED:

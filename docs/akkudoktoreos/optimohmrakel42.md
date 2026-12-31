@@ -523,7 +523,7 @@ its last setpoint needs a local fallback if communication fails.
   if its windows, earliest start, deadline (subject to the deadline policy) and the horizon allow
   the full run from the observation time on. Its `RUN` begins at the observation time, its `OFF`
   follows one full run later, and the next cycle keeps its minimum gap from that end. The built-in
-  adapters dispatch a plan once, at the end of its run, so this start is how they start a
+  adapters send appliance instructions only at the end of a run, so this start is how they start a
   cycle that the previous plan placed in the slot that has just begun. A start within the
   first two minutes of the slot counts as a start at the slot start: the windows, the earliest
   start and the deadline are then checked from the slot start. Its energy is placed

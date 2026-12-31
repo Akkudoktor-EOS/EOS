@@ -31,6 +31,7 @@ schedules and supervises all periodic and asynchronous work.
   | `save_predictions` | `save_predictions` | `database/autosave_interval_sec` | Persists in‑memory prediction data to the database. Waits while a prediction update runs. |
   | `compact_eos_database` | `compact_eos_database` | `database/compaction_interval_sec` | Compacts and vacuums the database to reclaim space and improve performance. |
   | `manage_energy` | `ems_manage_energy` | `ems/interval` | Core energy management loop: triggers predictions, optimisation, and device control. |
+  | `dispatch_instructions` | `ems_dispatch_instructions` | – (checked every tick) | Sends an instruction of the current plan when its time has come. |
 
   The `manage_energy` task is the central orchestrator that itself calls asynchronous prediction
   updates, adapter scheduling and optimisation runs. It uses the `EnergyManagementSystem`
@@ -73,17 +74,34 @@ forecasts): EOS starts at 14:00:00. The first run starts at about 14:00:05 and e
 at 14:00:20. The next run starts at about 14:05:20, the one after that about five minutes after
 the end of the second run.
 
-Adapters only send at the end of a run, a snapshot of the plan that run computed. An
-instruction planned between two runs is not sent at its time: if the plan switches an appliance
-to `OFF` at 14:07 and runs end at 14:05:20 and 14:10:35, Home Assistant or Node-RED receive the
-instruction active at about 14:10:35. That is `OFF` if the new plan still contains it; the new
-plan can also replace it, then it is never sent. The delay can exceed `ems.interval` by the
-duration of the next run.
+Between two runs, the `dispatch_instructions` job sends the instructions of the current plan at
+their time, without a new optimization. On each tick it checks whether an instruction became active
+since the last time the adapters sent. If so, the adapters send all active instructions, except those
+of home appliances. If the plan switches a battery to `NON_EXPORT` at 14:15 and runs end at
+14:12:20 and 14:17:35, Home Assistant, MQTT or Node-RED receive the change at about 14:15:05.
 
-A shorter `ems.interval` only reduces the typical delay; even at 60 seconds an instruction can
-arrive later or be replaced before it is sent. Devices that must follow the plan to the minute
-need their own controller that reads the planned instructions with their execution times
-(`GET /v1/energy-management/plan`) and schedules them itself.
+Two things are still sent only at the end of a run:
+
+- The instructions of home appliances. The plan ends a run of an appliance after its configured
+  duration, but the appliance may take longer. The next run knows the reported state and decides.
+- The values of the optimization solution, also those of batteries and vehicles.
+
+This needs `ems.mode` `OPTIMIZATION`. In the other modes the adapters only send at the end of a run
+that a client requested.
+
+An instruction can still arrive late or change shortly after it was sent:
+
+- While a run is in progress, the instruction is sent at the end of that run, from the new plan.
+- The instruction comes from the last plan. The next run plans with the current measurements and can
+  replace it.
+- If runs fail, the instructions of the last plan are sent until that plan expires, except those of
+  home appliances.
+- If an adapter cannot send an instruction, it is not repeated before the next instruction or the
+  next run.
+
+Devices that must follow the plan to the second need their own controller that reads the planned
+instructions with their execution times (`GET /v1/energy-management/plan`) and schedules them
+itself.
 
 ## Asynchronous Workflow
 

@@ -581,7 +581,7 @@ class ApplianceTimes:
             last_start = min(last_start, math.floor(latest / self.slot_seconds + 1e-9))
         # A run may start right away when the planning lies within slot 0: the windows, the
         # earliest start and the deadline are checked from the planning time on. The adapters
-        # dispatch the plan once, at the end of the energy management run, so a start in a
+        # send appliance instructions only at the end of an energy management run, so a start in a
         # later slot is only dispatched by a later run, which again plans within its slot 0.
         # Without this start such a run is moved by every run and never dispatched. Its energy
         # is placed from slot 0 on; the grid cannot shift the profile by the elapsed part of

@@ -10,7 +10,9 @@ interfaces for Home Assistant, NodeRED and MQTT.
 :::{admonition} Warning
 :class: warning
 Adapter execution is part of the energy management run. The adapters are only working
-properly if cyclic energy management runs are configured.
+properly if cyclic energy management runs are configured. Between two runs they also send planned
+instructions at their time, see
+[timing of an energy management run](../develop/async.md#timing-of-an-energy-management-run).
 :::
 
 ```{toctree}

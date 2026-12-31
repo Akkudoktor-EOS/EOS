@@ -1,4 +1,4 @@
-"""Values the adapters hand over at control dispatch: the active solution row and instructions."""
+"""Values the adapters hand over when they send: the active solution row and instructions."""
 
 import math
 from datetime import datetime
@@ -7,7 +7,13 @@ from typing import Any
 import pandas as pd
 
 from akkudoktoreos.adapter.adapterabc import instruction_payload
-from akkudoktoreos.core.ems import EnergyManagement
+from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementInstruction
+from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
+
+DISPATCH_STAGES = (
+    EnergyManagementStage.CONTROL_DISPATCH,
+    EnergyManagementStage.INSTRUCTION_DISPATCH,
+)
 
 
 def clean_value(value: Any) -> Any:
@@ -37,8 +43,11 @@ def active_solution_values(ems: EnergyManagement) -> dict[str, Any]:
 
     Returns:
         Solution key to value (see ``clean_value``; None if the solution has no value for the
-        interval), or an empty dict if there is no solution or it is outdated.
+        interval), or an empty dict if there is no solution, it is outdated, or only
+        instructions are sent (between two runs).
     """
+    if ems.stage() == EnergyManagementStage.INSTRUCTION_DISPATCH:
+        return {}
     optimization_solution = ems.optimization_solution()
     if not optimization_solution:
         return {}
@@ -53,6 +62,25 @@ def active_solution_values(ems: EnergyManagement) -> dict[str, Any]:
     return {str(key): clean_value(value) for key, value in rows.iloc[-1].items()}
 
 
+def active_instructions(ems: EnergyManagement) -> list[EnergyManagementInstruction]:
+    """Return the active instructions the adapters send at the current stage.
+
+    Between two runs without those of home appliances (DDBC instructions). The plan ends the run
+    of an appliance after its configured duration, but the appliance may take longer, and the
+    person may have started it. Only the next run knows that.
+
+    Args:
+        ems: Energy management.
+    """
+    plan = ems.plan()
+    if not plan:
+        return []
+    instructions = plan.get_active_instructions()
+    if ems.stage() != EnergyManagementStage.INSTRUCTION_DISPATCH:
+        return instructions
+    return [i for i in instructions if not isinstance(i, DDBCInstruction)]
+
+
 def active_instruction_states(ems: EnergyManagement) -> dict[str, tuple[str, dict[str, Any]]]:
     """Return the operation mode and its parameters of each active device instruction.
 
@@ -63,11 +91,8 @@ def active_instruction_states(ems: EnergyManagement) -> dict[str, tuple[str, dic
         Resource (device) ID to the lower-case operation mode and the attributes
         ``operation_mode_factor`` and, if set, ``peak_shaving_threshold_w``.
     """
-    plan = ems.plan()
-    if not plan:
-        return {}
     states: dict[str, tuple[str, dict[str, Any]]] = {}
-    for instruction in plan.get_active_instructions():
+    for instruction in active_instructions(ems):
         payload = instruction_payload(instruction)
         if payload is None:
             continue

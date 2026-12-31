@@ -210,9 +210,10 @@ range plans again. A range with a single value (minimum equal to maximum) is not
 
 After such a run, `GET /v1/energy-management/plan` and the solution endpoints keep returning the
 results of the last successful run until the next successful one or a restart of EOS. If there was
-no successful run since the start, they return 404. The Home Assistant and Node-RED adapters send
-no new command and do not withdraw the last one. Check the age of a result and do not execute an
-old plan as a fresh one:
+no successful run since the start, they return 404. The adapters do not withdraw the last command.
+With `ems.mode` `OPTIMIZATION` they still send the later instructions of the last successful plan at
+their time, except those of home appliances; in the other modes they send no new command. Check the
+age of a result and do not execute an old plan as a fresh one:
 
 - `generated_at` of the plan and of the solutions is the time of the run that made them.
 - `valid_until` of the plan is the end of its control horizon. The instructions for batteries,

@@ -236,6 +236,19 @@ class TestRetentionManager:
         now += 1.0
         assert job.is_due()
 
+    def test_a_due_check_replaces_the_interval(self) -> None:
+        """The check alone decides, before the first run and within the interval."""
+        due = MagicMock(return_value=False)
+        manager = make_manager()
+        manager.register("job1", MagicMock(), interval_attr="k", due=due)
+        job = manager._jobs["job1"]
+        assert not job.is_due()
+        due.return_value = True
+        job.last_run_at = time.monotonic()
+        assert job.is_due()
+        due.side_effect = RuntimeError("broken")
+        assert not job.is_due()  # the tick goes on with the other jobs
+
     def test_job_is_never_due_when_disabled_regardless_of_last_run(self) -> None:
         """is_due() stays False for a disabled job even long after its last run."""
         manager = make_manager_none()

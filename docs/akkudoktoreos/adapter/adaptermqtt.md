@@ -4,8 +4,10 @@
 # MQTT Adapter
 
 The MQTT adapter publishes the current optimization solution values and device instructions to
-an MQTT broker after each energy management run. Any MQTT client can subscribe to them, e.g.
-Node-RED or another controller. Home Assistant creates entities from them through
+an MQTT broker after each energy management run. With `ems.mode` `OPTIMIZATION` it also publishes
+the instructions of batteries and vehicles at their planned time between two runs. Any MQTT client
+can subscribe to them, e.g. Node-RED or another controller. Home Assistant creates entities from
+them through
 [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery):
 
 * with a unique ID, grouped under the device **Akkudoktor EOS**, editable in the UI,

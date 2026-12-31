@@ -28,7 +28,11 @@ from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture regi
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
-from akkudoktoreos.core.emplan import EnergyManagementPlan
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementPlan,
+    OMBCInstruction,
+)
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
@@ -59,6 +63,7 @@ def ems_world(config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch, fake_measu
         "_start_datetime",
         "_observation_datetime",
         "_last_run_datetime",
+        "_last_dispatch_datetime",
         "_plan",
         "_optimization_solution",
         "_planning_outcome",
@@ -694,3 +699,148 @@ async def test_force_enable_does_not_run_adapters_that_are_not_selected(
     await ems_world.run(mode=EnergyManagementMode.PREDICTION, force_enable=True)
     assert ems_world.prediction.update_data.await_args.kwargs["force_enable"] is True
     ems_world.adapter.update_data.assert_awaited_once_with()
+
+
+class TestDispatchDueInstructions:
+    """The adapters get a planned instruction at its time, not only at the end of a run."""
+
+    @pytest.mark.asyncio
+    async def test_the_server_checks_on_every_tick(
+        self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from akkudoktoreos.server import eos
+
+        class StartupReached(Exception):
+            """Ends the startup after the part under test."""
+
+        jobs = {}
+
+        def register(
+            name: str, func: Any, *, due: Any = None, interval_attr: str, **kwargs: Any
+        ) -> None:
+            jobs[name] = (func, due)
+            if name == "dispatch_instructions":
+                raise StartupReached
+
+        monkeypatch.setattr(eos, "load_eos_state", AsyncMock())
+        monkeypatch.setattr(eos, "RetentionManager", lambda **_: Mock(register=register))
+        with pytest.raises(StartupReached):
+            async with eos.lifespan(eos.app):
+                pass
+        assert jobs["dispatch_instructions"] == (
+            ems_module.ems_dispatch_instructions,
+            EnergyManagement.instruction_due,
+        )
+
+    @pytest.fixture
+    def planned(
+        self, ems_world: Any, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> Any:
+        """A plan sent at 10:12 with a change of the battery at 10:15 and an appliance at 10:20.
+
+        Returns the function that sets the time.
+        """
+        config_eos.set_nested_value("ems/mode", "OPTIMIZATION")
+        plan = EnergyManagementPlan(
+            id="plan",
+            generated_at=START,
+            instructions=[
+                OMBCInstruction(
+                    resource_id="bat1",
+                    execution_time=START.add(minutes=minutes),
+                    operation_mode_id=mode,
+                    operation_mode_factor=1.0,
+                )
+                for minutes, mode in ((0, "FORCED_CHARGE"), (15, "NON_EXPORT"))
+            ]
+            + [
+                DDBCInstruction(
+                    resource_id="dishwasher",
+                    execution_time=START.add(minutes=20),
+                    operation_mode_id="OFF",
+                    operation_mode_factor=1.0,
+                    actuator_id="dishwasher",
+                )
+            ],
+        )
+        plan.valid_until = START.add(minutes=30)
+        monkeypatch.setattr(EnergyManagement, "_plan", plan)
+        monkeypatch.setattr(EnergyManagement, "_last_dispatch_datetime", START.add(minutes=12))
+
+        def set_time(minutes: float) -> None:
+            now = START.add(seconds=round(minutes * 60))
+            monkeypatch.setattr(
+                ems_module,
+                "to_datetime",
+                lambda value=None, **kwargs: now if value is None else to_datetime(value, **kwargs),
+            )
+
+        return set_time
+
+    @pytest.mark.asyncio
+    async def test_an_instruction_is_sent_once(self, ems_world: Any, planned: Any) -> None:
+        """An instruction of a home appliance is left to the next run."""
+        stages = []
+        send = ems_world.adapter.update_data
+        send.side_effect = lambda: stages.append(
+            (EnergyManagement.stage(), EnergyManagement._run_lock.locked())
+        )
+        for minutes, sent in ((14.9, 0), (15, 1), (15.1, 1), (29, 1)):
+            planned(minutes)
+            await ems_module.ems_dispatch_instructions()
+            assert send.await_count == sent, minutes
+        assert stages == [(EnergyManagementStage.INSTRUCTION_DISPATCH, True)]
+        assert EnergyManagement.stage() == EnergyManagementStage.IDLE
+
+    @pytest.mark.asyncio
+    async def test_a_failing_adapter_does_not_block_the_next_run(
+        self, ems_world: Any, planned: Any
+    ) -> None:
+        ems_world.adapter.update_data.side_effect = RuntimeError("unreachable")
+        planned(15)
+        for _ in range(2):  # not again on every tick
+            await ems_module.ems_dispatch_instructions()
+        assert ems_world.adapter.update_data.await_count == 1
+        assert EnergyManagement.stage() == EnergyManagementStage.IDLE
+        assert not EnergyManagement._run_lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_a_run_sends_its_plan_itself(
+        self, ems_world: Any, planned: Any, config_eos: ConfigEOS
+    ) -> None:
+        """Only instructions that become active after the run are left to the job."""
+        configure(config_eos, SIMPLE_DEVICES)
+        planned(20)
+        await ems_world.run(ohmrakel42_request=request_for(3600, SIMPLE_SOC))
+        assert EnergyManagement._last_dispatch_datetime == START.add(minutes=20)
+        assert not EnergyManagement.instruction_due()
+
+    @pytest.mark.asyncio
+    async def test_an_old_plan_is_not_sent_after_the_control_was_off(
+        self, ems_world: Any, planned: Any, config_eos: ConfigEOS
+    ) -> None:
+        planned(15)
+        config_eos.set_nested_value("ems/mode", "DISABLED")
+        assert not EnergyManagement.instruction_due()
+        config_eos.set_nested_value("ems/mode", "OPTIMIZATION")
+        assert not EnergyManagement.instruction_due()
+
+    @pytest.mark.parametrize("case", ["disabled", "prediction", "run", "expired", "no plan"])
+    @pytest.mark.asyncio
+    async def test_nothing_is_sent(
+        self,
+        case: str,
+        ems_world: Any,
+        planned: Any,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        planned(30 if case == "expired" else 15)
+        if case in ("disabled", "prediction"):
+            config_eos.set_nested_value("ems/mode", case.upper())
+        elif case == "run":
+            monkeypatch.setattr(EnergyManagement, "_run_lock", Mock(locked=lambda: True))
+        elif case == "no plan":
+            monkeypatch.setattr(EnergyManagement, "_plan", None)
+        await ems_module.ems_dispatch_instructions()
+        ems_world.adapter.update_data.assert_not_awaited()

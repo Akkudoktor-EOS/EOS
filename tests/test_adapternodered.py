@@ -116,6 +116,12 @@ class TestNodeREDAdapter:
         url, = mock_post.call_args[0]
         assert "/eos/control_dispatch" in url
 
+        # Between two runs: the same URL, nothing for a home appliance (DDBC).
+        adapter.ems.stage.return_value = EnergyManagementStage.INSTRUCTION_DISPATCH
+        await adapter.update_data(force_enable=True)
+        assert mock_post.call_args[0] == (url,)
+        assert set(mock_post.call_args.kwargs["json"]) == {"resA_op_mode", "resA_op_factor"}
+
     @pytest.mark.asyncio
     @patch("requests.post")
     async def test_resource_ids_with_at_sign_stay_apart(self, mock_post, adapter: NodeREDAdapter):

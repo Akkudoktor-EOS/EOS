@@ -19,7 +19,11 @@ from akkudoktoreos.core.coreabc import (
     PredictionMixin,
     SingletonMixin,
 )
-from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanningRejection
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementPlan,
+    PlanningRejection,
+)
 from akkudoktoreos.core.emsdiagnostics import (
     DiagnosticEvent,
     save_report,
@@ -51,6 +55,11 @@ async def ems_manage_energy() -> None:
     to ensure proper energy management.
     """
     await EnergyManagement().run(_periodic=True)
+
+
+async def ems_dispatch_instructions() -> None:
+    """Repeating task that sends the planned instructions at their time, between two runs."""
+    await EnergyManagement().dispatch_due_instructions()
 
 
 class PredictionUpdateError(RuntimeError):
@@ -116,6 +125,8 @@ class EnergyManagement(
 
     # last run datetime. Used by energy management task
     _last_run_datetime: ClassVar[Optional[DateTime]] = None
+    # Time of the last control dispatch. Later instructions of the plan are not sent yet.
+    _last_dispatch_datetime: ClassVar[Optional[DateTime]] = None
     _reported_forecast_gap: ClassVar[tuple[str, ...] | None] = None
 
     # Current energy management stage
@@ -234,6 +245,60 @@ class EnergyManagement(
     def thermal_plans(cls) -> list[ThermalPlan]:
         """Get the thermal plans (one per heat source) of the latest device by device run."""
         return list(cls._thermal_plans)
+
+    @classmethod
+    def instruction_due(cls) -> bool:
+        """Return whether an instruction became active since the last control dispatch.
+
+        Only in the mode "OPTIMIZATION": in the other modes EOS controls nothing by itself. After
+        a change to that mode, a run has to send its plan first. Home appliances (DDBC
+        instructions) are left to the runs, see ``adapter.dispatch.active_instructions()``.
+        """
+        if cls.config.ems.mode != EnergyManagementMode.OPTIMIZATION:
+            cls._last_dispatch_datetime = None
+        plan, last_dispatch = cls._plan, cls._last_dispatch_datetime
+        if plan is None or last_dispatch is None:
+            return False
+        return any(
+            not isinstance(instruction, DDBCInstruction)
+            and instruction.execution_time.timestamp() > last_dispatch.timestamp()
+            for instruction in plan.get_active_instructions(to_datetime())
+        )
+
+    async def dispatch_due_instructions(self) -> None:
+        """Send the active instructions of the last plan if one is due, without a new run.
+
+        During a run nothing is sent, as the run sends the active instructions at its end.
+        """
+        if EnergyManagement._run_lock.locked():
+            return
+        async with EnergyManagement._run_lock:
+            if not self.instruction_due():
+                return
+            try:
+                await self._dispatch(EnergyManagementStage.INSTRUCTION_DISPATCH)
+            finally:
+                EnergyManagement._stage = EnergyManagementStage.IDLE
+
+    async def _dispatch(self, stage: EnergyManagementStage) -> bool:
+        """Let the adapters send the active instructions. The caller holds the run lock.
+
+        Args:
+            stage: CONTROL_DISPATCH at the end of a run, INSTRUCTION_DISPATCH between two runs.
+
+        Returns:
+            False if an adapter failed. The error is in the log.
+        """
+        EnergyManagement._stage = stage
+        # Before sending: an instruction that becomes active meanwhile is sent afterwards.
+        EnergyManagement._last_dispatch_datetime = to_datetime()
+        try:
+            await self.adapter.update_data()
+        except Exception as e:
+            trace = "".join(traceback.TracebackException.from_exception(e).format())
+            logger.error(f"Adapter update failed - phase {EnergyManagement._stage}:\n{e}\n{trace}")
+            return False
+        return True
 
     async def update_prediction_provider(
         self,
@@ -537,17 +602,7 @@ class EnergyManagement(
             )
 
             # --- Dispatch control by adapters ---
-            EnergyManagement._stage = EnergyManagementStage.CONTROL_DISPATCH
-
-            # Dispatch (sync → optionally offload)
-            try:
-                await self.adapter.update_data()
-            except Exception as e:
-                trace = "".join(traceback.TracebackException.from_exception(e).format())
-                error_msg = (
-                    f"Adapter update failed - phase {EnergyManagement._stage}:\n{e}\n{trace}"
-                )
-                logger.error(error_msg)
+            if not await self._dispatch(EnergyManagementStage.CONTROL_DISPATCH):
                 events.append(DiagnosticEvent.DISPATCH_FAILED)
 
             # --- Idle ---

@@ -51,6 +51,8 @@ class JobState:
             ``func`` fails. May be sync or async.
         startup_delay_attr: Optional key passed to ``config_getter`` to retrieve the delay in
             seconds between the start of the tick loop and the first run.
+        due: Optional check that decides on every tick whether the job runs, instead of the
+            interval. An interval of ``None`` still disables the job.
         started_at: Monotonic timestamp of the start of the tick loop.
         last_run_at: Monotonic timestamp of the last completed run; ``0.0`` means never run.
         last_duration: How long the last run took, in seconds.
@@ -66,6 +68,7 @@ class JobState:
     config_getter: ConfigGetterFuncT  # callable(key: str) -> Any; returns interval in seconds
     on_exception: Optional[ExcArgNoReturnAnyFuncT] = None  # optional cleanup/alerting hook
     startup_delay_attr: Optional[str] = None  # key of the delay of the first run in seconds
+    due: Optional[Callable[[], bool]] = None  # replaces the interval check
 
     # mutable state
     started_at: float = 0.0  # monotonic timestamp of the start of the tick loop
@@ -116,6 +119,12 @@ class JobState:
         interval = self.interval()
         if interval is None:
             return False
+        if self.due is not None:
+            try:
+                return self.due()
+            except Exception as exc:  # the tick checks all jobs, the others must go on
+                logger.exception("RetentionManager: check of job '{}' failed: {}", self.name, exc)
+                return False
         if self.startup_delay_attr is not None and self.last_run_at == 0.0:
             delay = float(self.config_getter(self.startup_delay_attr))
             return (time.monotonic() - self.started_at) >= delay
@@ -204,6 +213,7 @@ class RetentionManager:
         fallback_interval: float = 300.0,
         on_exception: Optional[ExcArgNoReturnAnyFuncT] = None,
         startup_delay_attr: Optional[str] = None,
+        due: Optional[Callable[[], bool]] = None,
     ) -> None:
         """Register a maintenance function with the manager.
 
@@ -219,6 +229,8 @@ class RetentionManager:
                 ``func`` fails. Useful for cleanup or alerting. May be sync or async.
             startup_delay_attr: Optional key passed to ``config_getter`` to retrieve the delay
                 in seconds between the start of the tick loop and the first run of this job.
+            due: Optional check that decides on every tick whether the job runs, instead of the
+                interval. It must be fast. If it raises, the job does not run on this tick.
 
         Raises:
             ValueError: If a job with the given ``name`` is already registered.
@@ -250,6 +262,7 @@ class RetentionManager:
             config_getter=self._config_getter,
             on_exception=on_exception,
             startup_delay_attr=startup_delay_attr,
+            due=due,
         )
         logger.info("RetentionManager: registered job '{}' (config: {})", name, interval_attr)
 

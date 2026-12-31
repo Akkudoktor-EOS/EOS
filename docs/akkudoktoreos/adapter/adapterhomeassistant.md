@@ -152,8 +152,10 @@ dedicated entities.
 
 > **Note:** Home Assistant automations or device integrations can react to these updates to execute control actions.
 
-After a failed run EOS writes no new instructions, and the adapter does not reset the entities. EOS
-does not report the failure to them either. Check `generated_at` of
+After a failed run EOS has no new instructions, and the adapter does not reset the entities.
+With `ems.mode` `OPTIMIZATION`, the later instructions of the last successful plan are still
+sent at their time, until that plan expires (not those of home appliances).
+EOS does not report the failure to the entities either. Check `generated_at` of
 `GET /v1/energy-management/plan` before an automation relies on the instructions.
 
 ### 2.2 Solution entity IDs
