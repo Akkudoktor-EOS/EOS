@@ -293,6 +293,35 @@ def _period(predictions: pd.DataFrame) -> Range1d:
     return Range1d(start=times.min() - margin, end=times.max() + margin)
 
 
+def _finish(plot: figure, dark: bool) -> FT:
+    """Fit the texts to a narrow screen, and keep the legend off the curves."""
+    for text, attribute in ((plot.title, "text"), (plot.xaxis[0], "axis_label")):
+        for bracket in "([":
+            wrapped = getattr(text, attribute).replace(f" {bracket}", f"\n{bracket}", 1)
+            setattr(text, attribute, wrapped)
+    # As on the Plan page, only a narrow chart gets fewer times than the usual 6.
+    fewer_times = CustomJS(
+        args=dict(ticker=plot.xaxis[0].ticker),
+        code="""
+        const width = cb_obj.inner_width;
+        if (width) ticker.desired_num_ticks = Math.max(2, Math.min(6, Math.floor(width / 70)));
+        """,
+    )
+    plot.js_on_change("inner_width", fewer_times)
+    legend = plot.legend[0]
+    plot.center.remove(legend)
+    legend.update(
+        location="top_left",
+        margin=0,
+        padding=4,
+        label_text_font_size="11px",
+    )
+    plot.add_layout(legend, "below")
+    plot.toolbar.autohide = True
+    bokey_apply_theme_to_plot(plot, dark)
+    return Bokeh(plot)
+
+
 def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["pvforecast"]["provider"]
@@ -314,10 +343,7 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
         legend_label=tr("AC Power"),
         color="lightblue",
     )
-    plot.toolbar.autohide = True
-    bokey_apply_theme_to_plot(plot, dark)
-
-    return Bokeh(plot)
+    return _finish(plot, dark)
 
 
 def ElectricityPriceForecast(
@@ -353,10 +379,7 @@ def ElectricityPriceForecast(
         legend_label=tr("Market Price"),
         color="lightblue",
     )
-    plot.toolbar.autohide = True
-    bokey_apply_theme_to_plot(plot, dark)
-
-    return Bokeh(plot)
+    return _finish(plot, dark)
 
 
 def WeatherTempAirHumidityForecast(
@@ -394,10 +417,7 @@ def WeatherTempAirHumidityForecast(
         color="green",
         y_range_name="humidity",
     )
-    plot.toolbar.autohide = True
-    bokey_apply_theme_to_plot(plot, dark)
-
-    return Bokeh(plot)
+    return _finish(plot, dark)
 
 
 def WeatherIrradianceForecast(
@@ -435,10 +455,7 @@ def WeatherIrradianceForecast(
         legend_label=tr("Diffuse Horizontal Irradiance"),
         color="blue",
     )
-    plot.toolbar.autohide = True
-    bokey_apply_theme_to_plot(plot, dark)
-
-    return Bokeh(plot)
+    return _finish(plot, dark)
 
 
 def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool) -> FT:
@@ -489,10 +506,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
             color="green",
             y_range_name="stddev",
         )
-    plot.toolbar.autohide = True
-    bokey_apply_theme_to_plot(plot, dark)
-
-    return Bokeh(plot)
+    return _finish(plot, dark)
 
 
 def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> FT:

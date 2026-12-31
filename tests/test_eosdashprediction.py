@@ -248,7 +248,8 @@ class TestAvailablePredictionSeries:
         self.available = ["loadforecast_power_w", "loadakkudoktor_mean_power_w"]
         assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         assert len(self.grid.call_args.args) == 1
-        assert self.grid.call_args.args[0].title.text == "Load Prediction (LoadImport)"
+        assert self.grid.call_args.args[0].title.text == "Load Prediction\n(LoadImport)"
+        assert self.grid.call_args.args[0].below[-1] is self.grid.call_args.args[0].legend[0]
 
     @pytest.mark.parametrize("scenario", ["no_keys", "empty", "null", "disappeared"])
     def test_no_usable_series_shows_a_message(self, scenario):
