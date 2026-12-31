@@ -882,15 +882,17 @@ class TestPVPlanesEditor:
         assert "Recover unsaved plane as new" not in html
         assert "PV plane saved." in html
 
-    @pytest.mark.parametrize(("appeared", "uncertain"), [(False, True), (True, True), (True, False)])
-    def test_new_plane_after_save_failure(self, appeared: bool, uncertain: bool) -> None:
+    @pytest.mark.parametrize(
+        ("appeared", "unconfirmed"),
+        [(False, "[{plane}, 1]"), (True, "[{plane}, 1]"), (True, "[{plane}]"), (True, "[1, 0]")],
+    )
+    def test_new_plane_after_save_failure(self, appeared: bool, unconfirmed: str) -> None:
         plane = PVForecastPlaneSetting(name="New plane").model_dump(mode="json")
         data: dict[str, Any] = dict(_plane_form_data(plane))
         data.update(plane_index="new", shown="{}")
-        if uncertain:
-            data["_uncertain_planes"] = [plane]
+        data["unconfirmed"] = unconfirmed.replace("{plane}", json.dumps(plane))
         html = to_xml(pvplanes.PVPlanesEditor([plane] * (1 + appeared), "Save failed", data))
-        saved = appeared and uncertain
+        saved = appeared and unconfirmed == "[{plane}, 1]"
         assert ("PV plane saved." in html) == saved
         assert ("Save failed" in html) != saved
 
@@ -1030,6 +1032,55 @@ class TestWizardPVOutage:
         for text in ("Unsaved unique roof", "EOS unavailable", "check the current planes"):
             assert (text in html) == (error is not None)
         assert ("PV plane saved." in html) == (error is None)
+
+
+    @pytest.mark.parametrize(
+        ("index", "stored", "name", "expected"),
+        [
+            ("new", True, "Roof", ["Roof", "Roof"]),
+            ("new", True, "Garage", ["Roof", "Garage"]),
+            ("new", False, "Roof", ["Roof", "Roof"]),
+            ("0", True, "Garage", ["Garage"]),
+            ("0", False, "Garage", ["Garage"]),
+        ],
+    )
+    def test_plane_is_stored_once_after_a_lost_answer(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        index: str,
+        stored: bool,
+        name: str,
+        expected: list[str],
+    ) -> None:
+        """The draft knows the save without an answer, also if EOS could not be read after it."""
+        roof = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
+        # To add: an identical plane exists before. To edit: the first save changes the tilt.
+        shown = roof if index == "new" else {**roof, "surface_tilt": 10.0}
+        planes = [shown]
+        online = False
+
+        def answer() -> Mock:
+            return Mock(status_code=200, headers={"ETag": "1"}, json=lambda: list(planes))
+
+        def put(url: str, json: list[dict[str, Any]], **kwargs: Any) -> Mock:
+            if online or stored:
+                planes[:] = json
+            if not online:
+                raise wizard.requests.exceptions.ReadTimeout("no answer")
+            return answer()
+
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: answer())
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "get_config", lambda *args: None)
+        data: dict[str, Any] = dict(_plane_form_data(roof))
+        data.update(wizard_step="pv", action="save_pv_plane", plane_index=index)
+        data["shown"] = "{}" if index == "new" else json.dumps(shown)
+        draft = BeautifulSoup(to_xml(Wizard("localhost", 8503, data)), "html.parser")
+        data |= {str(field["name"]): field["value"] for field in draft.select("input[type=hidden]")}
+        online = True
+        html = to_xml(Wizard("localhost", 8503, {**data, "name": name}))
+        assert "PV plane saved." in html
+        assert [plane["name"] for plane in planes] == expected
 
 
 class TestDeletePlane:
