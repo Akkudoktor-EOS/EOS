@@ -326,11 +326,19 @@ class TestEOSdashInBrowser:
             dash.page.get_by_text("Advanced settings", exact=True).click()
             dash.page.fill("#pv-plane-new-measurement_key", "pv-west-w")
             dash.page.fill("#pv-plane-new-userhorizon", "1, 2, 3")
+            dash.page.fill("#pv-plane-new-surface_azimuth", "400")
             dash.swap(
                 lambda: dash.page.locator(
                     "form:has(input[name=plane_index][value=new]) button[type=submit]"
                 ).click()
             )
+            # The error of a refused save shows at the button, and the open section stays open
+            assert requests.get(planes_url, timeout=10).json() == []
+            box = dash.page.get_by_text("Could not save the plane").bounding_box()
+            assert box is not None and 200 < box["y"] < 1000
+            assert dash.page.locator("#pv-plane-new-measurement_key").is_visible()
+            dash.page.fill("#pv-plane-new-surface_azimuth", "270")
+            dash.swap(lambda: form.locator("button[type=submit]").click())
             plane = requests.get(planes_url, timeout=10).json()[0]
             assert (plane["name"], plane["surface_azimuth"], plane["peakpower"]) == (
                 "West",

@@ -285,8 +285,25 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
     return Success(tr("PV plane saved.")), True
 
 
-def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | None = None) -> Form:
-    """Render all settings for one plane."""
+def _section_state(name: str, submitted: dict[str, Any] | None) -> tuple[Input, dict[str, Any]]:
+    """Remember in the form whether a section is open, so that it is open again after an error."""
+    is_open = submitted is not None and submitted.get(name) == "true"
+    return (
+        Input(type="hidden", name=name, value=str(is_open).lower()),
+        {
+            "open": is_open,
+            "ontoggle": f"this.closest('form').querySelector('[name={name}]').value = this.open",
+        },
+    )
+
+
+def _plane_form(
+    plane: dict[str, Any],
+    index: str,
+    submitted: dict[str, Any] | None = None,
+    status: Any = None,
+) -> Form:
+    """Render all settings for one plane, with the error of a refused save at its button."""
     values = {**PVForecastPlaneSetting().model_dump(mode="json"), **plane}
     if submitted is not None:
         values.update({name: submitted.get(name, "") for name in FIELD_LABELS})
@@ -294,6 +311,8 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
             values[name] = {"true": True, "false": False, "": None}.get(
                 str(values[name]), values[name]
             )
+    calculator_state, calculator_section = _section_state("calculator_open", submitted)
+    advanced_state, advanced_section = _section_state("advanced_open", submitted)
     count_id = f"pv-plane-{index}-module-count"
     module_power_id = f"pv-plane-{index}-module-power"
     message_id = f"pv-plane-{index}-module-error"
@@ -329,6 +348,8 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
             *(_field(name, values.get(name), index) for name in PRIMARY_FIELDS),
             cls="grid gap-4 md:grid-cols-2",
         ),
+        calculator_state,
+        advanced_state,
         Details(
             Summary(tr("Calculate peak power from modules"), cls="cursor-pointer font-medium"),
             P(
@@ -378,6 +399,7 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
             ),
             P("", id=message_id, aria_live="polite", cls="text-sm text-destructive"),
             cls="mt-4",
+            **calculator_section,
         ),
         Details(
             Summary(tr("Advanced settings"), cls="cursor-pointer font-medium"),
@@ -390,8 +412,10 @@ def _plane_form(plane: dict[str, Any], index: str, submitted: dict[str, Any] | N
                 cls="grid gap-4 md:grid-cols-2 mt-4",
             ),
             cls="mt-4",
+            **advanced_section,
         ),
-        ConfigButton(tr("Save plane"), type="submit", cls="mt-4"),
+        # The page keeps its scroll position, so an error above the form would not be seen
+        Div(status, ConfigButton(tr("Save plane"), type="submit"), cls="mt-4 space-y-4"),
         enctype="application/x-www-form-urlencoded",
         hx_post=request_url_for("/eosdash/wizard"),
         hx_target="#page-content",
@@ -410,8 +434,7 @@ def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
                 "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again."
             )
         ),
-        status,
-        _plane_form({}, index, data),
+        _plane_form({}, index, data, status),
         header=H3(tr("Unsaved PV plane")),
         cls="space-y-4",
     )
@@ -452,10 +475,11 @@ def PVPlanesEditor(
                 _plane_form(
                     plane,
                     index_text,
-                    submitted
-                    if submitted and not recover and submitted.get("plane_index") == index_text
-                    else None,
-                ),
+                    submitted,
+                    status,
+                )
+                if submitted and not recover and submitted.get("plane_index") == index_text
+                else _plane_form(plane, index_text),
                 Details(
                     Summary(tr("Delete plane"), cls="cursor-pointer mt-4"),
                     Form(
@@ -487,20 +511,16 @@ def PVPlanesEditor(
             )
             if recover
             else None,
-            _plane_form(
-                {},
-                "new",
-                submitted
-                if submitted and (recover or submitted.get("plane_index") == "new")
-                else None,
-            ),
+            _plane_form({}, "new", submitted, status)
+            if submitted and (recover or submitted.get("plane_index") == "new")
+            else _plane_form({}, "new"),
             open=bool(submitted and (recover or submitted.get("plane_index") == "new")),
             cls="border rounded p-4",
         )
     )
     return Card(
         P(tr("Add one plane for each group of modules with the same orientation and tilt.")),
-        status,
+        None if submitted else status,
         *cards,
         header=H3(tr("PV planes")),
         cls="space-y-4",
