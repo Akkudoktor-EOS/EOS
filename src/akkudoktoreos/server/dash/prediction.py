@@ -551,6 +551,8 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
             Summary(tr("Weather and forecast details"), cls="cursor-pointer font-semibold py-3"),
             details,
         ),
+        # htmx would save the days that show without the selection.
+        hx_history="false",
         cls="min-w-0",
     )
 
