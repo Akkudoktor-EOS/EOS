@@ -885,7 +885,7 @@ class TestPVPlanesEditor:
     @pytest.mark.parametrize(("appeared", "uncertain"), [(False, True), (True, True), (True, False)])
     def test_new_plane_after_save_failure(self, appeared: bool, uncertain: bool) -> None:
         plane = PVForecastPlaneSetting(name="New plane").model_dump(mode="json")
-        data = _plane_form_data(plane)
+        data: dict[str, Any] = dict(_plane_form_data(plane))
         data.update(plane_index="new", shown="{}")
         if uncertain:
             data["_uncertain_planes"] = [plane]
@@ -911,8 +911,6 @@ class TestSavePlane:
         ("field", "value", "expected"),
         [
             ("userhorizon", "north", "Horizonthöhen"),
-            ("userhorizon", "10,5, 20,5", "Semikolons"),
-            ("userhorizon", "10,5,20,5", "Semikolons"),
             ("userhorizon", "10,20", "Semikolons"),
             ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
             ("peakpower", "wrong", "Modulleistung"),
@@ -980,6 +978,11 @@ class TestSavePlane:
 
 class TestSubmittedPlane:
     """Conversion of the values shown in a plane form."""
+
+    @pytest.mark.parametrize("horizon", ["10,5, 20,5", "10,5,20,5"])
+    def test_ambiguous_horizons_are_rejected(self, horizon: str) -> None:
+        with pytest.raises(ValueError, match="semicolons"):
+            pvplanes._submitted_plane({"userhorizon": horizon})
 
     def test_horizon_accepts_both_decimal_styles(self) -> None:
         data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
