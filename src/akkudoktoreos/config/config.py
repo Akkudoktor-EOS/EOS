@@ -56,6 +56,7 @@ from akkudoktoreos.config.configabc import (
     validating_with,
 )
 from akkudoktoreos.config.configmigrate import (
+    MigrationError,
     migrate_config_data,
     migrate_config_file,
     migrate_file_data,
@@ -1020,8 +1021,18 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     # Why the configuration file could not be loaded, None if it was loaded. The automatic save
     # never replaces such a file by the default configuration EOS falls back to.
     _config_file_load_error: ClassVar[Optional[str]] = None
+    # The settings of the configuration file are in use, from a load that succeeded. If the
+    # file then becomes unreadable, the error is raised instead of falling back to the
+    # defaults, see lazy_file_settings(). _file_settings_loaded is the same for the setup
+    # that is running; _setup() takes it over only if the setup succeeds.
+    _config_file_in_use: ClassVar[bool] = False
+    _file_settings_loaded: ClassVar[bool] = False
+    # Whether settings are only tried, see _settings_error().
+    _is_trial: ClassVar[bool] = False
     # Why the settings of the configuration file are left out, see _build_settings().
     _rejected_file_error: ClassVar[Optional[str]] = None
+    # Whether a failed migration of the configuration file is an error, see _build_settings().
+    _require_valid_file: ClassVar[bool] = False
     # Why EOS must not plan, see planning_block().
     _planning_block: ClassVar[Optional[str]] = None
     _config_autosave: ClassVar[str] = ""
@@ -1122,9 +1133,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     current = current[part]
                 current[parts[-1]] = value
 
+            # Only the name of the started module counts, its directory may be called anything
+            is_eosdash = Path(sys.argv[0]).stem == "eosdash"
+
             # Server host
             if args.host is not None:
-                if "dash" in sys.argv[0]:
+                if is_eosdash:
                     # Config is read from EOSdash
                     set_nested(settings, "server.eosdash_host", args.host)
                     logger.debug(f"CLI arg: server.eosdash_host set to {args.host}")
@@ -1134,7 +1148,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             # Server port
             if args.port is not None:
-                if "dash" in sys.argv[0]:
+                if is_eosdash:
                     # Config is read from EOSdash
                     set_nested(settings, "server.eosdash_port", args.port)
                     logger.debug(f"CLI arg: server.eosdash_port set to {args.port}")
@@ -1281,6 +1295,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             Ensures the config file exists and creates a backup if necessary.
             """
             cls._config_file_load_error = None
+            cls._file_settings_loaded = False
             if not cls._init_config_eos.get("with_file_settings", True):
                 cls._planning_block = None
                 logger.debug("Config initialisation with file settings is disabled.")
@@ -1307,6 +1322,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     settings = pydantic_settings.JsonConfigSettingsSource(
                         settings_cls, json_file=config_file
                     )()
+                    cls._file_settings_loaded = True
                     cls._planning_block = None  # Not before: the file may be unreadable now
                 else:
                     cls._config_file_load_error = "the file could not be read or migrated"
@@ -1317,9 +1333,30 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                         "not plan and keeps the file. Correct the file and restart EOS."
                     )
                     settings = migrate_file_data(config_data, overrides)
+                    cls._file_settings_loaded = True
                     cls._planning_block = None  # Only the migrated file could not be written
             except Exception as ex:
+                if cls._require_valid_file and isinstance(ex, MigrationError):
+                    raise
                 cls._config_file_load_error = str(ex)
+            if (
+                cls._config_file_load_error is not None
+                and not settings
+                and not cls._file_settings_loaded
+                and cls._config_file_in_use
+                and cls._rejected_file_error is None
+            ):
+                if cls._is_trial:
+                    return deepcopy(cls._source_settings.get("file", {}))  # Of the last setup
+                # The settings in use came from this file. Falling back to the defaults
+                # would silently drop them, so raise like for an invalid value and let
+                # _setup() keep the running configuration. At the start, and while EOS
+                # already runs without the file, the fallback below stays.
+                raise ValueError(
+                    f"Configuration file '{config_file}' could not be loaded: "
+                    f"{cls._config_file_load_error.rstrip('.')}. The running configuration is kept. "
+                    "Correct the file and reload it (POST /v1/config/reset or restart EOS)."
+                )
             if cls._config_file_load_error is not None:
                 fallback = "its migrated settings" if settings else "default config"
                 logger.error(
@@ -1472,8 +1509,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._setup(*args, **kwargs)
 
     @_one_at_a_time
-    def _setup(self, *args: Any, **kwargs: Any) -> None:
-        """Re-initialize global settings."""
+    def _setup(self, *args: Any, require_valid_file: bool = False, **kwargs: Any) -> None:
+        """Re-initialize global settings.
+
+        Args:
+            *args (Any): Passed to the settings.
+            require_valid_file (bool): See `_build_settings`.
+            **kwargs (Any): Passed to the settings.
+        """
         logger.debug("Config setup with parameters {} {}", args, kwargs)
         ConfigEOS._settings_generation += 1
 
@@ -1483,6 +1526,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         # (Re-)load settings - call base class init
         planning_block = ConfigEOS._planning_block
         load_error = ConfigEOS._config_file_load_error
+        # A new instance is a start of EOS: no file settings are in use yet, so an
+        # unreadable file falls back to the defaults instead of raising.
+        file_in_use = ConfigEOS._config_file_in_use if hasattr(self, "_initialized") else False
+        ConfigEOS._config_file_in_use = file_in_use
         source_settings = ConfigEOS._source_settings
         tracked_values = self._tracked_values()
         # Pydantic fills this instance before the validators of the whole configuration run.
@@ -1493,15 +1540,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         }
         ConfigEOS._source_settings = dict(source_settings)
         try:
-            self._build_settings(*args, **kwargs)
+            self._build_settings(*args, require_valid_file=require_valid_file, **kwargs)
         except Exception:
             # The previous settings stay in use, and so does what saving them depends on.
             for name, value in previous_state.items():
                 object.__setattr__(self, name, value)
-            ConfigEOS._planning_block = planning_block or ConfigEOS._planning_block
+            ConfigEOS._planning_block = planning_block
             ConfigEOS._config_file_load_error = load_error or ConfigEOS._config_file_load_error
+            ConfigEOS._config_file_in_use = file_in_use
             ConfigEOS._source_settings = source_settings
             raise
+        ConfigEOS._config_file_in_use = ConfigEOS._file_settings_loaded
         # Lets to_config_json() tell which values changed after the setup
         ConfigEOS._built_settings_data = self._settings_data()
 
@@ -1529,20 +1578,33 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             path: to_jsonable_python(self.get_nested_value(path)) for path in self._tracked_paths()
         }
 
-    def _build_settings(self, *args: Any, **kwargs: Any) -> None:
+    def _build_settings(self, *args: Any, require_valid_file: bool = False, **kwargs: Any) -> None:
         """Build the settings from all sources.
 
         At the start of EOS, a configuration file with an invalid value is treated like a file that
         cannot be read: EOS reports the error and runs without the settings of the file. It does not
-        plan, as the limits of the devices are missing. Later on, the settings in use are better
-        than none, so the error is raised.
+        plan, as the limits of the devices are missing. Changes at runtime stay possible until the
+        file is corrected. Once a file is in use, its settings are better than none, so the error
+        is raised.
+
+        Args:
+            *args (Any): Passed to the settings.
+            require_valid_file (bool): Always raise the error, as the file is to be loaded.
+            **kwargs (Any): Passed to the settings.
 
         Raises:
             ValidationError: If the settings are not valid.
+            MigrationError: If `require_valid_file` is set and the file can not be migrated.
         """
-        fall_back = (
-            not hasattr(self, "_initialized") or ConfigEOS._config_file_load_error is not None
+        fall_back = not require_valid_file and (
+            not hasattr(self, "_initialized")
+            or (
+                ConfigEOS._config_file_load_error is not None
+                and not ConfigEOS._source_settings.get("file")
+                and not ConfigEOS._config_file_in_use  # E.g. saved since the last setup
+            )
         )
+        ConfigEOS._require_valid_file = require_valid_file
         try:
             SettingsEOSDefaults.__init__(self, *args, **kwargs)
         except ValidationError as error:
@@ -1559,6 +1621,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 raise error
             finally:
                 ConfigEOS._rejected_file_error = None
+        finally:
+            ConfigEOS._require_valid_file = False
 
     def _settings_for_log(self) -> str:
         """Return the settings as JSON, without the values of credentials."""
@@ -1889,12 +1953,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             "_source_settings",
             "_planning_block",
             "_config_file_load_error",
+            "_config_file_in_use",
+            "_file_settings_loaded",
+            "_is_trial",
             "_config_file_path",
         )
         state = {name: getattr(ConfigEOS, name) for name in names}
         ConfigEOS._runtime_settings = runtime
         ConfigEOS._runtime_groups = groups
         ConfigEOS._source_settings = dict(ConfigEOS._source_settings)
+        # If the file is unreadable now, try with its settings in use: they need the members too.
+        ConfigEOS._is_trial = True
         try:
             SettingsEOSDefaults.__init__(object.__new__(cls))  # Not the singleton
         except ValueError as ex:
@@ -1908,30 +1977,40 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         """Reset all changed settings to environment/config file defaults.
 
         This functions basically deletes the settings provided before.
+
+        Raises:
+            ValueError: If the environment/config file holds an invalid value, also if a config file
+                of an older version can not be migrated because of it. The settings stay as they
+                are.
         """
-        self._replace_runtime_settings({})
+        self._replace_runtime_settings({}, require_valid_file=True)
 
     @_one_at_a_time
     def _replace_runtime_settings(
-        self, settings: dict[str, Any], groups: Optional[set[SettingPath]] = None
+        self,
+        settings: dict[str, Any],
+        groups: Optional[set[SettingPath]] = None,
+        require_valid_file: bool = False,
     ) -> None:
         """Replace the settings provided before. If the setup fails, they stay in use.
 
         Args:
             settings (dict[str, Any]): The new runtime settings.
             groups (Optional[set[SettingPath]]): The paths of the groups they replace as a whole.
+            require_valid_file (bool): See `_build_settings`.
         """
         previous_settings = ConfigEOS._runtime_settings
         previous_groups = ConfigEOS._runtime_groups
         ConfigEOS._runtime_settings = settings
         ConfigEOS._runtime_groups = groups or set()
         try:
-            self._setup()
+            self._setup(require_valid_file=require_valid_file)
         except Exception:
             ConfigEOS._runtime_settings = previous_settings
             ConfigEOS._runtime_groups = previous_groups
             raise
 
+    @_one_at_a_time
     def revert_settings(self, backup_id: str) -> None:
         """Revert application settings to a stored backup.
 
@@ -1955,6 +2034,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             TypeError: If the unpacked backup data fails to match the signature
                 required by ``self._setup()``.
             OSError: If reading the backup file fails due to I/O issues.
+            ValueError: If the backup holds an invalid value. The settings stay as they are.
         """
         config_file_path = self.general.config_file_path
         # Configuration setup initializes this path; should never raise.
@@ -1968,7 +2048,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         with backup_file_path.open("r", encoding="utf-8") as f:
             backup_data: dict[str, Any] = json.load(f)
-        backup_settings = migrate_config_data(backup_data)
+        backup_settings = migrate_config_data(backup_data, reject_invalid=True)
 
         # Backup settings are runtime settings - they supersede environment and config file. So
         # do the defaults the backup names, and those of values only the config file holds.
@@ -1986,7 +2066,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         groups = _add_named_values(settings, backup_settings, effective)
         if _INVERTERS in groups and _has_import_limit(settings):
             groups.add(_IMPORT_LIMIT)  # Not the one of the inverters of the config file
-        self._replace_runtime_settings(settings, groups)
+        file_in_use = ConfigEOS._config_file_in_use
+        # The backup replaces the settings of the file, so an unreadable file must not stop it.
+        ConfigEOS._config_file_in_use = False
+        try:
+            self._replace_runtime_settings(settings, groups)
+        except Exception:
+            ConfigEOS._config_file_in_use = file_in_use
+            raise
 
     @staticmethod
     def _current_file_settings(config_file: Path) -> dict[str, Any]:
@@ -2353,6 +2440,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             )
         write_config_file(config_file_path, config_json)
         ConfigEOS._config_file_load_error = None
+        # The file now holds the running configuration.
+        ConfigEOS._config_file_in_use = True
         ConfigEOS._config_autosave = config_json
         logger.info(f"Saved configuration to '{config_file_path}'.")
 

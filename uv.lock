@@ -93,12 +93,12 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = "==4.15.0" },
     { name = "bokeh", specifier = "==3.9.2" },
     { name = "cachebox", specifier = "==6.2.12" },
-    { name = "commitizen", marker = "extra == 'dev'", specifier = "==4.20.5" },
+    { name = "commitizen", marker = "extra == 'dev'", specifier = "==4.21.1" },
     { name = "coverage", marker = "extra == 'dev'", specifier = "==7.18.0" },
     { name = "deprecated", marker = "extra == 'dev'", specifier = "==1.3.1" },
     { name = "docutils", marker = "extra == 'dev'", specifier = "==0.21.2" },
-    { name = "fastapi", extras = ["standard-no-fastapi-cloud-cli"], specifier = "==0.168.3" },
-    { name = "fastapi-cli", specifier = "==0.0.34" },
+    { name = "fastapi", extras = ["standard-no-fastapi-cloud-cli"], specifier = "==0.168.4" },
+    { name = "fastapi-cli", specifier = "==0.0.35" },
     { name = "gitpython", marker = "extra == 'dev'", specifier = "==3.2.1" },
     { name = "joblib", specifier = "==1.6.0" },
     { name = "linkify-it-py", specifier = "==2.2.3" },
@@ -130,7 +130,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = "==3.9.0" },
     { name = "pytest-xprocess", marker = "extra == 'dev'", specifier = "==1.0.2" },
-    { name = "python-fasthtml", specifier = "==0.15.5" },
+    { name = "python-fasthtml", specifier = "==0.15.9" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "rich-toolkit", specifier = "==0.20.6" },
     { name = "scikit-learn", specifier = "==1.9.1" },
@@ -643,7 +643,7 @@ wheels = [
 
 [[package]]
 name = "commitizen"
-version = "4.20.5"
+version = "4.21.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argcomplete" },
@@ -659,9 +659,9 @@ dependencies = [
     { name = "termcolor" },
     { name = "tomlkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/91/dc/c2854b1e0fd62cae14f79ab478e8f212308508347807a9953c7f9bb56ad5/commitizen-4.20.5.tar.gz", hash = "sha256:18231276395f24feb40c76d438493cbf8e33d1dfcf2f182af5b09eb705e1fc94", size = 74604, upload-time = "2026-12-20T08:54:01.222Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/98/60e3880e8fce2bfff77c8e91bfab9a4dba4348516aedb3a959a8b5c32483/commitizen-4.21.1.tar.gz", hash = "sha256:13d96141f10ea4f011c3883a44f0cfc25076a7e0afe3ba0a2f4a110635f85c8d", size = 74643, upload-time = "2026-12-23T13:00:33.215Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/b9/313a69d6ec63fa6941df01213345f85ff1ea06f47dbb4c1735de8046ad14/commitizen-4.20.5-py3-none-any.whl", hash = "sha256:ee715d1cf689ec4191b8b61ea6ecea4d7eba84b9bf558d05c8d12ba891c5c72c", size = 92825, upload-time = "2026-12-20T08:53:59.555Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/c8/9938d3c08b9702eb9b144d2673782f31e1ef97a8fd0ab53407167be8e8ae/commitizen-4.21.1-py3-none-any.whl", hash = "sha256:cbf92d045a5f0bb1693bb6a00fc0d620ffba4674f52f0171708c0b93f050f5c2", size = 92709, upload-time = "2026-12-23T13:00:31.576Z" },
 ]
 
 [[package]]
@@ -944,7 +944,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.168.3"
+version = "0.168.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -955,9 +955,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/10/90/26e35edac22d795c259f9c54dc97c28a08b53ec03c35225bfc5426974341/fastapi-0.168.3.tar.gz", hash = "sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02", size = 569014, upload-time = "2026-12-17T21:44:07.009Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/22/6c/d99381b3fdd5762e1bde4242d4a1e104be4c5914f0f1d2acd841febc50ab/fastapi-0.168.4.tar.gz", hash = "sha256:20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a", size = 569264, upload-time = "2026-12-21T14:34:56.817Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl", hash = "sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb", size = 165471, upload-time = "2026-12-17T21:44:05.508Z" },
+    { url = "https://files.pythonhosted.org/packages/39/36/29dcafbb49f78f9aa9b421c2f3594de4490cff8e69edeb464cdf4ce4b2ae/fastapi-0.168.4-py3-none-any.whl", hash = "sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66", size = 165487, upload-time = "2026-12-21T14:34:55.367Z" },
 ]
 
 [package.optional-dependencies]
@@ -977,16 +977,16 @@ standard-no-fastapi-cloud-cli = [
 
 [[package]]
 name = "fastapi-cli"
-version = "0.0.34"
+version = "0.0.35"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "rich-toolkit" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/5e/3a9e46c4cd730cfe564a86553772b00e5bcebf773da470941ea862ca0b2b/fastapi_cli-0.0.34.tar.gz", hash = "sha256:7eeb74cf83edd75d22a9289713db03d8a0be3ed7a8daa48a3703a12d4f2a4615", size = 26477, upload-time = "2026-11-13T16:44:56.651Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/dd/54/19adc3d5e35e68fa1c34cd9e3811fb71700dbb822b57904ed66f7a7a0549/fastapi_cli-0.0.35.tar.gz", hash = "sha256:81bf6e05d796e2ba5d8fde405d2f38b335cf302946d69c63a545530d74cbbfeb", size = 26976, upload-time = "2026-12-21T21:42:47.887Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/3a/55c60f574ee03db3b11a21ea42f4f784e36163c22b2800eebc725f23f028/fastapi_cli-0.0.34-py3-none-any.whl", hash = "sha256:4a1185b66308c7543e98957426a8ecd205d58853514cb9a68c78066f2e6e467b", size = 14472, upload-time = "2026-11-13T16:44:55.565Z" },
+    { url = "https://files.pythonhosted.org/packages/48/b6/a3991e2a7ca57d23f0652b9d52f5462360e4f88c429d66d4bbee8ad6dbe4/fastapi_cli-0.0.35-py3-none-any.whl", hash = "sha256:612ad1d25e28c427ab6c9e74bc00093a5969c3edb6a0d60839b0ad8713146fae", size = 14663, upload-time = "2026-12-21T21:42:47.132Z" },
 ]
 
 [package.optional-dependencies]
@@ -3002,7 +3002,7 @@ wheels = [
 
 [[package]]
 name = "python-fasthtml"
-version = "0.15.5"
+version = "0.15.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -3016,9 +3016,9 @@ dependencies = [
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7a/51/349935e5111ce1ce2a1f0aa3ec57199a1b3123c4fa4f0005a01adc1b1cb3/python_fasthtml-0.15.5.tar.gz", hash = "sha256:f6c8839af3b3640c72a92790413da957d3028802c6f2fe0e5d3902465b4fa0d4", size = 97367, upload-time = "2026-12-15T19:50:33.519Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d2/74/f517e9066830cdd925cff1ab7c4910b540c67807b931e3b404a6dc75aeb6/python_fasthtml-0.15.9.tar.gz", hash = "sha256:471ff6780326819bad45eee2399c7eeef48d8d070310268950c00cd3a3671a60", size = 96737, upload-time = "2026-12-23T01:52:44.573Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/63/6d855211c4877f0f64d0f779adbf72d73655235a5e04d865bac96a1b35dd/python_fasthtml-0.15.5-py3-none-any.whl", hash = "sha256:842f80283d882ffa34a0f3c8ae80c32f323feeab80dd0fccea3610d7a1072fe4", size = 100226, upload-time = "2026-12-15T19:50:31.877Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/7b/d6d414a6f9322ebb6170d6c4e6aa154e6812214ae9f86651b8c048574069/python_fasthtml-0.15.9-py3-none-any.whl", hash = "sha256:de0f1961b717e40372cf48537f94f7221326bd5eba00b4368ec912491b1cdd80", size = 99471, upload-time = "2026-12-23T01:52:41.184Z" },
 ]
 
 [[package]]

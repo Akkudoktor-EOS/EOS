@@ -412,32 +412,6 @@ class PredictionImportProvider(
     Subclasses must implement the logic for managing prediction data based on the imported records.
     """
 
-    async def _drop_superseded_values(
-        self, key: str, start_datetimes: list[DateTime], interval: Duration
-    ) -> None:
-        """Remove the stored values of an earlier import within the imported intervals.
-
-        Without a ``start_datetime`` each import starts at the current run. The values of an
-        earlier import on another time grid would otherwise stay between the new ones.
-
-        Args:
-            key: Key of the imported values.
-            start_datetimes: Interval starts of the imported values.
-            interval: Length of each interval.
-        """
-        if not start_datetimes:
-            return
-        first, end = start_datetimes[0], start_datetimes[-1].add(seconds=interval.total_seconds())
-        stored = await self.key_to_raw_series(key, first, end)
-        starts = np.array([start.timestamp() for start in start_datetimes])
-        for stamp in stored.index:
-            offset = (
-                stamp.timestamp() - starts[np.searchsorted(starts, stamp.timestamp(), "right") - 1]
-            )
-            if 0 < offset < interval.total_seconds():
-                date_time = to_datetime(stamp, in_timezone="UTC")
-                await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))
-
     async def _drop_covered_values(
         self, key: str, start_datetimes: list[DateTime], interval: Duration
     ) -> None:
@@ -447,6 +421,12 @@ class PredictionImportProvider(
         few hourly values between quarter-hour ones, for example, are valid for a quarter of an
         hour only. Stored values that are valid beyond that stay, otherwise the forecast had a gap.
 
+        Values that stay can also shorten the validity of the imported ones, for example hourly
+        values from a quarter past between those at the full hour. All stored values within the
+        imported intervals are removed if the gaps do not add up to more time then. That counts from
+        the current hour on, or from the first imported value on if the import ends an hour or more
+        before it.
+
         Args:
             key: Key of the imported values.
             start_datetimes: Timestamps of the imported values, ascending.
@@ -454,16 +434,21 @@ class PredictionImportProvider(
         """
         if not start_datetimes:
             return
+        # The first read without bounds may load a window around the current time only from the
+        # database. After a read of the imported range it loads everything.
+        await self.key_to_raw_series(key, start_datetimes[0], start_datetimes[-1].add(hours=1))
         series = await self.key_to_raw_series(key, dropna=False)
         record_stamps = pd.to_datetime(series.index, utc=True).as_unit("ns").asi8 / 1e9
-        stored = record_stamps[np.isfinite(pd.to_numeric(series, errors="coerce").to_numpy(float))]
+        # Like the reader, but also text such as the type of precipitation.
+        stored = record_stamps[(series.notna() & ~series.isin([np.inf, -np.inf])).to_numpy(bool)]
         starts = np.array([start.timestamp() for start in start_datetimes])
         record_stamps = np.union1d(record_stamps, starts)
 
         # Imported value before each stored one. -1 is none, its offset is not in the interval.
         position = np.searchsorted(starts, stored, "right") - 1
         offset = np.where(position < 0, np.inf, stored - starts[position])
-        dropped = (offset > 0) & (offset < interval.total_seconds())
+        inside = (offset > 0) & (offset < interval.total_seconds())
+        dropped = inside
 
         # End of each stored value if nothing is removed, relative to that imported value.
         stamps = np.union1d(stored, starts)
@@ -479,6 +464,24 @@ class PredictionImportProvider(
                 break
             # A value that stays shortens the validity of the imported one before it.
             dropped = covered
+
+        # A gap between now and the first imported value is in the forecast, too. What is before the
+        # current hour does not count: fewer gaps there do not make up for one ahead. The hour,
+        # because the optimization starts at the beginning of a slot of up to an hour. Stored values
+        # are valid for up to an hour, so removing them can leave a gap that long after the import.
+        hour = to_datetime().start_of("hour").timestamp()
+        reaches_forecast = hour < starts[-1] + interval.total_seconds() + 3600
+        counted_from = hour if reaches_forecast else starts[0]
+
+        def covered_seconds(removed: np.ndarray) -> float:
+            stamps = np.union1d(stored[~removed], starts)
+            validity = validity_seconds(stamps, record_stamps)
+            validity[:-1] = np.minimum(validity[:-1], np.diff(stamps))
+            return float(np.clip(stamps + validity - counted_from, 0, validity).sum())
+
+        # The imported values win a tie. The tolerance is the same as above.
+        if covered_seconds(inside) >= covered_seconds(dropped) - 1e-3:
+            dropped = inside
         for stamp in stored[dropped]:
             date_time = to_datetime(float(stamp), in_timezone="UTC")
             await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))

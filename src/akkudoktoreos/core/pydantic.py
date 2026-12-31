@@ -1019,13 +1019,13 @@ class PydanticDateTimeData(RootModel):
         if not all(isinstance(k, str) for k in value.keys()):
             raise ValueError("All keys in the dictionary must be strings.")
 
-        # Validate that no lists contain only None values
-        for v in value.values():
-            if isinstance(v, list) and all(item is None for item in v):
-                raise ValueError("Lists cannot contain only None values.")
+        # A list with only None must not cost the values of the other lists.
+        lists = [v for v in value.values() if isinstance(v, list)]
+        if lists and all(item is None for v in lists for item in v):
+            raise ValueError("Lists cannot contain only None values.")
 
         # Validate that all lists have consistent lengths (if they are lists)
-        list_lengths = [len(v) for v in value.values() if isinstance(v, list)]
+        list_lengths = [len(v) for v in lists]
         if len(set(list_lengths)) > 1:
             raise ValueError("All lists in the dictionary must have the same length.")
 
@@ -1075,6 +1075,33 @@ def _datetime_index_key(index: Any, tz: Optional[str]) -> str:
         str: The ISO 8601 datetime string of ``index`` in ``tz``, in UTC without one.
     """
     return to_datetime(index, as_string=True, in_timezone=tz or "UTC")
+
+
+def _datetime_index_keys(index: pd.Index, tz: Optional[str]) -> list[str]:
+    """Render all keys of an index, each as `_datetime_index_key` does.
+
+    A timezone-aware datetime index is converted at once, which is several times faster than one
+    value after the other.
+
+    Args:
+        index: An index with datetime-like values.
+        tz: Timezone name of the model, or None.
+
+    Returns:
+        list[str]: The ISO 8601 datetime strings of ``index`` in ``tz``, in UTC without one.
+    """
+    if (
+        not isinstance(index, pd.DatetimeIndex)
+        or index.tz is None
+        or len(index) == 0
+        or index.hasnans
+    ):
+        return [_datetime_index_key(value, tz) for value in index]
+    timezone = to_datetime(index[0], in_timezone=tz or "UTC").timezone
+    keys = [value.isoformat() for value in index.tz_convert(timezone).to_pydatetime()]
+    if timezone is not None and timezone.name == "UTC":
+        return [key.removesuffix("+00:00") + "Z" for key in keys]
+    return keys
 
 
 # Timezone of naive times in validated input, None for the one of the host. The REST interface sets
@@ -1546,14 +1573,13 @@ class PydanticDateTimeSeries(PydanticBaseModel):
         if tz is None and len(series.index) > 0:
             tz = _index_timezone_name(series.index) or to_timezone(as_string=True)
 
-        index = pd.Index([_datetime_index_key(dt, tz) for dt in series.index])
-        series.index = index
+        series.index = pd.Index(_datetime_index_keys(series.index, tz))
 
-        return cls(
-            data=cast(dict[str, Any], series.to_dict()),
-            dtype=str(series.dtype),
-            tz=tz,
-        )
+        # The keys are already rendered in ``tz``. Validating them would parse and render each one
+        # twice more, which takes most of the time of a long series (#1833).
+        model = cls(data={}, dtype=str(series.dtype), tz=tz)
+        model.data.update(cast(dict[str, Any], series.to_dict()))
+        return model
 
 
 def set_private_attr(

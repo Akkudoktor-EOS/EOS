@@ -1098,6 +1098,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             "ac_power": total_ac,
             "solar_elevation": solpos["apparent_elevation"].to_numpy(),
             "solar_azimuth": solpos["azimuth"].to_numpy(),
+            # The power of these rows is too low: neither the calibration nor the snow
+            # feedback may learn from it or preserve it as the energy of a day.
+            "irradiance_unknown": irradiance_unknown,
         }
         if settings.snow_enabled:
             # Rows where snow may lie on the modules. They carry no information about
@@ -1496,13 +1499,11 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         samples_frame = samples_frame.reindex(grid)
         modelled_kwh = samples_frame["ac_power"].to_numpy(dtype=float) / 1000.0 * interval_hours
         azimuth = samples_frame["solar_azimuth"].to_numpy(dtype=float)
-        snow_possible = np.zeros(len(samples_frame), dtype=bool)
-        if "snow_possible" in model_frame.columns:
-            # Snow on the modules is a transient loss, not a model error. The day-level
-            # outage filter catches fully covered days, but partly covered ones would
-            # still drag the factor down.
-            snow_possible = (
-                model_frame["snow_possible"]
+
+        def any_row(column: str) -> np.ndarray:
+            """Whether the flag column is set in any model row of each meter interval."""
+            return (
+                model_frame[column]
                 .astype(float)
                 .resample(f"{interval_minutes}min", origin="epoch")
                 .max()
@@ -1511,6 +1512,15 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 .to_numpy(dtype=float)
                 > 0.0
             )
+
+        snow_possible = np.zeros(len(samples_frame), dtype=bool)
+        if "snow_possible" in model_frame.columns:
+            # Snow on the modules is a transient loss, not a model error. The day-level
+            # outage filter catches fully covered days, but partly covered ones would
+            # still drag the factor down.
+            snow_possible = any_row("snow_possible")
+
+        irradiance_unknown = any_row("irradiance_unknown")
 
         # Only fit where the model says something meaningful is being produced. Dawn and
         # dusk intervals otherwise dominate the ratio with noise.
@@ -1524,6 +1534,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             & np.isfinite(azimuth)
             & (modelled_kwh > floor_kwh)
             & (measured_kwh >= 0.0)
+            & ~irradiance_unknown
         )
         if snow_possible.any():
             excluded = int((usable & snow_possible).sum())
@@ -1571,9 +1582,49 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             # Low-yield weather days do not carry enough evidence to call an outage.
             # Half an equivalent full-load hour scales naturally with plant size.
             minimum_day_kwh = max(0.5 * self._installed_ac_capacity_w() / 1000.0, 1.0)
-            reference_candidates = daily[
-                (daily["modelled_kwh"] >= minimum_day_kwh) & np.isfinite(daily["ratio"])
+            is_candidate = (daily["modelled_kwh"] >= minimum_day_kwh) & np.isfinite(daily["ratio"])
+            is_gap_day = daily.index.isin(local_days[irradiance_unknown])
+            # A day with unknown irradiance can have little energy in its known hours
+            # without being a low-yield day. It must not hide an outage.
+            is_judged = is_candidate | is_gap_day
+
+            # The known hours can be the shaded or the unshaded ones, whose ratio is no
+            # measure for a whole day. Convert it with the same hours of the complete
+            # healthy days, as far as there are any.
+            complete = daily.loc[is_candidate & ~is_gap_day, "ratio"]
+            complete = complete[
+                complete >= complete.quantile(0.75) * settings.calibration_outage_threshold
             ]
+            samples["slot"] = np.flatnonzero(usable) % (24 * 60 // interval_minutes)
+            usual = (
+                samples[samples["local_day"].isin(complete.index)]
+                .groupby("slot")[["modelled_kwh", "measured_kwh"]]
+                .sum()
+            )
+            known = samples[
+                samples["local_day"].isin(daily.index[is_gap_day])
+                & samples["slot"].isin(usual.index)
+            ].copy()
+            if not known.empty:
+                known["usual_kwh"] = known["slot"].map(usual["modelled_kwh"])
+                known["expected_kwh"] = known["modelled_kwh"] * known["slot"].map(
+                    usual["measured_kwh"] / usual["modelled_kwh"]
+                )
+                known = known.groupby("local_day")[
+                    ["modelled_kwh", "measured_kwh", "usual_kwh", "expected_kwh"]
+                ].sum()
+                known = known[known["expected_kwh"] > 0.0]
+                usual_ratio = usual["measured_kwh"].sum() / usual["modelled_kwh"].sum()
+                daily.loc[known.index, "ratio"] = (
+                    usual_ratio * known["measured_kwh"] / known["expected_kwh"]
+                )
+                # Little energy also compared with the same hours: a low-yield day.
+                whole_day_kwh = (
+                    known["modelled_kwh"] / known["usual_kwh"] * usual["modelled_kwh"].sum()
+                )
+                low_yield_days = known.index[whole_day_kwh < minimum_day_kwh]
+                is_judged &= is_candidate | ~daily.index.isin(low_yield_days)
+            reference_candidates = daily[is_candidate]
 
             outage_days = pd.DatetimeIndex([])
             reference_ratio = float("nan")
@@ -1584,7 +1635,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 reference_ratio = float(reference_candidates["ratio"].quantile(0.75))
                 outage_limit = reference_ratio * settings.calibration_outage_threshold
                 outage_days = pd.DatetimeIndex(
-                    reference_candidates.index[reference_candidates["ratio"] < outage_limit]
+                    daily.index[is_judged & (daily["ratio"] < outage_limit)]
                 )
 
                 # A cloudy day inside a known low-production block can accidentally
@@ -1714,9 +1765,14 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         # Preserve the independently fitted kWh correction for every forecast day.
         # Azimuth factors may redistribute energy within a day, but cannot change its
-        # calibrated total (apart from the physical inverter cap applied below).
+        # calibrated total (apart from the physical inverter cap applied below). The total
+        # of a day with unknown irradiance is not known: its other rows keep the factors
+        # of their azimuth.
         if global_factor is not None and len(frame) > 0:
             ac_power = frame["ac_power"].to_numpy(dtype=float)
+            irradiance_unknown = np.zeros(len(frame), dtype=bool)
+            if "irradiance_unknown" in frame.columns:
+                irradiance_unknown = frame["irradiance_unknown"].to_numpy(dtype=bool)
             group_indices: Iterable[np.ndarray]
             if isinstance(frame.index, pd.DatetimeIndex):
                 day_index = frame.index
@@ -1729,6 +1785,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             else:
                 group_indices = (np.arange(len(frame)),)
             for indices in group_indices:
+                if irradiance_unknown[indices].any():
+                    continue
                 model_energy = float(ac_power[indices].sum())
                 shaped_energy = float(np.dot(ac_power[indices], scale[indices]))
                 if model_energy > 0.0 and shaped_energy > 0.0:
@@ -1932,7 +1990,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         Returns:
             (observations, interval_hours): (first_row, end_row_exclusive, kWh) per
-            complete meter interval within the lookback, and the meter interval length.
+            complete meter interval within the lookback whose irradiance is known, and the
+            meter interval length.
         """
         settings = self._settings
         if not settings.snow_feedback_enabled or not self.config.measurement.pv_production_emr_keys:
@@ -1991,6 +2050,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         ceiling_kwh = 1.1 * self._plant_peak_power_w() / 1000.0 * interval_hours
         rows_per_interval = round(interval / resolution)
         starts = row_start.tz_convert("UTC")
+        irradiance_unknown = frame["irradiance_unknown"].to_numpy(dtype=bool)
         observations: list[tuple[int, int, float]] = []
         for slot, value in enumerate(measured):
             if not np.isfinite(value) or value < 0.0 or value > ceiling_kwh:
@@ -1999,6 +2059,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             first_row = int(starts.searchsorted(slot_start, side="left"))
             end_row = int(starts.searchsorted(slot_start + interval, side="left"))
             if end_row - first_row != rows_per_interval:
+                continue
+            if irradiance_unknown[first_row:end_row].any():
                 continue
             observations.append((first_row, end_row, float(value)))
         return observations, interval_hours
@@ -2021,6 +2083,20 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         with np.errstate(divide="ignore", invalid="ignore"):
             scale = np.where(raw_ac > 0.0, calibrated_ac / raw_ac, 1.0)
         clear_ac = plane_ac * scale[np.newaxis, :]
+
+        irradiance_unknown = frame["irradiance_unknown"].to_numpy(dtype=bool)
+        if irradiance_unknown.any():
+            # Sunshine lets the snow slide off below 0 °C as well. Assume the mean of the
+            # known days at the same time of day instead of darkness.
+            index = pd.DatetimeIndex(frame.index)
+            poa_known = pd.DataFrame(plane_poa.T)
+            poa_known.loc[irradiance_unknown] = np.nan
+            poa_mean = poa_known.groupby(index.hour * 60 + index.minute).transform("mean")
+            plane_poa = np.where(
+                irradiance_unknown,
+                np.maximum(plane_poa, poa_mean.fillna(0.0).to_numpy(dtype=float).T),
+                plane_poa,
+            )
 
         observations, _ = await self._snow_observations(frame, pv_window, meter_grid)
         coverage, corrections = self._simulate_snow_coverage(
