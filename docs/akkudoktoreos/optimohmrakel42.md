@@ -144,7 +144,8 @@ battery reserve (`reserve_soc_percentage`) keeps energy from planned discharge. 
 bind are lifted: a battery that is planned full, but had to discharge unexpectedly, charges again.
 
 If the battery cannot store the whole excess of the following day, energy sold before the peak
-makes room for it, see [Battery export to the grid](#battery-export-to-the-grid).
+makes room for it. EOS plans this only with `feedintariff.direct_marketing_enabled`, see
+[Battery export to the grid](#battery-export-to-the-grid).
 
 For the heat pump EOS sets temperature targets and limits. The planned electric power is a
 forecast of consumption. The end-of-slot target uses the following slot's temperature band.
