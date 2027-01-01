@@ -1196,6 +1196,7 @@
   "Select a device measurement": "Gerätemesswert auswählen",
   "Select a matching device measurement first.": "Wähle zuerst einen passenden Gerätemesswert aus.",
   "Use a measured power value, not a setpoint. Check its direction and sign; EOS does not invert it.": "Verwende einen gemessenen Leistungswert, keinen Sollwert. Prüfe Richtung und Vorzeichen; EOS kehrt den Wert nicht um.",
+  "For state of charge without a unit, select only a factor from 0 to 1; EOS converts values with unit % automatically.": "Wähle für den Ladestand ohne Einheit nur einen Faktor von 0 bis 1; Werte mit der Einheit % rechnet EOS automatisch um.",
   "Grid import energy": "Netzbezug",
   "Grid export energy": "Netzeinspeisung",
   "PV production energy": "PV-Erzeugung",

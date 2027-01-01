@@ -1138,6 +1138,11 @@ def HomeAssistantSensorSearch(config_details: dict[str, dict], step_id: str) -> 
                 "Use a measured power value, not a setpoint. Check its direction and sign; EOS does not invert it."
             )
         ),
+        P(
+            tr(
+                "For state of charge without a unit, select only a factor from 0 to 1; EOS converts values with unit % automatically."
+            )
+        ),
         Form(
             Input(type="hidden", name="action", value="search_homeassistant_sensors"),
             Label(tr("Purpose"), fr="wizard-ha-sensor-target", cls="block"),

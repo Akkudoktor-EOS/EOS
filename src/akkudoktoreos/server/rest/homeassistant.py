@@ -184,7 +184,7 @@ def get_homeassistant_entities(
             continue
         if role == "power" and unit not in ("W", "kW", "MW"):
             continue
-        if role == "soc" and unit not in ("%", "factor"):
+        if role == "soc" and unit not in ("%", "factor", None, ""):
             continue
         if role == "temperature" and unit not in ("°C", "°F", "K"):
             continue

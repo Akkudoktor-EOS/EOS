@@ -136,6 +136,26 @@ class TestHomeAssistantForecastPreview:
 
 
 class TestHomeAssistantEntities:
+    def test_soc_suggestions_include_unitless_factor_sensors(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+        result = Mock(status_code=200)
+        result.json.return_value = [
+            {"entity_id": "sensor.battery_soc_factor", "state": "0.7", "attributes": {}},
+            {
+                "entity_id": "sensor.battery_voltage",
+                "state": "48",
+                "attributes": {"unit_of_measurement": "V"},
+            },
+        ]
+        monkeypatch.setattr(requests, "get", Mock(return_value=result))
+        response = client.get("/v1/homeassistant/entities", params={"role": "soc"})
+        assert response.status_code == 200
+        assert [entity["entity_id"] for entity in response.json()["entities"]] == [
+            "sensor.battery_soc_factor"
+        ]
+
     def test_forecast_suggestions_do_not_expose_unrelated_sensor_states(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
