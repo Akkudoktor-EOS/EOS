@@ -20,6 +20,7 @@ ALLOWED_PREFIXES = [
     "http://", "https://",            # external URLs
     "mailto:", "tel:",                # contact URLs
     "#",                              # anchor links
+    "data:",                          # embedded content, not a link
 ]
 
 

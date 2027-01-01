@@ -74,7 +74,8 @@ device schedules.
 - GENETIC0 used the battery wear cost as the value of the energy left at the end. OHMRAKEL42
   counts it as a cost of each discharge, not as a terminal value.
 - GENETIC0 used a state of charge of up to 24 hours ago, so measurement_max_age_seconds is 86400
-  for these systems. The newest valid value counts. GENETIC keeps 300 seconds.
+  for these systems. The newest valid value counts. GENETIC used 300 seconds: without a value of
+  yours, these systems now use the default of 900 seconds.
 
 ### Direct marketing
 

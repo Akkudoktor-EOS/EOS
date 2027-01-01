@@ -84,8 +84,11 @@ from numpydantic import NDArray, Shape
 from pydantic import (
     Field,
     PrivateAttr,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
     computed_field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -108,6 +111,8 @@ from akkudoktoreos.devices.settings.batteryresolution import (
 )
 from akkudoktoreos.devices.settings.batteryresolution import (
     BATTERY_FALLBACK_CAPACITY_WH,
+    BATTERY_GENERIC_MAX_CHARGE_POWER_W,
+    BATTERY_GENERIC_MAX_DISCHARGE_POWER_W,
     BatteryFullCharge,
     BatteryOperatingParameters,
     BatteryOperatingPoint,
@@ -717,6 +722,33 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             vehicle.model_fields_set.discard("battery_profile")
         return vehicle
 
+    @property
+    def default_battery_profile(self) -> str:
+        """Profile used if none is named: the one of a home battery or of a vehicle."""
+        return self._fallback_profile
+
+    # Without a return type: one would replace the JSON schema of the model.
+    @model_serializer(mode="wrap")
+    def _serialize_vehicle_profile(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ):
+        """Let ``exclude_defaults`` keep the profile a vehicle names, and only that one.
+
+        Pydantic compares with the field default, the profile of a stationary battery. A
+        vehicle without an entry uses another one, see ``as_vehicle``. Comparing with the
+        field default would drop an explicit ``generic-lfp`` of a vehicle from the
+        configuration file, and write ``generic-ev`` into a vehicle that names no profile.
+        """
+        data = handler(self)
+        if info.exclude_defaults and self._fallback_profile == VEHICLE_DEFAULT_PROFILE:
+            if "battery_profile" not in self.model_fields_set:
+                data.pop("battery_profile", None)
+            elif (info.include is None or "battery_profile" in info.include) and (
+                "battery_profile" not in (info.exclude or ())
+            ):
+                data["battery_profile"] = self.battery_profile
+        return data
+
     def _load_generic_battery_profile(self) -> "BatteryProfile":
         """Return the packaged generic battery profile, the fallback for an unusable profile.
 
@@ -909,8 +941,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         Resolves the battery at the reference operating point. Also checks
         that every power limit of the profile adjustment lowers the profile
-        limit; a higher one has no effect. A minimum charging power above the
-        highest charge level leaves none to plan with.
+        limit (a higher one has no effect), whether the default power limit
+        for a generic profile without own power limits lowers the profile
+        power (only for charging of an electric vehicle, EOS never discharges
+        it), and whether a minimum charging power above the highest charge
+        level leaves none to plan with.
 
         Returns:
             ``(errors, warnings)``: messages naming the battery. No errors means
@@ -936,11 +971,20 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 f"({reference.temperature_degC} degC / {reference.soc_factor * 100.0} % SoC)."
             ], []
         warnings: list[str] = []
-        for name, limit_w, peak_w in (
-            ("max_charge_power_w", self.profile_adjustment.max_charge_power_w, peak_charge_w),
+        is_vehicle = self._fallback_profile == VEHICLE_DEFAULT_PROFILE  # see as_vehicle()
+        for name, limit_w, profile_cap_w, default_w, peak_w in (
+            (
+                "max_charge_power_w",
+                self.profile_adjustment.max_charge_power_w,
+                profile.max_charge_power_w,
+                BATTERY_GENERIC_MAX_CHARGE_POWER_W,
+                peak_charge_w,
+            ),
             (
                 "max_discharge_power_w",
                 self.profile_adjustment.max_discharge_power_w,
+                profile.max_discharge_power_w,
+                BATTERY_GENERIC_MAX_DISCHARGE_POWER_W,
                 peak_discharge_w,
             ),
         ):
@@ -949,6 +993,20 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     f"Battery '{self.device_id}': 'profile_adjustment.{name}' {limit_w} W is "
                     f"above the {peak_w} W of battery profile '{self.battery_profile}' and "
                     "has no effect; the profile value applies."
+                )
+            elif (
+                limit_w is None
+                and profile.nominal_capacity_wh is None
+                and profile_cap_w is None
+                and peak_w > default_w
+                and not (is_vehicle and name == "max_discharge_power_w")
+            ):
+                warnings.append(
+                    f"Battery '{self.device_id}': 'profile_adjustment.{name}' is not set; "
+                    f"generic battery profile '{self.battery_profile}' allows {peak_w} W, "
+                    f"but EOS limits it to the default {default_w} W. "
+                    f"Set 'profile_adjustment.{name}' to the power of your installation, "
+                    f"at most {peak_w} W."
                 )
         # Power and tolerance as in to_storage_params(), which drops the levels below the minimum.
         power_w = self._storage_power_parameters(reference, profile)["max_charge_power_w"]

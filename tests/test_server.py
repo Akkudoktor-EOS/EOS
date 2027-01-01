@@ -319,7 +319,11 @@ class TestSaveEOSState:
         monkeypatch.setattr(
             eos,
             "get_database",
-            lambda: SimpleNamespace(is_open=database_open, flush=lambda: record("flush")),
+            lambda: SimpleNamespace(
+                is_open=database_open,
+                flush=lambda: record("flush"),
+                resume_writes=lambda: False,
+            ),
         )
         monkeypatch.setattr(eos, "cache_save", lambda: calls.append("cache"))
 
@@ -458,7 +462,11 @@ class TestShutdownTask:
         monkeypatch.setattr(
             eos, "get_measurement", lambda: SimpleNamespace(save=lambda: record("measurement"))
         )
-        monkeypatch.setattr(eos, "get_database", lambda: SimpleNamespace(is_open=True, flush=flush))
+        monkeypatch.setattr(
+            eos,
+            "get_database",
+            lambda: SimpleNamespace(is_open=True, flush=flush, resume_writes=lambda: False),
+        )
         monkeypatch.setattr(eos, "cache_save", save_cache)
         monkeypatch.setattr(eos, "stop_eosdash", lambda: record("stop eosdash"))
         monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
@@ -1429,3 +1437,27 @@ class TestEosdashRedirect:
     def test_invalid_public_url_rejected(self, config_eos, value):
         with pytest.raises(ValueError):
             config_eos.server.eosdash_public_url = value
+
+    @pytest.mark.parametrize(
+        ("header", "prefix"),
+        [(None, ""), ("/eos/", "/eos"), ("/v1", "/v1"), ("//evil.example", "")],
+    )
+    def test_api_docs_use_path_prefix_of_proxy(self, client, header, prefix):
+        """The API documentation, its server and the links to it keep a valid path prefix."""
+        headers = {"Host": "localhost:8503"}
+        if header:
+            headers["X-Forwarded-Prefix"] = header
+        assert f"url: '{prefix}/openapi.json'" in client.get("/docs", headers=headers).text
+        servers = client.get("/openapi.json", headers=headers).json().get("servers")
+        assert servers == ([{"url": prefix}] if prefix else None)
+        response = client.get("/site-map", headers=headers)
+        assert response.headers["location"] == f"{prefix}/docs"
+        assert client.get("/v1/health", headers=headers).status_code == HTTPStatus.OK
+        missing = client.get("/missing", headers=headers).text
+        assert f'href="{prefix}/docs"' in missing
+        assert f"http://localhost:8503{prefix}/missing" in missing
+
+    def test_invalid_eos_public_url_rejected(self, config_eos):
+        """Both public URLs share the validation, the error names the setting."""
+        with pytest.raises(ValueError, match="eos_public_url must be"):
+            config_eos.server.eos_public_url = "eos.example.com"

@@ -1,9 +1,7 @@
 """Geographic coordinates shared by EOS and the EOSdash setup assistant."""
 
 import math
-from typing import Any
-
-from typing_extensions import TypedDict
+from typing import Any, TypedDict
 
 
 class LocationCoordinates(TypedDict):

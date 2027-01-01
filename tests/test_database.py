@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal, Optional, Type, cast
@@ -79,6 +80,19 @@ async def async_database_instance(
 @pytest.mark.asyncio
 class TestDatabase:
     """Tests for the async Database interface."""
+
+    async def test_reset_closes_the_open_database(self, async_database_instance):
+        """After a reset no file is open, and the shared database can be opened again."""
+        backend = async_database_instance._db
+
+        Database.reset_instance()
+
+        assert not backend.is_open
+        assert get_database() is async_database_instance
+        assert not async_database_instance.is_open
+
+        await async_database_instance.open()
+        assert async_database_instance.is_open
 
     async def test_database_creation(self, config_eos, database_provider):
         config_eos.database.compression_level = 6
@@ -484,6 +498,28 @@ class TestDatabase:
 
 class TestLMDBDatabase:
     """LMDB-specific tests."""
+
+    @pytest.mark.parametrize("operation", ["open", "set_metadata"])
+    def test_a_new_namespace_and_metadata_wait_for_a_running_write(
+        self, config_eos: ConfigEOS, operation: Literal["open", "set_metadata"]
+    ) -> None:
+        """Two write transactions at a time can stop the whole process."""
+        backend = LMDBDatabase(map_size=8 * 1024**2)
+        backend.open(namespace="known")
+        actions = {
+            "open": lambda: backend.open(namespace="new"),
+            "set_metadata": lambda: backend.set_metadata(b"data", namespace="known"),
+        }
+        thread = threading.Thread(target=actions[operation])
+        try:
+            with backend.lock:  # Held by a write
+                thread.start()
+                thread.join(0.1)
+                assert thread.is_alive()
+            thread.join(5)
+            assert not thread.is_alive()
+        finally:
+            backend.close()
 
     def test_compaction_aborts_if_close_fails(
         self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch

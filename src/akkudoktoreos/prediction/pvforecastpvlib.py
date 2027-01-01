@@ -10,7 +10,7 @@ from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 from statistics import median_low
-from typing import ClassVar, Literal, Optional, Union
+from typing import ClassVar, Literal, Optional, Union, override
 
 import numpy as np
 import pandas as pd
@@ -27,7 +27,7 @@ from akkudoktoreos.utils.datetimeutil import (
     to_duration,
 )
 
-DeviceType = Literal["module", "inverter"]
+type DeviceType = Literal["module", "inverter"]
 
 
 # Memory cache for CEC databases
@@ -279,6 +279,7 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
     _weather_end_reported: Optional[DateTime] = PrivateAttr(default=None)
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the PVForecastPVLib provider."""
         return "PVForecastPVLib"
@@ -578,6 +579,7 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
             ends.append(to_datetime(stamps[-1] + step, in_timezone=self.config.general.timezone))
         return min(ends)
 
+    @override
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         # Both _sequence_lock and _record_lock are already held by the caller.
         # Use internal sync methods only — never await public async counterparts.

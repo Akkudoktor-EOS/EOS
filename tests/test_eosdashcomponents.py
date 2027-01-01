@@ -6,13 +6,16 @@ from collections.abc import Callable
 import pytest
 from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
-from monsterui.franken import Grid
+from monsterui.franken import Card, Grid
 
 from akkudoktoreos.server.dash.components import (
     STATUS_TONES,
     ConfigCard,
+    DashboardFooter,
+    DashboardTabs,
     Error,
     Info,
+    JsonView,
     Success,
     UpdateError,
     make_config_update_list_form,
@@ -88,6 +91,29 @@ class TestConfigCard:
         assert field["value"] == rejected
 
 
+class TestJsonView:
+    @pytest.mark.parametrize(
+        ("data", "highlighted"),
+        [
+            (None, False),
+            (0.5, False),
+            ("x" * 80, False),
+            ("x" * 81, True),
+            ([], False),
+            ([0], True),
+            ({"a": None}, True),
+        ],
+    )
+    def test_only_structured_data_and_long_text_is_highlighted(
+        self, data: object, highlighted: bool
+    ) -> None:
+        """Hundreds of simple values on the Config page must not cost highlighting time."""
+        code = BeautifulSoup(to_xml(JsonView(data)), "html.parser").select_one("pre code")
+        assert code is not None
+        assert code["class"] == (["language-json"] if highlighted else ["nohighlight"])
+        assert json.loads(code.text) == data
+
+
 class TestTimeWindowLanguage:
     """Translated labels do not change the stored numeric day or month values."""
 
@@ -111,6 +137,22 @@ class TestTimeWindowLanguage:
         finally:
             LANGUAGE.reset(token)
         assert f"08:00  ·  +1 hour  {word} 09:00" in html
+
+
+class TestDashboardTabsAndFooter:
+    """The menu tabs and the footer are on every page. They send no value of the Config page."""
+
+    @pytest.mark.parametrize(
+        "component",
+        [
+            pytest.param(lambda: DashboardTabs({"Config": "/eosdash/configuration"}), id="tabs"),
+            pytest.param(lambda: DashboardFooter("EOS", path="/eosdash/footer"), id="footer"),
+        ],
+    )
+    def test_includes_no_search_box(self, component: Callable[[], Card]) -> None:
+        page = BeautifulSoup(to_xml(component()), "html.parser")
+        includes = [element["hx-include"] for element in page.select("[hx-include]")]
+        assert all("config-search" not in include for include in includes)
 
 
 class TestStatusMessages:

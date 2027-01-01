@@ -164,23 +164,74 @@ class TestImportOnAnotherTimeGrid:
         )
         await provider.import_from_dict({"start_datetime": start, self.KEY: [500.0, None]})
         series = await provider.key_to_raw_series(self.KEY)
-        assert series.to_list() == [500.0, 4.0, 5.0, 6.0, 7.0]
+        assert series.to_list() == [500.0, *(float(i) for i in range(1, 8))]
         assert len(await provider.key_to_raw_series("pvforecast_dc_power")) == 8
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("datetime_index", [True, False])
-    @pytest.mark.parametrize("hours, expected", [(1, 3750.0), (2, 3750.0), (4, 0.0)])
-    async def test_dataframe_on_another_time_grid(
-        self, provider, config_eos, datetime_index, hours, expected
+    @pytest.mark.parametrize(
+        "stored_from, imported_from, hours, expected",
+        [
+            (-70, 45, 1, [5000.0] * 3 + [0.0]),
+            # Fewer gaps in the past do not make up for one ahead.
+            (-225, -180, 4, [0.0] + [5000.0] * 3),
+            (-225, -180, 3, [5000.0] * 4),
+        ],
+    )
+    async def test_import_leaves_no_gap_ahead(
+        self, provider, stored_from, imported_from, hours, expected
     ):
-        """Hourly values replace quarter-hour ones only if the reader takes them as hourly."""
+        """An import that starts before or after the current time leaves no gap ahead."""
+        start = get_ems().set_start_datetime(interval_seconds=3600)
+        for minutes, power in ((stored_from, [5000.0] * 14), (imported_from, [0.0] * hours)):
+            await provider.import_from_dataframe(
+                pd.DataFrame({self.KEY: power}),
+                start_datetime=start.add(minutes=minutes),
+                interval=to_duration("1 hour"),
+            )
+        values = await bounded_forecast_array(
+            provider,
+            key=self.KEY,
+            start_datetime=start,
+            end_datetime=start.add(hours=1),
+            interval=to_duration(900),
+        )
+        np.testing.assert_allclose(values, expected)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "source, stored_grid, hours, expected",
+        [
+            ("dataframe with datetime index", (0, 15), 3, [3750.0] * 3 + [5000.0] * 3),
+            ("dataframe with datetime index", (0, 15), 4, [0.0] * 4 + [5000.0] * 2),
+            ("dataframe", (0, 15), 4, [0.0] * 4 + [5000.0] * 2),
+            ("dict", (0, 15), 3, [3750.0] * 3 + [5000.0] * 3),
+            ("dict", (0, 15), 4, [0.0] * 4 + [5000.0] * 2),
+            # Hourly values from a quarter past. The last one replaced leaves a gap of 15 minutes,
+            # a single one is not worth it, also if there are fewer gaps before the import then.
+            ("dataframe", (-45, 60), 4, [0.0] * 4 + [np.nan, 5000.0]),
+            ("dict", (-165, 60), 2, [0.0] * 2 + [np.nan] + [5000.0] * 3),
+            ("dataframe", (-165, 60), 1, [3750.0] + [5000.0] * 5),
+        ],
+    )
+    async def test_import_on_another_time_grid(
+        self, provider, config_eos, source, stored_grid, hours, expected
+    ):
+        """Hourly values replace stored ones on another time grid without additional gaps."""
         # Daylight saving time ends after the first hour and repeats it.
         config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
         start = to_datetime("2026-10-25T00:00:00Z", in_timezone="Europe/Berlin")
 
-        async def import_frame(values, minutes):
+        async def import_values(start, values, minutes):
             frame = pd.DataFrame({self.KEY: values})
-            if datetime_index:
+            if source == "dict":
+                await provider.import_from_dict(
+                    {
+                        "start_datetime": start,
+                        "interval": f"{minutes} minutes",
+                        self.KEY: values,
+                    }
+                )
+            elif source == "dataframe with datetime index":
                 frame.index = pd.date_range(
                     start.isoformat(), periods=len(values), freq=f"{minutes}min"
                 )
@@ -190,8 +241,9 @@ class TestImportOnAnotherTimeGrid:
                     frame, start_datetime=start, interval=to_duration(f"{minutes} minutes")
                 )
 
-        await import_frame([5000.0] * 24, 15)
-        await import_frame([0.0] * hours, 60)
+        offset, minutes = stored_grid
+        await import_values(start.add(minutes=offset), [5000.0] * 24, minutes)
+        await import_values(start, [0.0] * hours, 60)
         values = await bounded_forecast_array(
             provider,
             key=self.KEY,
@@ -199,11 +251,11 @@ class TestImportOnAnotherTimeGrid:
             end_datetime=start.add(hours=6),
             interval=to_duration("1 hour"),
         )
-        assert values.tolist() == [expected] * hours + [5000.0] * (6 - hours)
+        npt.assert_array_equal(values, expected)
 
     @pytest.mark.asyncio
-    async def test_rejected_dataframe_keeps_stored_values(self, provider):
-        """A value that is not numeric rejects the import before any column is changed."""
+    async def test_rejected_import_keeps_stored_values(self, provider):
+        """A value that is not numeric rejects the import before any key is changed."""
         index = pd.date_range("2026-12-21T10:00:00Z", periods=24, freq="15min")
         old = pd.DataFrame({self.KEY: 5000.0, "pvforecast_dc_power": 5000.0}, index=index)
         await provider.import_from_dataframe(old)
@@ -211,6 +263,10 @@ class TestImportOnAnotherTimeGrid:
         new.iloc[-1, 1] = "abc"
         with pytest.raises(ValueError, match="pvforecast_dc_power"):
             await provider.import_from_dataframe(new)
+        with pytest.raises(ValueError, match="pvforecast_dc_power"):
+            await provider.import_from_dict(
+                {"start_datetime": index[0], **new.to_dict(orient="list")}
+            )
         for key in old.columns:
             assert (await provider.key_to_raw_series(key)).to_list() == [5000.0] * 24
 
@@ -233,3 +289,102 @@ class TestImportOnAnotherTimeGrid:
         series = await provider.key_to_raw_series(self.KEY)
         expected = {offset: 0.0 for offset in minutes} | {offset: 5000.0 for offset in kept}
         assert series.to_list() == [expected[offset] for offset in sorted(expected)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "local_times, expected",
+        [
+            (["2026-01-01 12:00", "2026-07-01 12:00"], {"01-01T11:00": 0, "07-01T10:00": 1}),
+            # The end of daylight saving time repeats 02:00.
+            (
+                ["2026-10-25 01:00", "2026-10-25 02:00", "2026-10-25 02:00", "2026-10-25 03:00"],
+                {"10-24T23:00": 0, "10-25T00:00": 1, "10-25T01:00": 2, "10-25T02:00": 3},
+            ),
+            (["2026-10-25 02:00", "2026-10-25 03:00"], {"10-25T01:00": 0, "10-25T02:00": 1}),
+            # The clock goes back where the times do, also if they do not occur twice.
+            (
+                ["2026-10-25 02:00", "2026-10-25 02:30", "2026-10-25 02:00"],
+                {"10-25T00:00": 0, "10-25T00:30": 1, "10-25T01:00": 2},
+            ),
+            (
+                ["2026-10-25 02:05", "2026-10-25 02:35", "2026-10-25 02:10", "2026-10-25 02:40"],
+                {"10-25T00:05": 0, "10-25T00:35": 1, "10-25T01:10": 2, "10-25T01:40": 3},
+            ),
+            # Newest first.
+            (
+                ["2026-10-25 03:00", "2026-10-25 02:10", "2026-10-25 02:35", "2026-10-25 02:05"],
+                {"10-25T00:05": 3, "10-25T00:35": 2, "10-25T01:10": 1, "10-25T02:00": 0},
+            ),
+            # A step back outside of the repeated hour.
+            (
+                ["2026-10-25 02:00", "2026-10-25 02:00", "2026-10-25 03:00", "2026-10-25 01:00"],
+                {"10-24T23:00": 3, "10-25T00:00": 0, "10-25T01:00": 1, "10-25T02:00": 2},
+            ),
+            # The start of daylight saving time skips 02:00 to 03:00. Not in ascending order.
+            (
+                ["2026-03-29 03:00", "2026-03-29 01:45", "2026-03-29 02:00", "2026-03-29 02:15"],
+                {"03-29T00:45": 1, "03-29T01:00": 0},
+            ),
+        ],
+    )
+    async def test_dataframe_index_without_timezone(
+        self, provider, config_eos, local_times, expected
+    ):
+        """An index without a time zone holds local times of the location, not UTC."""
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Europe/Berlin"}})
+        frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=pd.to_datetime(local_times))
+        await provider.import_from_dataframe(frame)
+        series = await provider.key_to_raw_series(self.KEY)
+        assert {f"{time:%m-%dT%H:%M}": value for time, value in series.items()} == expected
+
+    @pytest.mark.asyncio
+    async def test_dataframe_index_at_another_location(self, provider, config_eos, caplog):
+        """The clock changes are those of the location, also of several years in one dataframe."""
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Pacific/Auckland"}})
+        times = ["02:05", "02:35", "02:10", "02:40"]
+        local_times = [f"{day} {time}" for day in ("2026-04-05", "2025-04-06") for time in times]
+        # Skipped in spring.
+        local_times.append("2026-09-27 02:00")
+        frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=pd.to_datetime(local_times))
+        with caplog.at_level("WARNING"):
+            await provider.import_from_dataframe(frame)
+        series = await provider.key_to_raw_series(self.KEY)
+        expected = ["04-04T13:05", "04-04T13:35", "04-04T14:10", "04-04T14:40"]
+        expected = [f"2026-{time}" for time in expected] + [
+            f"2025-{time.replace('04-04', '04-05')}" for time in expected
+        ]
+        assert {f"{time:%Y-%m-%dT%H:%M}": value for time, value in series.items()} == {
+            time: value for value, time in enumerate(expected)
+        }
+        assert "Ignoring 1 imported rows from 2026-09-27 02:00:00 on" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_dataframe_index_with_the_same_rows_twice(self, provider, config_eos):
+        """The later rows win, also in the hour that is repeated in autumn."""
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Europe/Berlin"}})
+        local_times = pd.to_datetime(["2026-10-25 02:00", "2026-10-25 02:30"] * 4)
+        frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=local_times)
+        await provider.import_from_dataframe(frame)
+        series = await provider.key_to_raw_series(self.KEY)
+        assert {f"{time:%H:%M}": value for time, value in series.items()} == {
+            "00:00": 4,
+            "00:30": 5,
+            "01:00": 6,
+            "01:30": 7,
+        }
+
+    @pytest.mark.asyncio
+    async def test_dataframe_index_with_missing_time(self, provider):
+        """A missing time is an error, also next to 1970-01-01 00:00, which is stored as 0."""
+        frame = pd.DataFrame({self.KEY: [0.0, 1.0]}, index=pd.DatetimeIndex(["1970-01-01", pd.NaT]))
+        with pytest.raises(ValueError, match="Invalid datetime index"):
+            await provider.import_from_dataframe(frame)
+
+    @pytest.mark.asyncio
+    async def test_dict_start_without_timezone(self, provider, config_eos):
+        """A start as datetime object without a time zone is local time, as a string is."""
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Europe/Berlin"}})
+        start = pd.Timestamp("2026-01-01 12:00")
+        await provider.import_from_dict({"start_datetime": start, self.KEY: [1.0]})
+        series = await provider.key_to_raw_series(self.KEY)
+        assert series.index.tolist() == [pd.Timestamp("2026-01-01T11:00:00Z")]

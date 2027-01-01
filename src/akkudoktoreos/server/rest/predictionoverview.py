@@ -541,7 +541,10 @@ class _Window:
         return series if not series.empty else None
 
     async def measurement(self, key: Optional[str]) -> Optional[pd.Series]:
-        """Raw measurement of ``key`` in the window; None if it is not stored or empty."""
+        """Measurement of ``key`` in the window; None if it is not stored or empty.
+
+        Values of a channel in kW are converted to W, all others are returned as stored.
+        """
         if not key or key not in self.measurement_keys:
             return None
         if key not in self.measured_cache:
@@ -556,6 +559,9 @@ class _Window:
                 self.measured_cache[key] = None
             else:
                 series = _clean(series)
+                channel = get_config().measurement.channels.get(key)
+                if channel is not None and channel.unit == "kW":
+                    series = series * 1000.0
                 self.measured_cache[key] = series if not series.empty else None
         return self.measured_cache[key]
 

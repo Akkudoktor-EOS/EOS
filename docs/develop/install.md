@@ -31,10 +31,18 @@ the virtual CPU model must expose it. ARM64 is not affected. See
 
 ### For Source / Release Installation (M1/M2)
 
-- Python 3.11.5 or later
+- Python 3.13.5 or later. Debian 13's system Python meets this requirement. To install the latest
+  Python 3.13 release with uv, run `uv python install 3.13`.
 - uv (recommended)
 - Git (only for source)
 - Tar/Zip (for release package)
+
+To use Debian's system Python with the uv commands below, run
+`export UV_PYTHON=/usr/bin/python3` in the same shell before installing or starting EOS. The export
+only lasts for that shell. If you start EOS with `uv run` from a new shell, a service, or a
+scheduled job, set `UV_PYTHON` there as well, for example `Environment=UV_PYTHON=/usr/bin/python3`
+in the systemd service unit. A service that starts the virtual environment's Python directly, for
+example `ExecStart=/path/to/EOS/.venv/bin/python -m akkudoktoreos.server.eos`, does not need it.
 
 ### For Docker Installation (M3/M4)
 
@@ -210,8 +218,9 @@ This method is recommended for easy deployment and containerized environments.
 docker pull akkudoktor/eos:latest
 ```
 
-`latest` follows the `main` branch, so it is the current development state. For a release,
-pull its version tag. Release tags have no leading `v`, e.g. `0.4.1`:
+`latest` is the newest stable release. `main` follows the `main` branch, so it is the current
+development state. To stay on a certain release, pull its version tag. Release tags have no leading
+`v`, e.g. `0.5.1`:
 
 ```bash
 docker pull akkudoktor/eos:<version>
@@ -365,7 +374,7 @@ Config
 
 ### 6) Access EOSdash through an external reverse proxy (M5)
 
-Home Assistant Ingress needs no further setup. An external reverse proxy needs two
+Home Assistant Ingress needs no further setup. An external reverse proxy needs these
 settings, because EOSdash runs on its own port:
 
 1. Map the optional add-on port `8504` in:
@@ -382,6 +391,14 @@ settings, because EOSdash runs on its own port:
    from the request. Without it, EOS only redirects to hosts it knows, such as
    `localhost` or its own IP address, and answers with an error page otherwise.
 
+3. If browsers reach EOS by another address than EOSdash, also set `server.eos_public_url`, for
+   example to `https://eos.example.com`. The footer of EOSdash then links to that address. See
+   "Link from EOSdash to EOS" in the [server API documentation](../akkudoktoreos/serverapi.md).
+
+4. Let the proxy pass on the host the browser requested, for example with
+   `proxy_set_header Host $http_host;` in nginx. Otherwise EOSdash may refuse changes, see
+   "Address of changes" in the [server API documentation](../akkudoktoreos/serverapi.md).
+
 ## NumPy X86_V2 startup error
 
 If the add-on or container repeatedly exits before EOS starts, look for this error in its log:
@@ -395,6 +412,8 @@ RuntimeError: NumPy was built with baseline optimizations:
 The traceback may start with `import pandas`, but the failure occurs while pandas imports NumPy.
 It means the installed NumPy binary cannot run on the CPU features visible to that process.
 EOS configuration, Home Assistant credentials and energy settings cannot resolve this import error.
+On a CPU without SSE4.1, NumPy may instead exit with an `Illegal instruction` error before it can
+show a Python traceback or the EOS startup guidance.
 
 NumPy raised its default x86 CPU baseline to x86-64-v2 in
 [NumPy 2.4](https://numpy.org/doc/2.4/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features).
@@ -452,12 +471,7 @@ docker rm -f akkudoktoreos
 
 ### Update to latest version
 
-```bash
-docker pull akkudoktor/eos:latest
-docker stop -t 60 akkudoktoreos
-docker rm akkudoktoreos
-# Then run the container again with the run command, with the same volume
-```
+Follow [Updating Docker Installation (M3)](update-page) to choose the image tag and reuse your data volume.
 
 ### Solve docker DNS not working
 

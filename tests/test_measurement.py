@@ -2,7 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 from threading import Event, get_ident
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from pendulum import datetime, duration
 from pydantic import ValidationError
 
+from akkudoktoreos.core import pydantic as pydantic_models
 from akkudoktoreos.core.coreabc import get_database, get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
@@ -325,6 +326,72 @@ class TestMeasurement:
         assert {key: returned[key] for key in values} == values
         assert await measurement_eos.key_to_value("load0_mr", start) == 999.0
 
+    async def test_series_answer_is_not_validated_again(
+        self, measurement_eos: DataSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The answer is the JSON of the model, with null for a missing value."""
+        from akkudoktoreos.server.eos import app
+
+        start = to_datetime("2023-01-02T00:00:00Z", in_timezone="UTC")
+        await measurement_eos.update_value(start, "load0_mr", float("nan"))
+        render = Mock(wraps=pydantic_models._render_index_in_tz)
+        monkeypatch.setattr(pydantic_models, "_render_index_in_tz", render)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get(
+                "/v1/measurement/series",
+                params={
+                    "key": "load0_mr",
+                    "start_datetime": start.to_iso8601_string(),
+                    "dropna": False,
+                },
+            )
+
+        assert response.headers["content-type"] == "application/json"
+        assert response.json() == {
+            "data": {"2023-01-02T00:00:00Z": None},
+            "dtype": "float64",
+            "tz": "UTC",
+        }
+        assert render.call_count == 1
+
+    async def test_series_value_that_is_no_json_is_a_server_error(
+        self, measurement_eos: DataSequence
+    ) -> None:
+        """The request is fine, so the answer is not 400."""
+        from akkudoktoreos.server.eos import app
+
+        start = to_datetime("2023-01-02T00:00:00Z", in_timezone="UTC")
+        await measurement_eos.update_value(start, "load0_mr", "\ud800")
+
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/v1/measurement/series", params={"key": "load0_mr"})
+
+        assert response.status_code == 500
+
+    @pytest.mark.parametrize(
+        "args, kwargs, stored",
+        [
+            (({"load0_mr": 2.0},), {"load0_mr": float("inf")}, None),
+            (("load0_mr", 2.0), {"load0_mr": float("-inf")}, None),
+            (("load0_mr", np.float32("inf")), {}, None),
+            (({"load0_mr": float("inf")},), {"load0_mr": 2.0}, 2.0),
+        ],
+    )
+    async def test_update_value_checks_the_value_it_stores(
+        self, measurement_eos, args, kwargs, stored
+    ):
+        """An infinite value is refused in every form, but only if it would be stored."""
+        when = datetime(2030, 1, 1)
+        if stored is None:
+            with pytest.raises(ValueError, match="not a finite number"):
+                await measurement_eos.update_value(when, *args, **kwargs)
+        else:
+            await measurement_eos.update_value(when, *args, **kwargs)
+        record = await measurement_eos.get_by_datetime(when)
+        assert (record and record["load0_mr"]) == stored
+
     async def test_interval_count(self, measurement_eos):
         """Test interval count calculation."""
         start = to_datetime("2023-01-01T00:00:00")
@@ -573,6 +640,46 @@ class TestMeasurement:
             measurement_eos.clear_conversion_failure("consumer")
             measurement_eos.report_conversion_failure("consumer", "consumer: conversion failed")
             assert levels() == {"ERROR"}
+
+    @pytest.mark.parametrize("as_dataframe", [False, True])
+    async def test_import_warns_once_about_an_unknown_key(
+        self, measurement_eos, caplog, as_dataframe
+    ):
+        """The values of the valid key are stored, each unknown key is a warning once."""
+        measurement_eos.config.merge_settings_from_dict(
+            {
+                "measurement": {"load_emr_keys": ["load0_mr"]},
+                "devices": {"batteries": {"bat": {}}},
+            }
+        )
+        stamp = to_datetime("2023-01-02T00:00:00")
+
+        async def reported(*keys: str, key_prefix: str = "") -> set[str]:
+            caplog.clear()
+            data = {"load0_mr": [500.0], **{key: [1.0] for key in keys}}
+            if as_dataframe:
+                await measurement_eos.import_from_dataframe(
+                    pd.DataFrame(data, index=[stamp]), key_prefix
+                )
+            else:
+                await measurement_eos.import_from_dict(
+                    {"start_datetime": stamp, "interval": "1 hour", **data}, key_prefix
+                )
+            messages = [r.getMessage() for r in caplog.records]
+            # All reported keys, so that a false report of `start_datetime` or `interval` fails.
+            # The sensors of the devices are allowed keys, too.
+            return {
+                m.split("'")[1]
+                for m in messages
+                if "ignored, the key is not configured" in m and "'bat-soc-factor'" in m
+            }
+
+        with caplog.at_level("WARNING"):
+            assert await reported("typo") == {"typo"}
+            assert await reported("typo", "other") == {"other"}
+            # A configured key that the prefix leaves out
+            assert await reported("bat-soc-factor", key_prefix="load") == set()
+        assert await measurement_eos.key_to_value("load0_mr", stamp) == 500.0
 
     async def test_keys_valid_datetimes(self, measurement_eos):
         """Stamps of valid readings in [start, end): invalid quality does not count."""

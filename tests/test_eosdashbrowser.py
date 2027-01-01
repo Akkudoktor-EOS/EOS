@@ -14,6 +14,8 @@ What only needs a form and htmx intercepts the requests and starts no server.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,7 +23,9 @@ import pytest
 import requests
 from fasthtml.common import to_xml
 from fasthtml.core import htmxsrc
+from starlette.testclient import TestClient
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.dash import components, prediction
 
 if TYPE_CHECKING:
@@ -33,9 +37,13 @@ pytestmark = pytest.mark.browser
 KNOWN_CONSOLE_NOISE = (
     # Tailwind is loaded from its CDN.
     "cdn.tailwindcss.com should not be used in production",
-    # The menu tabs include the search box of the Config page in their requests;
-    # on the other pages htmx reports that it is missing.
+    # The configuration cards include the search box of the Config page in their requests.
+    # The setup wizard shows the cards without that box, so htmx reports that it is missing.
     'The selector "#config-search" on hx-include returned no matches',
+    # htmx writes an error for each request that it aborts. The search box aborts a search
+    # that a newer search replaces, see ``hx-sync`` on the box.
+    "htmx:afterRequest",
+    "htmx:sendAbort",
 )
 
 # Time to wait for EOSdash (started by EOS after EOS is up) [s].
@@ -45,6 +53,57 @@ PAGE_TIMEOUT_MS = 30000
 
 # Element the menu tabs swap their content into.
 PAGE_CONTENT_SELECTOR = "#page-content"
+# The search box of the Config page.
+SEARCH_BOX = "input[name='search']"
+# The name of the element that has the focus.
+FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
+# htmx triggers ``htmx:afterSwap`` when the new content is in the page. It triggers
+# ``htmx:afterSettle`` when it processed the content.
+ARM_SETTLE = """() => {
+    window.eosdashSettled = false
+    const content = document.querySelector('#page-content')
+    content.addEventListener('htmx:afterSwap', () => {
+        content.addEventListener(
+            'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    }, { once: true })
+}"""
+SETTLED = "() => window.eosdashSettled === true"
+# htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
+# Its ``cacheMiss`` is true when htmx loaded that page from the server, because its history
+# cache no longer had the page.
+ARM_RESTORE = """() => {
+    window.eosdashRestored = false
+    window.eosdashCacheMiss = false
+    document.body.addEventListener('htmx:historyRestore', event => {
+        window.eosdashRestored = true
+        window.eosdashCacheMiss = event.detail.cacheMiss === true
+    }, { once: true })
+}"""
+RESTORED = "() => window.eosdashRestored === true"
+CACHE_MISS = "() => window.eosdashCacheMiss === true"
+# The pages that htmx keeps in the session storage for **Back** and **Forward**.
+HISTORY_CACHE = "JSON.parse(sessionStorage.getItem('htmx-history-cache') || '[]')"
+# Leave out the page with the given address from the history cache of htmx.
+DROP_CACHED_PAGE = """address => {
+    const cache = JSON.parse(sessionStorage.getItem('htmx-history-cache') || '[]')
+    sessionStorage.setItem(
+        'htmx-history-cache', JSON.stringify(cache.filter(page => page.url !== address)))
+}"""
+# htmx triggers ``htmx:afterOnLoad`` on the element of a request after it processed the answer,
+# also an answer that swaps nothing.
+ARM_ANSWER = """() => {
+    window.eosdashAnswered = false
+    document.querySelector('#page-content').addEventListener(
+        'htmx:afterOnLoad', () => { window.eosdashAnswered = true }, { once: true })
+}"""
+ANSWERED = "() => window.eosdashAnswered === true"
+CLIPBOARD = "() => navigator.clipboard.readText()"
+# The scripts of the page highlight the JSON values that show, and give each a copy button with a
+# text. A slow browser does that after the network is idle. A value that is highlighted without a
+# button counts as ready, so that a test can find the missing button.
+HIGHLIGHTED = """() => document.readyState === 'complete'
+    && [...document.querySelectorAll('pre code:not(.nohighlight):not([data-highlighted])')]
+        .every(block => !block.checkVisibility())"""
 
 
 class DashPage:
@@ -79,13 +138,40 @@ class DashPage:
     def tab_paths(self) -> list[str]:
         """Return the paths of the menu tabs."""
         paths: list[str] = self.page.eval_on_selector_all(
-            "button[hx-get^='/eosdash/']", "buttons => buttons.map(b => b.getAttribute('hx-get'))"
+            "ul li button[hx-get^='/eosdash/']",
+            "buttons => buttons.map(b => b.getAttribute('hx-get'))",
         )
         return paths
 
     def page_content(self) -> str:
         """Return the HTML of the page content area."""
         return self.page.inner_html(PAGE_CONTENT_SELECTOR)
+
+    def page_text(self) -> str:
+        """Return the text of the page content area, with the texts of the copy buttons."""
+        self.page.wait_for_function(HIGHLIGHTED)
+        return self.page.inner_text(PAGE_CONTENT_SELECTOR)
+
+    def address(self) -> str:
+        """Return the path and the query of the address of the page, without the host."""
+        return self.page.evaluate("() => location.pathname + location.search")
+
+    def history_length(self) -> int:
+        """Return the number of entries in the history of the browser."""
+        return self.page.evaluate("() => history.length")
+
+    def cached_pages(self) -> int:
+        """Return the number of pages that htmx keeps in its history cache."""
+        return self.page.evaluate(f"() => ({HISTORY_CACHE}).length")
+
+    def drop_cached_page(self, address: str) -> None:
+        """Leave out the page with this address from the history cache of htmx.
+
+        htmx saves the current page under the address in the key ``htmx-current-path-for-history``
+        of the session storage before it goes back. That key must stay. Without it htmx saves the
+        current page under the address of the page before, and **Back** shows the current page.
+        """
+        self.page.evaluate(DROP_CACHED_PAGE, address)
 
     def open_tab(self, path: str) -> int:
         """Click a menu tab and wait until its content is swapped in.
@@ -124,6 +210,48 @@ class DashPage:
                 pass
         return response.status
 
+    def swap(self, action: Callable[[], object]) -> None:
+        """Run an action that makes htmx swap the page content. Return when htmx processed the swap.
+
+        htmx attaches its behavior to the new content some time after the swap. An input or a
+        submit that comes before that reaches the browser and not htmx.
+
+        The settle of a swap before the action can be pending when this method arms the listener.
+        Only a settle after the next ``htmx:afterSwap`` counts.
+
+        Args:
+            action: The action, for example typing into the search box.
+        """
+        self.page.evaluate(ARM_SETTLE)
+        action()
+        self.page.wait_for_function(SETTLED)
+
+    def answer(self, action: Callable[[], object]) -> None:
+        """Run an action that makes htmx send a request. Return when htmx processed the answer.
+
+        The request must come from an element in the page content. The event ``htmx:afterOnLoad``
+        comes also for an answer that swaps nothing, for example one with the status 500. For that
+        answer ``swap()`` does not return.
+
+        Args:
+            action: The action, for example typing into the search box.
+        """
+        self.page.evaluate(ARM_ANSWER)
+        action()
+        self.page.wait_for_function(ANSWERED)
+
+    def go_back(self) -> bool:
+        """Go one page back. Return when htmx put the page of the history back.
+
+        htmx swaps that page into the body and not into the page content. So ``swap()``
+        does not see it. Return True when htmx loaded the page from the server, because its
+        history cache no longer had the page.
+        """
+        self.page.evaluate(ARM_RESTORE)
+        self.page.go_back()
+        self.page.wait_for_function(RESTORED)
+        return self.page.evaluate(CACHE_MISS)
+
 
 def wait_for_eosdash(base_url: str) -> None:
     """Wait until EOSdash answers; EOS starts it after its own startup."""
@@ -147,6 +275,8 @@ def servers(server_setup_for_class: dict[str, Any]) -> dict[str, Any]:
 
 class TestEOSdashInBrowser:
     """EOSdash pages rendered in headless Chromium."""
+
+    eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
 
     @pytest.fixture
     def dash(
@@ -178,6 +308,45 @@ class TestEOSdashInBrowser:
             status = dash.open_tab(path)
             assert status == 200, f"{path}: HTTP {status}"
             assert dash.page_content().strip(), f"{path}: no content rendered"
+        assert dash.errors == []
+
+    def test_tab_addresses_show_the_whole_page(self, dash: DashPage) -> None:
+        """The path of a tab and the address of a search show the menu and the footer.
+
+        A search on the Config page puts its text into the address of the browser. So a reload
+        of the page asks the route of a tab for a page, and not for the content of a swap of
+        htmx. A click on a tab puts the path of the tab into the address and adds no entry to
+        the history of the browser.
+
+        The case needs about 6 seconds. It loads each of the 7 tabs twice, by a click and by
+        its path. It loads the Config page 2 more times.
+        """
+
+        def assert_whole_page() -> None:
+            """The page has the 7 menu tabs, the footer and the content area."""
+            assert len(dash.tab_paths()) == 7
+            assert dash.page.locator("#footer-content").count() == 1
+            assert dash.page.locator(PAGE_CONTENT_SELECTOR).count() == 1
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.latitude"))
+        assert dash.page.locator("#page-content summary").count() == 2
+
+        dash.page.reload(wait_until="networkidle")
+        assert_whole_page()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() == 2
+
+        for path in dash.tab_paths():
+            entries = dash.history_length()
+            assert dash.open_tab(path) == 200
+            assert urlsplit(dash.address()).path == path
+            assert dash.history_length() == entries
+            text = dash.page_text()
+            dash.page.goto(f"{dash.base_url}{path}", wait_until="networkidle")
+            assert_whole_page()
+            assert dash.page_text() == text, path
         assert dash.errors == []
 
     def test_setup_wizard_stays_on_step_after_config_update(self, dash: DashPage) -> None:
@@ -256,14 +425,18 @@ class TestEOSdashInBrowser:
         """The selected language remains active for htmx navigation and updates."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.select_option("#dashboard-language", "de")
-        dash.page.locator('form[action="eosdash/language"] button').click()
+        dash.page.locator('form[action="/eosdash/language"] button').click()
         dash.page.wait_for_selector("html[lang=de] #page-content")
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.wait_for_selector("#wizard[lang='de']")
-        dash.page.click("#wizard-next")
+        # This step has an example with a copy button
+        dash.page.click("#wizard-step-homeassistant")
+        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
+        dash.page.click("#wizard-step-start")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"start\"']")
+        dash.swap(lambda: dash.page.click("#wizard-next"))
         dash.page.wait_for_selector("#wizard-location-query")
         assert "Schritt 2" in dash.page_content()
-        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
         value_input = "#general-latitude-update-form input[type='text']"
         dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
         dash.page.fill(value_input, "48.138")
@@ -280,6 +453,61 @@ class TestEOSdashInBrowser:
         )
         assert "Standort" in dash.page_content()
         assert dash.errors == []
+
+    def test_changes_need_the_own_address(self, dash: DashPage) -> None:
+        """Changes work behind Home Assistant over HTTP, but not from another address.
+
+        Browsers send no ``Sec-Fetch-Site`` over HTTP. Home Assistant adds a ``Referrer-Policy``.
+        The stand-in follows redirects itself, as Playwright does not route them.
+        """
+        ingress = "/api/hassio_ingress/token"
+
+        def home_assistant(route: Route) -> None:
+            request = route.request
+            url = urlsplit(request.url)
+            answer = requests.request(
+                request.method,
+                f"{dash.base_url}{url.path.removeprefix(ingress)}?{url.query}",
+                headers={
+                    **request.all_headers(),
+                    "host": "ha.example:8123",
+                    "x-forwarded-host": "ha.example:8123",
+                    "x-ingress-path": ingress,
+                },
+                data=request.post_data_buffer,
+                timeout=20,
+            )
+            headers = {
+                name: value
+                for name, value in answer.headers.items()
+                if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+            }
+            route.fulfill(
+                status=answer.status_code,
+                headers={**headers, "Referrer-Policy": "no-referrer"},
+                body=answer.content,
+            )
+
+        page = dash.page
+        page.route("http://ha.example:8123/**", home_assistant)
+        page.goto(f"http://ha.example:8123{ingress}/")
+        language = f"{ingress}/eosdash/language"
+        with page.expect_response(lambda response: response.url.endswith(language)) as own:
+            page.locator(f'form[action="{language}"] button').click()
+        assert own.value.request.header_value("origin") == "http://ha.example:8123"
+        assert own.value.status == 200
+
+        page.route(
+            "http://other.example/",
+            lambda route: route.fulfill(
+                content_type="text/html",
+                body=f'<form method="post" action="{dash.base_url}/eosdash/admin"><button>',
+            ),
+        )
+        page.goto("http://other.example/")
+        with page.expect_response(f"{dash.base_url}/eosdash/admin") as other:
+            page.click("button")
+        assert other.value.status == 403
 
     def test_setup_wizard_shows_provider_settings(
         self, dash: DashPage, servers: dict[str, Any]
@@ -330,6 +558,564 @@ class TestEOSdashInBrowser:
         response = requests.get(f"{servers['server']}/v1/config/pvforecast/provider", timeout=10)
         response.raise_for_status()
         assert response.json() is None
+        assert dash.errors == []
+
+    def test_config_highlights_a_value_when_its_section_opens(self, dash: DashPage) -> None:
+        """A closed section costs no highlighting. An open one highlights what it shows.
+
+        The case needs about 2 seconds, because it loads the Config page twice.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        # The section of the last change comes back open
+        closed = "#config-sections > details:not([open])"
+        assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
+        section = dash.page.locator(
+            closed, has=dash.page.locator("summary code.language-json")
+        ).first.element_handle()
+        section.eval_on_selector("summary", "summary => summary.click()")
+        # The value is in the summary of its card, which is closed
+        section.wait_for_selector("summary .hljs-copy-button", state="attached")
+        assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
+
+        # The section of the last change comes back open. The browser reports that at any time of
+        # the page load, here right before MonsterUI is ready. The buttons must not be missing.
+        dash.page.evaluate("""() => fetch('/eosdash/configuration', { method: 'PUT',
+            body: new URLSearchParams(
+                { action: 'update', key: 'pvforecast.provider', value: 'null' }) })""")
+        dash.page.add_init_script("""document.addEventListener('readystatechange', () => {
+            if (document.readyState === 'interactive') document.dispatchEvent(new Event('toggle'))
+        })""")
+        dash.page.reload(wait_until="networkidle")
+        dash.page.wait_for_function(HIGHLIGHTED)
+        highlighted = dash.page.locator("#config-sections pre:has(code[data-highlighted])")
+        assert highlighted.count() > 0
+        assert highlighted.locator(".hljs-copy-button").count() == highlighted.count()
+        assert dash.errors == []
+
+    def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:
+        """A person types a search in parts. The focus stays, and **Back** brings a part back.
+
+        A search swaps only the cards of the page and leaves the box in the page. So the
+        focus stays, and the keys of the next part go into the box. The history of the
+        browser keeps the text of each answered search. So **Back** brings the part before
+        back with its text and its cards. The case needs more than one second. The search
+        waits 250 ms after the last key, and each swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.page.evaluate(FOCUSED_NAME) == "search"
+        general_cards = dash.page.locator("#page-content summary").count()
+        assert general_cards < all_cards
+        dash.swap(lambda: dash.page.keyboard.type(".lat"))
+        assert dash.page.evaluate(FOCUSED_NAME) == "search"
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.lat"
+        assert dash.page.locator("#page-content summary").count() < general_cards
+        dash.go_back()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        assert dash.errors == []
+
+    def test_config_search_back_brings_the_text_that_fits_the_cards(self, dash: DashPage) -> None:
+        """A search fails between 2 searches. **Back** brings the text that fits the cards.
+
+        htmx triggers ``htmx:afterOnLoad`` also for an answer with the status 500. That answer
+        swaps nothing. Before a swap, htmx saves the page for the history of the browser. So the
+        text of that search must stay out of the page. Then **Back** brings the text of the search
+        before, with its cards. htmx takes that page from its history cache, and not from the
+        server. The case needs more than one second. Each search waits 250 ms after the last key.
+        Each swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        general_cards = dash.page.locator("#page-content summary").count()
+
+        def is_failed_search(url: str) -> bool:
+            """Tell whether a request is the search ``general.lat``."""
+            parts = urlsplit(url)
+            searches = parse_qs(parts.query).get("search", [])
+            return parts.path == "/eosdash/configuration" and searches == ["general.lat"]
+
+        def fail(route: Route) -> None:
+            """Answer the search with the status 500."""
+            route.fulfill(status=500, body="Internal Server Error")
+
+        dash.page.route(is_failed_search, fail)
+        dash.answer(lambda: dash.page.keyboard.type(".lat"))
+        # The failed answer swaps nothing, so the cards of the search before stay.
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        dash.swap(lambda: dash.page.keyboard.type("itude"))
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() < general_cards
+        assert not dash.go_back()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        # The browser and htmx write one console error each for the answer with the status 500.
+        assert len(dash.errors) == 2
+        assert any("status of 500" in error for error in dash.errors)
+        assert any("Response Status Error Code 500" in error for error in dash.errors)
+
+    def test_copy_button_copies_after_back(self, dash: DashPage) -> None:
+        """**Back** to a page that htmx saved brings copy buttons that copy (#2031).
+
+        One section is open when htmx saves the page. The other one was open before, and opens
+        again after **Back**. The case needs about 2 seconds. It loads the Config page and
+        searches once.
+        """
+        dash.page.context.grant_permissions(
+            ["clipboard-read", "clipboard-write"], origin=dash.base_url
+        )
+        sections = dash.page.locator(
+            "#config-sections > details", has=dash.page.locator("summary code.language-json")
+        )
+
+        def copy_value(number: int) -> tuple[str, str]:
+            """Open a section and click its first copy button. Return the clipboard and the value."""
+            section = sections.nth(number)
+            section.evaluate("section => { section.open = true }")
+            block = section.locator("pre:has(.hljs-copy-button)").first
+            block.wait_for(state="attached")
+            dash.page.evaluate("() => navigator.clipboard.writeText('before')")
+            block.locator(".hljs-copy-button").evaluate("button => button.click()")
+            block.locator(".hljs-copy-button[data-copied=true]").wait_for(state="attached")
+            copied = dash.page.evaluate(CLIPBOARD).replace("\r\n", "\n")  # Windows
+            return copied, block.locator("code").text_content() or ""
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        values = [copy_value(number) for number in range(2)]
+        assert all(copied == value != "" for copied, value in values)
+        sections.nth(1).evaluate("section => { section.open = false }")
+
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.latitude"))
+        assert dash.go_back() is False, "htmx no longer had the page"
+        assert dash.page.locator(".hljs-copy-alert").count() == 0
+        highlighted = dash.page.locator("#config-sections pre:has(code[data-highlighted])")
+        assert highlighted.count() > 0
+        assert highlighted.locator(".hljs-copy-button").count() == highlighted.count()
+        assert [copy_value(number) for number in range(2)] == values
+        assert dash.errors == []
+
+    def test_charts_show_once_after_back_and_forward(self, dash: DashPage) -> None:
+        """**Forward** to a page that htmx saved with its charts shows each chart once.
+
+        The browser keeps only the charts of the page that shows in its memory.
+
+        The search adds an entry to the history of the browser, and the click on **Profiles**
+        puts that page into the entry. The case needs about 2 seconds, because it loads the Config
+        page and draws the charts twice.
+        """
+        figures = dash.page.locator("#page-content .bk-Figure")
+        drawn = (
+            "() => { const roots = [...document.querySelectorAll('#page-content [data-root-id]')];"
+            " return roots.length > 0 && roots.every(root => root.querySelector('.bk-Figure')) }"
+        )
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.open_tab("/eosdash/profile") == 200
+        dash.page.wait_for_function(drawn)
+        charts = figures.count()
+        assert charts == dash.page.locator("#page-content [data-root-id]").count()
+
+        dash.go_back()
+        dash.page.evaluate(ARM_RESTORE)
+        dash.page.go_forward()
+        dash.page.wait_for_function(RESTORED)
+        assert dash.page.evaluate(CACHE_MISS) is False, "htmx no longer had the page"
+        dash.page.wait_for_function(drawn)
+        assert figures.count() == charts
+        assert dash.page.evaluate("() => Bokeh.documents.length") == charts
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
+        assert dash.errors == []
+
+    def test_config_search_back_without_a_cached_page_shows_the_whole_page(
+        self, dash: DashPage
+    ) -> None:
+        """**Back** to a page that htmx no longer has in its history cache shows the whole page.
+
+        htmx keeps 2 pages in its history cache. For an older page it sends a request with the
+        header ``HX-History-Restore-Request``. It puts the answer into the whole page. That
+        answer must have the menu and the footer around the content.
+        The case needs about one second. Each search waits 250 ms after the last key, and each
+        swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        general_cards = dash.page.locator("#page-content summary").count()
+        address = dash.address()
+        dash.swap(lambda: dash.page.keyboard.type(".latitude"))
+        assert dash.page.locator("#page-content summary").count() < general_cards
+
+        dash.drop_cached_page(address)
+        assert dash.go_back()
+
+        assert dash.address() == address
+        assert len(dash.tab_paths()) == 7
+        assert dash.page.locator("#footer-content").count() == 1
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        assert dash.errors == []
+
+    @pytest.mark.parametrize("open_config", [True, False])
+    def test_back_after_the_language_form_shows_the_page_of_the_address(
+        self, dash: DashPage, open_config: bool
+    ) -> None:
+        """**Back** after a new page load shows the cards of the address in the new language.
+
+        The language form loads a new page. The session storage keeps the address and the pages
+        that htmx saved before. With them htmx puts the cards of the search, or the page in the
+        language before, under the address of the whole Config page.
+
+        The case needs up to 5 seconds, because it loads the Config page up to 5 times.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        address = dash.address()
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.page.locator("#page-content summary").count() < all_cards
+
+        dash.page.select_option("#dashboard-language", "de")
+        dash.page.click("form[action='/eosdash/language'] button")
+        dash.page.wait_for_function("() => document.documentElement.lang === 'de'")
+        dash.page.wait_for_load_state("networkidle")
+        if open_config:
+            assert dash.open_tab("/eosdash/configuration") == 200
+
+        dash.page.go_back(wait_until="networkidle")
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        dash.go_back()
+        assert dash.address() == address
+        assert dash.page.locator(SEARCH_BOX).input_value() == ""
+        assert dash.page.locator("#page-content summary").count() == all_cards
+        text = dash.page_text()
+        dash.page.reload(wait_until="networkidle")
+        assert dash.page_text() == text
+        assert dash.errors == []
+
+    def test_back_from_another_site_shows_the_search_text_of_the_address(
+        self, dash: DashPage
+    ) -> None:
+        """A person goes back 2 pages from another site. The box is empty, and all cards show.
+
+        The case needs about 2 seconds, because it loads the Config page twice.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        address = dash.address()
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        dash.page.goto("about:blank")
+        dash.page.evaluate("() => history.go(-2)")
+        dash.page.wait_for_url(f"{dash.base_url}{address}", wait_until="networkidle")
+        assert dash.page.locator("#page-content summary").count() == all_cards
+        assert dash.page.locator(SEARCH_BOX).input_value() == ""
+        assert dash.errors == []
+
+    def test_prediction_shows_the_selected_day_after_back(self, dash: DashPage) -> None:
+        """The browser does not select **Tomorrow** again while the page shows today.
+
+        Loading two pages and going back takes about two seconds in Chrome.
+        """
+        address = f"{dash.base_url}/eosdash/prediction"
+        dash.page.goto(address, wait_until="networkidle")
+        tomorrow = dash.page.locator("input[name=prediction-day][value='1']")
+        tomorrow.check(force=True)
+        assert dash.page.locator("[data-forecast-day='1']").is_visible()
+        dash.page.goto(f"{dash.base_url}/eosdash/about", wait_until="networkidle")
+        dash.page.go_back(wait_until="networkidle")
+
+        assert dash.page.url == address
+        assert dash.page.locator("[data-forecast-day='0']").is_visible()
+        assert not tomorrow.is_checked()
+        assert dash.errors == []
+
+    def test_prediction_shows_the_selected_day_after_forward(self, dash: DashPage) -> None:
+        """**Back** to a search and **Forward** show the selected day, and each chart once.
+
+        The case needs about 3 seconds, because it loads the Config and the Prediction page twice.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/prediction']"))
+        charts = dash.page.locator("[data-forecast-day] .bk-Figure")
+        charts.first.wait_for(state="attached")
+        count = charts.count()
+        dash.page.locator("input[name=prediction-day][value='1']").check(force=True)
+        dash.go_back()
+        dash.page.evaluate(ARM_RESTORE)
+        dash.page.go_forward()
+        dash.page.wait_for_function(RESTORED)
+        dash.page.wait_for_load_state("networkidle")
+
+        selected = dash.page.locator("input[name=prediction-day]:checked").get_attribute("value")
+        assert dash.page.locator(f"[data-forecast-day='{selected}']").is_visible()
+        charts.first.wait_for(state="attached")
+        assert charts.count() == count
+        assert dash.errors == []
+
+    def test_back_from_the_cache_of_the_browser_loads_the_page_again(
+        self, chromium: Browser, servers: dict[str, Any]
+    ) -> None:
+        """**Back** shows the page of the address, also from the back/forward cache of the browser.
+
+        A page from that cache runs no script again. Playwright switches the cache off, and only
+        the whole Chromium has it. So the case starts its own browser and needs about 7 seconds.
+        """
+        browser = chromium.browser_type.launch(
+            channel="chromium", ignore_default_args=["--disable-back-forward-cache"]
+        )
+        try:
+            page = browser.new_page()
+            page.add_init_script(
+                "window.addEventListener('pageshow', event => {"
+                " if (event.persisted) sessionStorage.setItem('test-persisted', 'yes') })"
+            )
+            dash = DashPage(page, str(servers["eosdash_server"]))
+            dash.open()
+            assert dash.open_tab("/eosdash/configuration") == 200
+            address = dash.address()
+            all_cards = page.locator("#page-content summary").count()
+            page.click(SEARCH_BOX)
+            dash.swap(lambda: page.keyboard.type("general"))
+            language = page.evaluate("() => document.documentElement.lang")
+            other = "de" if language != "de" else "en"
+            page.select_option("#dashboard-language", other)
+            page.click("form[action='/eosdash/language'] button")
+            in_other_language = f"() => document.documentElement.lang === '{other}'"
+            page.wait_for_function(in_other_language)
+            page.wait_for_load_state("networkidle")
+            assert dash.open_tab("/eosdash/configuration") == 200
+
+            page.evaluate("() => history.back()")
+            page.wait_for_function("() => sessionStorage.getItem('test-persisted') === 'yes'")
+            page.wait_for_function(in_other_language)
+            page.wait_for_load_state("networkidle")
+            assert page.locator(SEARCH_BOX).input_value() == "general"
+            dash.go_back()
+            assert dash.address() == address
+            assert page.locator(SEARCH_BOX).input_value() == ""
+            assert page.locator("#page-content summary").count() == all_cards
+            assert dash.errors == []
+        finally:
+            browser.close()
+
+    def test_a_late_search_keeps_the_address_of_the_tab(self, dash: DashPage) -> None:
+        """A person clicks **About** while a search is on its way. The address names About.
+
+        The page cancels the search, so its answer cannot come later. The case needs about
+        2 seconds, because it loads the Config page.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        searches: list[Route] = []
+        dash.page.route("**/eosdash/configuration?search=*", searches.append)
+        dash.page.click(SEARCH_BOX)
+        with dash.page.expect_request("**/eosdash/configuration?search=*"):
+            dash.page.keyboard.type("general")
+        entries = dash.history_length()
+        # ``open_tab()`` empties the page itself, and htmx would not see that the box goes away
+        with dash.page.expect_event(
+            "requestfailed", lambda request: "search=" in request.url, timeout=5000
+        ):
+            dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/about']"))
+        assert searches
+
+        assert urlsplit(dash.address()).path == "/eosdash/about"
+        assert dash.history_length() == entries
+        assert dash.errors == []
+
+    def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:
+        """A person clicks **Config**, searches and switches **Configuration (read-only)** 8 times.
+
+        Each click on **Config** shows all cards again. The next search makes htmx save that page
+        into its history cache in the session storage of the browser. That page has about 1
+        million characters, and the storage holds about 5 million. So the head of each page
+        limits the cache of htmx to 2 pages. With the default of 10 pages the storage refuses a
+        write, and htmx reports ``htmx:historyCacheError``.
+        The case needs about 6 seconds. Each of the 8 rounds loads the Config page with all its
+        cards, then waits for a search and for the switch.
+        """
+        read_only = dash.page.locator("#page-content input[type=checkbox][id$='-visible']").first
+        searches = (
+            "general",
+            "latitude",
+            "notify",
+            "zzzz-no-match",
+            "pvforecast",
+            "elecprice",
+            "load",
+            "weather",
+        )
+        sizes: list[int] = []
+        for text in searches:
+            assert dash.open_tab("/eosdash/configuration") == 200
+            dash.page.click(SEARCH_BOX)
+            dash.swap(lambda: dash.page.keyboard.type(text))
+            dash.swap(read_only.uncheck if read_only.is_checked() else read_only.check)
+            sizes.append(dash.cached_pages())
+        assert [error for error in dash.errors if "htmx:historyCacheError" in error] == []
+        assert dash.errors == []
+        assert max(sizes) <= 2
+
+    def test_config_search_keeps_keys_typed_during_a_search(self, dash: DashPage) -> None:
+        """A person types slowly while the answers of a search come late. Each key stays.
+
+        The test types ``lat`` with 300 ms between 2 keys. A route answers each search
+        400 ms late. So a search is on its way when the next keys come. The search swaps
+        only the cards and leaves the box in the page. So each key goes into the box, and
+        only the newest answer reaches the cards. A newer search replaces one that is on
+        its way. So the page sends the search ``lat`` before an answer for ``la`` comes.
+        The case needs about 3 seconds, because only a pause between the keys shows the
+        behavior.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        events: list[tuple[str, str]] = []
+
+        def text(url: str) -> str:
+            """The search text that a request to the configuration route carries."""
+            return parse_qs(urlsplit(url).query)["search"][0]
+
+        def is_search(url: str) -> bool:
+            """Tell whether a request is a search of the Config page."""
+            parts = urlsplit(url)
+            return parts.path == "/eosdash/configuration" and "search=" in parts.query
+
+        def record(kind: str, url: str) -> None:
+            """Put a search that the page sent or got into the list of the events."""
+            if is_search(url):
+                events.append((kind, text(url)))
+
+        def late_answer(route: Route) -> None:
+            """Answer a search 400 ms late, as a slow server does."""
+            response = route.fetch()
+            dash.page.wait_for_timeout(400)
+            route.fulfill(response=response)
+
+        dash.page.on("request", lambda request: record("request", request.url))
+        dash.page.on("response", lambda response: record("response", response.url))
+        dash.page.route(is_search, late_answer)
+        dash.page.click(SEARCH_BOX)
+        dash.page.keyboard.type("lat", delay=300)
+        dash.page.wait_for_timeout(1500)
+        assert dash.page.locator(SEARCH_BOX).input_value() == "lat"
+        response = requests.get(
+            f"{dash.base_url}/eosdash/configuration", params={"search": "lat"}, timeout=10
+        )
+        matching = response.text.count("<summary")
+        assert matching > 0
+        assert dash.page.locator("#page-content summary").count() == matching
+        # A newer search does not wait for the answer of an older one.
+        newest = events.index(("request", "lat"))
+        assert ("response", "la") not in events[:newest]
+        assert dash.errors == []
+
+    def test_config_update_keeps_the_search(self, dash: DashPage) -> None:
+        """A person changes a value while a search is active. The page keeps the search.
+
+        The request of the card carries the search text, so the answer shows only the
+        matching cards again and the search box keeps the text. The case needs about one
+        second. The search waits 250 ms after the last key, and each swap needs an answer
+        of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.latitude"))
+        cards = dash.page.locator("#page-content summary").count()
+        assert cards < all_cards
+        value_input = "#general-latitude-update-form input[type='text']"
+        dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
+        dash.page.fill(value_input, "48.137")
+        with dash.page.expect_response(
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
+        ) as response_info:
+            dash.swap(lambda: dash.page.press(value_input, "Enter"))
+        assert response_info.value.ok
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() == cards
+        assert dash.errors == []
+
+    def test_menu_tabs_send_no_search(self, dash: DashPage) -> None:
+        """The menu tabs send no search text, and htmx reports no missing search box.
+
+        The tabs are on every page. A search that is active on the Config page must not
+        reach the other pages. The case needs a few seconds, because it loads every tab.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.lat"))
+        sent: list[Request] = []
+        messages: list[str] = []
+        dash.page.on("request", sent.append)
+        dash.page.on("console", lambda message: messages.append(message.text))
+        for path in dash.tab_paths():
+            dash.open_tab(path)
+        assert sent
+        assert all("search" not in parse_qs(urlsplit(request.url).query) for request in sent)
+        assert all("search" not in parse_qs(request.post_data or "") for request in sent)
+        assert [text for text in messages if "config-search" in text] == []
+        assert dash.errors == []
+
+    def test_configuration_is_restored_from_a_download(
+        self, dash: DashPage, servers: dict[str, Any], tmp_path: Path
+    ) -> None:
+        """The browser reads the selected file, asks, and EOS replaces its configuration.
+
+        The case needs a few seconds, because it loads the page and restores in a real server.
+        """
+        page = dash.page
+        hours = f"{servers['server']}/v1/config/prediction/hours"
+        requests.put(hours, json=31, timeout=10).raise_for_status()
+        dash.open()
+        dash.open_tab("/eosdash/admin")
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_download() as download:
+            page.click("button:has-text('Full backup')")
+        file = tmp_path / download.value.suggested_filename
+        download.value.save_as(file)
+        assert "with-passwords" in file.name
+
+        requests.put(hours, json=32, timeout=10).raise_for_status()
+        page.set_input_files("#restore_file", file)
+        page.wait_for_function("document.getElementById('restore_file_content').value !== ''")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.click("button:has-text('Restore from upload')")
+        assert requests.get(hours, timeout=10).json() == 32
+
+        page.once("dialog", lambda dialog: dialog.accept())
+        dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
+        assert "Restored the configuration from the file." in dash.page_content()
+        assert requests.get(hours, timeout=10).json() == 31
+
+        # The selected backup is the one the restore made
+        dash.swap(lambda: page.click("button:has-text('Revert to backup')"))
+        assert requests.get(hours, timeout=10).json() == 32
+
+        # With a password, the backup is encrypted and there is no warning
+        for name in ("backup_password", "backup_password_repeat"):
+            page.fill(f"input[name='{name}']", "example password")
+        with page.expect_download() as download:
+            page.click("button:has-text('Full backup')")
+        download.value.save_as(file)
+        assert "encrypted" in download.value.suggested_filename
+        requests.put(hours, json=33, timeout=10).raise_for_status()
+        page.set_input_files("#restore_file", file)
+        page.wait_for_function("document.getElementById('restore_file_content').value !== ''")
+        page.fill("#restore_password", "example password")
+        page.once("dialog", lambda dialog: dialog.accept())
+        dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
+        assert requests.get(hours, timeout=10).json() == 32
         assert dash.errors == []
 
 
@@ -393,6 +1179,49 @@ class TestConfigMapFormInBrowser:
             with page.expect_request(lambda request: request.method == "PUT"):
                 button.click()
             assert sent == ['{"K":"V"}']
+        finally:
+            context.close()
+
+
+class TestFrameAncestorsInBrowser:
+    """EOSdash in a frame, without servers: the application answers the intercepted requests."""
+
+    def test_only_own_and_listed_pages_show_the_frame(
+        self, chromium: Browser, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ingress has the origin of Home Assistant, a dashboard with a standalone EOSdash not."""
+        monkeypatch.setattr("sys.argv", ["eosdash"])
+        from akkudoktoreos.server import eosdash
+
+        monkeypatch.setattr(eosdash, "config_eos", config_eos)
+        config_eos.server.trusted_hosts = ["ha.test", "eosdash.test"]
+        config_eos.server.frame_ancestors = ["http://ha.test:8123"]
+        client = TestClient(eosdash.app)
+
+        def answer(route: Route) -> None:
+            url = urlsplit(route.request.url)
+            if url.path == "/":
+                body = f"<iframe src='{url.query}'></iframe>"
+                route.fulfill(body=body, content_type="text/html")
+                return
+            response = client.get(url.path, headers={"Host": url.netloc})
+            route.fulfill(
+                status=response.status_code, headers=dict(response.headers), body=response.content
+            )
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route("**", answer)
+            standalone = "http://eosdash.test:8504/eosdash/health"
+            for outer, frame, shown in (
+                ("http://ha.test:8123", "http://ha.test:8123/eosdash/health", True),
+                ("http://ha.test:8123", standalone, True),
+                ("http://evil.test", standalone, False),
+            ):
+                page.goto(f"{outer}/?{frame}")
+                assert (page.frames[1].url == frame) is shown, (outer, page.frames[1].url)
+                assert ("alive" in page.frames[1].content()) is shown
         finally:
             context.close()
 

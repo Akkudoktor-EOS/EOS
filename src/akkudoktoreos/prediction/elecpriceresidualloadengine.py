@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -96,8 +97,8 @@ class ResidualLoadEngine:
 
     # Persisted model state
     def _models_path(self, m0: dt.date) -> Path:
-        # This basis changes prediction and the price curve, but retains the Stage A fit.
-        return self.folder / f"stage_a_{m0:%Y-%m}.joblib"
+        # scikit-learn only supports loading a fitted estimator with the same version.
+        return self.folder / f"stage_a_{m0:%Y-%m}_sklearn_{version('scikit-learn')}.joblib"
 
     def _records_path(self) -> Path:
         return self.folder / f"error_records_{BASIS_VERSION}.json"

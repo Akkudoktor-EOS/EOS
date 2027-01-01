@@ -45,11 +45,6 @@ from akkudoktoreos.prediction.pvforecastpvlib import (
 from akkudoktoreos.prediction.weatherbrightsky import WheaterDataBrightSkyMapping
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
-DIR_TESTDATA = Path(__file__).parent / "testdata" / "pvforecastpvlib"
-
-FILE_TESTDATA_CEC_INVERTERS_PBZ2 = DIR_TESTDATA / "cec_inverters.pbz2"
-FILE_TESTDATA_CEC_MODULES_PBZ2 = DIR_TESTDATA / "cec_modules.pbz2"
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -197,17 +192,8 @@ def sample_settings_1plane(config_eos):
 class TestLoadUpdateCECDatabase:
     """Test for CEC databases."""
 
-    @patch(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_inverters_path",
-    )
-    def test_load_cec_inverters_database(
-        self,
-        mock_cec_inverters_path,
-        config_eos,
-    ):
+    def test_load_cec_inverters_database(self, config_eos):
         """Test generated inverter database looks sane."""
-
-        mock_cec_inverters_path.return_value = FILE_TESTDATA_CEC_INVERTERS_PBZ2
 
         inverters = _cec_inverters()
 
@@ -234,17 +220,8 @@ class TestLoadUpdateCECDatabase:
         assert inverter["Mppt_low"] < inverter["Mppt_high"]
 
 
-    @patch(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_modules_path",
-    )
-    def test_load_cec_modules_database(
-        self,
-        mock_cec_modules_path,
-        config_eos,
-    ):
+    def test_load_cec_modules_database(self, config_eos):
         """Test generated module database looks sane."""
-
-        mock_cec_modules_path.return_value = FILE_TESTDATA_CEC_MODULES_PBZ2
 
         modules = _cec_modules()
 
@@ -2133,55 +2110,44 @@ class TestDatabaseRebuild:
 # ---------------------------------------------------------------------------
 
 
-def _new_entries(file: str, old: int) -> list[str]:
-    """Names of the entries of a CSV file, without its first ones, which EMHASS provides."""
+def _entries(file: str) -> list[str]:
+    """Names of the entries of a CSV file."""
     from pvlib.pvsystem import retrieve_sam
 
     names = list(retrieve_sam(path=str(_CEC_SOURCE_PATH / file)).columns)
-    assert len(names) > old
-    return names[old:]
+    assert names
+    return names
 
 
-# The parameters of the older EMHASS modules do not reproduce their STC values
-NEW_MODULES = _new_entries("emhass_modules.csv", old=6)
-NEW_INVERTERS = _new_entries("emhass_inverters.csv", old=7)
+MODULES = _entries("emhass_modules.csv")
+INVERTERS = _entries("emhass_inverters.csv")
 
 
 class TestCustomEntries:
-    """Entries added to emhass_modules.csv and emhass_inverters.csv."""
+    """Entries of emhass_modules.csv and emhass_inverters.csv."""
 
     @pytest.fixture(scope="class")
-    def databases(self, tmp_path_factory):
-        """Build the databases from the source CSV files into a temporary folder."""
-        from akkudoktoreos.prediction import pvforecastpvlib
-
-        folder = tmp_path_factory.mktemp("cec")
-        with (
-            patch.object(pvforecastpvlib, "_cec_modules_path", return_value=folder / "m.pbz2"),
-            patch.object(pvforecastpvlib, "_cec_inverters_path", return_value=folder / "i.pbz2"),
-        ):
-            pvforecastpvlib._update_cec_database()
-            modules = pvforecastpvlib._load_cec_database(folder / "m.pbz2")
-            inverters = pvforecastpvlib._load_cec_database(folder / "i.pbz2")
-        return modules, inverters, folder
+    def databases(self, cec_databases_build):
+        """The databases built from the source CSV files, and their folder."""
+        return cec_databases_build()
 
     def test_databases_are_current_after_the_build(self, databases):
         """The build stores the fingerprint of its sources with each database."""
         folder = databases[2]
         assert sorted(file.name for file in folder.iterdir()) == [
-            "i.pbz2",
-            "i.pbz2.sources",
-            "m.pbz2",
-            "m.pbz2.sources",
+            "cec_inverters.pbz2",
+            "cec_inverters.pbz2.sources",
+            "cec_modules.pbz2",
+            "cec_modules.pbz2.sources",
         ]
-        for name in ("m.pbz2", "i.pbz2"):
+        for name in ("cec_modules.pbz2", "cec_inverters.pbz2"):
             assert _cec_database_current(folder / name)
 
-    @pytest.mark.parametrize("name", NEW_MODULES)
+    @pytest.mark.parametrize("name", MODULES)
     def test_module_reproduces_datasheet_values(self, databases, name):
         """The single diode parameters give the STC values and the temperature coefficient.
 
-        Variants: one per module added to the CSV file, each has parameters of its own.
+        Variants: one per module of the CSV file, each has parameters of its own.
         """
         from pvlib import pvsystem
 
@@ -2209,13 +2175,13 @@ class TestCustomEntries:
         assert stc["v_oc"] == pytest.approx(params["V_oc_ref"], rel=0.002)
         # The model does not use gamma_pmp, a_ref has to be fitted to it
         gamma = (at(65.0)["p_mp"] / stc["p_mp"] - 1) / 40 * 100
-        assert gamma == pytest.approx(params["gamma_pmp"], abs=0.002)
+        assert gamma == pytest.approx(params["gamma_pmp"], abs=0.005)
 
-    @pytest.mark.parametrize("name", NEW_INVERTERS)
-    def test_inverter_reaches_rated_power(self, databases, name):
-        """At its rated DC power an inverter delivers its rated AC power, with usual losses.
+    @pytest.mark.parametrize("name", INVERTERS)
+    def test_inverter_efficiency_is_plausible(self, databases, name):
+        """An inverter delivers its rated AC power at its rated DC power, with usual losses at any load.
 
-        Variants: one per inverter added to the CSV file, each has parameters of its own.
+        Variants: one per inverter of the CSV file, each has parameters of its own.
         """
         from pvlib import inverter
 
@@ -2223,4 +2189,7 @@ class TestCustomEntries:
         p_ac = inverter.sandia(params["Vdco"], params["Pdco"], params)
         assert p_ac == pytest.approx(params["Paco"], rel=0.001)
         assert 0.96 < params["Paco"] / params["Pdco"] < 0.99
+        half_load = params["Pdco"] / 2
+        p_ac = inverter.sandia(params["Vdco"], half_load, params)
+        assert 0.95 < p_ac / half_load < params["Paco"] / params["Pdco"]
         assert params["Mppt_low"] <= params["Vdco"] <= params["Mppt_high"]

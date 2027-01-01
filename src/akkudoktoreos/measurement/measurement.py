@@ -8,14 +8,16 @@ The measurements can be added programmatically or imported from a file or JSON s
 
 import asyncio
 import json
+import math
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
 import numpy as np
+import pandas as pd
 from loguru import logger
 from numpydantic import NDArray, Shape
 from pydantic import Field, computed_field, model_validator
@@ -265,6 +267,18 @@ class MeasurementCommonSettings(SettingsBaseModel):
         return sorted(set(key_list))
 
 
+def _is_infinite(value: Any) -> bool:
+    return isinstance(value, (float, np.floating)) and math.isinf(value)
+
+
+def _text_to_number(text: str | float) -> Optional[float]:
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 class MeasurementDataRecord(DataRecord):
     """Represents a measurement data record containing various measurements at a specific datetime."""
 
@@ -289,6 +303,17 @@ class MeasurementDataRecord(DataRecord):
         super().__setattr__(key, value)
         if key not in type(self).model_fields:
             self.sample_quality.pop(key, None)
+
+    def has_sample(self, key: str) -> bool:
+        """Tell if the record holds a sample of the channel.
+
+        A series removes a reading by setting it to NaN. An explicit null sample has a quality.
+        """
+        if key not in self.configured_data:
+            return False
+        value = self.configured_data[key]
+        removed = isinstance(value, float) and math.isnan(value)
+        return not removed or key in self.sample_quality
 
     def set_sample(self, key: str, value: Any, quality: SampleQuality) -> None:
         """Set a channel value together with the quality of this reading.
@@ -368,6 +393,19 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         """Forget a condition, so it is warned about again when it comes back."""
         self._reported_warnings.discard(topic)
 
+    def _report_ignored_import_keys(self, keys: list[str]) -> None:
+        """Warn once about each key that is not configured, e.g. a misspelled one."""
+        # A key prefix leaves out configured keys, too.
+        unknown = [key for key in keys if key not in self.record_keys_writable]
+        if not unknown:
+            return
+        allowed = sorted(key for key in self.record_keys_writable if key != "date_time")
+        for key in unknown:
+            self._warn_once(
+                f"unknown-key:{key}",
+                f"Measurement {key!r} ignored, the key is not configured. Allowed keys: {allowed}.",
+            )
+
     def report_conversion_failure(self, consumer: str, message: str) -> None:
         """Log a failed meter energy conversion of ``consumer`` once per failure streak.
 
@@ -424,6 +462,76 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         # Return ceiling of division to include partial intervals
         return int(np.ceil(diff_seconds / interval_seconds))
 
+    def _convert_text(
+        self, values_by_key: Mapping[str, Sequence[Any] | np.ndarray]
+    ) -> dict[str, Sequence[Any] | np.ndarray]:
+        """Convert numbers sent as text. Other text becomes None, so the other values are kept.
+
+        An infinite number is no usable value either, and handled like the text "inf".
+
+        Raises:
+            ValueError: If there is text and not a single usable value.
+        """
+        converted: dict[str, Sequence[Any] | np.ndarray] = {}
+        ignored: dict[str, str] = {}
+        for key, values in values_by_key.items():
+            converted[key] = values
+            texts = {value for value in values if isinstance(value, str) or _is_infinite(value)}
+            if texts:
+                numbers = {text: _text_to_number(text) for text in texts}
+                converted[key] = [
+                    numbers[value] if isinstance(value, str) or _is_infinite(value) else value
+                    for value in values
+                ]
+                invalid = sorted(str(text) for text, number in numbers.items() if number is None)
+                if invalid:
+                    ignored[key] = invalid[0][:50]
+
+        if ignored and all(pd.isna(value) for values in converted.values() for value in values):
+            raise ValueError(f"No usable measurement value, text is no number: {ignored}")
+        for key in converted:
+            topic = f"text-value:{key}"
+            if key in ignored:
+                self._warn_once(topic, f"Measurement '{key}': ignored text {ignored[key]!r}.")
+            else:
+                self._clear_warning(topic)
+        return converted
+
+    async def _update_value(self, date: DateTime, *args: Any, **kwargs: Any) -> None:
+        """Update values, see `DataSequence._update_value`. An infinite number is refused."""
+        values: dict[str, Any] = {}
+        if len(args) == 1 and isinstance(args[0], dict):
+            values |= args[0]
+        elif len(args) == 2:
+            values[args[0]] = args[1]
+        # A keyword argument replaces the same key of the other arguments, also when stored.
+        values |= kwargs
+        for key, value in values.items():
+            if _is_infinite(value):
+                raise ValueError(f"Measurement '{key}': {value} is not a finite number.")
+        await super()._update_value(date, *args, **kwargs)
+
+    async def _key_from_series(self, key: str, series: pd.Series) -> None:
+        """Store a series, see `DataSequence._key_from_series`. Text is no value."""
+        values = series.tolist()
+        numbers = self._convert_text({key: values})[key]
+        if numbers is not values:
+            keep = [number is not None or value is None for number, value in zip(numbers, values)]
+            kept = pd.Series(numbers, index=series.index, dtype=object)[keep]
+            series = pd.Series(kept.to_numpy(dtype=float, na_value=np.nan), index=kept.index)
+        await super()._key_from_series(key, series)
+
+    async def _store_import_values(
+        self,
+        value_datetimes: list[DateTime],
+        import_values: Mapping[str, Sequence[Any] | np.ndarray],
+        interval: Duration,
+    ) -> None:
+        """Store imported values, see `DataImportMixin._store_import_values`. Text is no value."""
+        await super()._store_import_values(
+            value_datetimes, self._convert_text(import_values), interval
+        )
+
     async def import_samples(self, samples: list[MeasurementSample]) -> None:
         """Validate the whole batch before replacing samples; omitted keys stay untouched."""
         validated = [MeasurementSample.model_validate(sample.model_dump()) for sample in samples]
@@ -472,7 +580,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             DatabaseTimestamp.from_datetime(to_datetime(start)),
             DatabaseTimestamp.from_datetime(to_datetime(end)),
         ):
-            if key in record.configured_data and record.date_time is not None:
+            if record.has_sample(key) and record.date_time is not None:
                 if len(result) >= max_samples:
                     raise ValueError(f"More than {max_samples} samples; request a shorter range.")
                 result.append(
@@ -625,7 +733,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 continue
             stamp = record.date_time.timestamp()
             for key in channels:
-                if key in record.configured_data:
+                if record.has_sample(key):
                     points[key].append((stamp, record.configured_data[key]))
                 if key in record.sample_quality:
                     quality[key][stamp] = record.sample_quality[key]
@@ -714,7 +822,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         ]
         overlapping = {
             key: overlapping_readings(
-                [stamp.timestamp() for stamp, record in loaded if key in record.configured_data],
+                [stamp.timestamp() for stamp, record in loaded if record.has_sample(key)],
                 channel,
             )
             for key, channel in channels.items()
@@ -723,7 +831,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             key: [
                 (record.date_time, record.configured_data[key])
                 for record in records
-                if key in record.configured_data and record.date_time is not None
+                if record.has_sample(key) and record.date_time is not None
             ]
             for key in keys
         }
@@ -1131,7 +1239,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 to_datetime(request.end) + timedelta(seconds=context, microseconds=1)
             ),
         ):
-            if record.date_time is not None and settings.power_key in record.configured_data:
+            if record.date_time is not None and record.has_sample(settings.power_key):
                 samples.append(
                     (
                         record.date_time,

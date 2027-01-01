@@ -160,8 +160,7 @@ compacted (see [Compaction](#compaction)); `keep_duration_h` limits their histor
 or if you store data that must not be averaged (e.g. raw event logs where mean resampling
 would be meaningless).
 
-**Do not** set the interval shorter than `autosave_interval_sec` — compaction reads from the
-backend and a record that has not been saved yet will not be visible to it.
+Compaction counts records in memory, including those that the next autosave will write to disk.
 
 **Interaction with vacuum:** compaction and vacuum are complementary. Compaction reduces
 resolution of old data; vacuum deletes it entirely past `keep_duration_h`. The recommended
@@ -476,7 +475,9 @@ The default policy has two tiers, applied coarsest-first:
 | Older than 14 days | 1 hour | 15-min records → 1 per hour (75 % reduction) |
 | Older than 2 hours | 15 minutes | 1-min records → 1 per 15 min (93 % reduction) |
 
-Records within the most recent 2 hours are never touched.
+Records within the most recent 2 hours are never touched. The age counts from the newest record. If
+that lies in the future, as with predictions, it counts from the current time, so values that are
+still ahead keep their resolution.
 
 ### How Compaction Works
 
@@ -485,10 +486,11 @@ only the window `[last_cutoff, new_cutoff)` is examined — records already comp
 previous run are never re-processed. This makes weekly runs fast even on years of history.
 
 For each writable numeric field, records in the window are mean-resampled at the target
-interval using time interpolation. The original records are deleted and the downsampled
-records are written back. A **sparse-data guard** skips any window where the existing record
-count is already at or below the resampled bucket count, preventing compaction from
-accidentally *increasing* record count for data that is already coarse or irregular.
+interval using time interpolation. Text fields keep the first text of each interval, and gaps are
+filled with the last text before. The original records are deleted and the downsampled records are
+written back. A **sparse-data guard** skips any window where the existing record count is already at
+or below the resampled bucket count, preventing compaction from accidentally *increasing* record
+count for data that is already coarse or irregular.
 
 ### Customising the Policy per Namespace
 

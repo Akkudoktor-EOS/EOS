@@ -16,7 +16,8 @@ when present but malformed they are only noted:
 
 - ``Base:`` a non-empty ref,
 - ``Standards: <n> hard, <m> judgement`` with numbers,
-- ``Spec: <k> open (source: ...)`` with a number and a non-empty source.
+- ``Spec: <k> open (source: ...)`` with a number and a non-empty source,
+- ``Bug review: <r> rounds, <f> fixed, <u> unproven`` with numbers.
 
 Open findings do not fail the check. Pull requests by dependabot and titles starting with
 ``Release`` are skipped.
@@ -55,6 +56,7 @@ Reviewed: <full 40-character SHA of the reviewed HEAD commit>
 Base: <base branch or commit>
 Standards: <n> hard, <m> judgement
 Spec: <k> open (source: <#issue | .scratch/<branch>/plan.md | none>)
+Bug review: <r> rounds, <f> fixed, <u> unproven
 """
 
 COMMENT_MARKER = "<!-- ai-self-review -->"
@@ -78,10 +80,15 @@ _REVIEWED = re.compile(r"^Reviewed:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
 _BASE = re.compile(r"^Base:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 _STANDARDS = re.compile(r"^Standards:[ \t]*\d+[ \t]+hard,[ \t]*\d+[ \t]+judgement[ \t]*$", re.MULTILINE)
 _SPEC = re.compile(r"^Spec:[ \t]*\d+[ \t]+open[ \t]+\(source:[ \t]*[^)\s][^)]*\)[ \t]*$", re.MULTILINE)
+_BUG_REVIEW = re.compile(
+    r"^Bug review:[ \t]*\d+[ \t]+rounds?,[ \t]*\d+[ \t]+fixed,[ \t]*\d+[ \t]+unproven[ \t]*$",
+    re.MULTILINE,
+)
 _OPTIONAL_LINES = (
     ("Base", _BASE, "Base: <ref>"),
     ("Standards", _STANDARDS, "Standards: <n> hard, <m> judgement"),
     ("Spec", _SPEC, "Spec: <k> open (source: ...)"),
+    ("Bug review", _BUG_REVIEW, "Bug review: <r> rounds, <f> fixed, <u> unproven"),
 )
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 _SKIPPED_AUTHORS = re.compile(r"^dependabot(\[bot\])?$", re.IGNORECASE)

@@ -122,13 +122,13 @@ To use the entity information in the Home Assistant UI, a template sensor should
 ```yaml
 template:
   - sensor:
+      # The state is a text: a state_class or unit would require a number.
       - name: "Battery1 Operation Mode"
         unique_id: "battery1_op_mode"
         state: >
           {% set battery1_op_mode = states('sensor.eos_battery1') -%}
           {{ battery1_op_mode }}
-        state_class: measurement
-````
+```
 <!-- pyml enable line-length -->
 
 ## 2. Data obtained *from EOS*
@@ -166,7 +166,9 @@ EOS can publish solution-level details to dedicated Home Assistant entities for:
 * Visualisation and dashboards
 * Gaining deeper insight into optimisation decisions
 
-EOS updates these entities **after each energy management run**.
+EOS updates these entities **after each energy management run**. An entity becomes `unknown` if the
+solution has no value for it, e.g. a PV charge limit that does not apply. If no solution since the
+start of EOS contained the value, EOS also logs one warning: check the name of the entity.
 
 ## 3. Data read by EOS from Home Assistant
 
@@ -190,6 +192,21 @@ The configuration key is the `/`-separated path of the setting. Devices are addr
 existing settings are updated: a path that names no setting, e.g. a device that is not configured,
 is reported as an error in the EOS log. An entity that is unavailable or unknown leaves the configured value unchanged.
 
+A state that stands for `True` or `False`, e.g. `on` or `closed` (see section 4), is only applied to a setting
+that is on or off. For any other setting, e.g. a number, it is reported as an error in the EOS log and the
+configured value stays. The numbers `0` and `1` are applied.
+
+If the entity has a unit, EOS converts the value for these settings, also for an item of a list, e.g.
+`load_profile_power_w/1`:
+
+* `inverter_paco` and settings whose name ends with `_w`: from kW or MW.
+* Settings whose name ends with `_wh`: from kWh or MWh, rounded to whole Wh.
+* `peakpower` and `nominal_total_peakpower_kw`: from W or MW, also from Wp, kWp or MWp.
+* `loadakkudoktor_year_energy_kwh`, `frost_energy_per_defrost_kwh` and `calibration_prior_kwh`: from Wh or MWh.
+
+With any other unit, e.g. VA, the value is used unchanged, with one warning in the EOS log. For all other settings, e.g.
+prices, and for entities without a unit, the value has to be in the unit of the setting.
+
 ### 3.2 Device measurement entity IDs
 
 EOS retrieves **measurement values** that describe the *current state* of devices, such as:
@@ -200,6 +217,23 @@ EOS retrieves **measurement values** that describe the *current state* of device
 
 These measurements are used as input for EOS simulations and strongly influence
 optimisation results.
+
+A reading is converted from the unit of the entity only for keys that end in `-w` (to W),
+`-degc` (to degC) or `-soc-factor` (to a 0–1 factor). For every other key the reading is stored
+**unchanged**, so the entity must already report the unit in which EOS reads the key:
+
+* the unit of its measurement channel (`measurement.channels.<key>.unit`), if there is one;
+* otherwise W for the powers of heat sources, degC for the temperatures of heat sources and thermal
+  zones, and kWh for the meters in `measurement.*_emr_keys`.
+
+If the entity reports another unit (such as kW on a channel in W), EOS stores the value unconverted
+and logs one warning: convert the value in Home Assistant, or set the unit of the channel to match if
+the channel supports it (W or kW for power, Wh or kWh for energy). Keep the meters in kWh. EOS also
+warns if the end of the key and the channel differ, e.g. a key that ends in `-w` with a channel in kW:
+the value is stored in W, so set the channel to W or use a key with another end.
+
+An entity that reports no unit is taken to be in the right unit already. EOS cannot check its values,
+so make sure that they are in the unit above, or in the unit of the end of the key.
 
 ### 3.3 Energy meter entity IDs
 
@@ -223,7 +257,12 @@ entity ID from the adapter settings, then from the key list. If a key cannot be 
 because a measurement channel of another unit uses it, the adapter logs an error and reads the
 other entities.
 
-### 3.4 Unreachable Home Assistant
+### 3.4 Reading time
+
+Each measurement and meter reading is stored with the time of the energy management run that reads
+it. A meter is read once per run (`ems.interval`); the energy between two readings is interpolated.
+
+### 3.5 Unreachable Home Assistant
 
 The adapter waits for Home Assistant in a worker thread, so the REST API and EOSdash keep
 answering meanwhile. If no connection to Home Assistant can be established, e.g. it is refused,
@@ -281,6 +320,69 @@ template:
 The template sensor becomes unavailable if the reading is missing or outside the 0% to 100% range.
 EOS skips the measurement and reports `battery_soc_missing` if it has no other valid SoC.
 
+### Example: Presence conversion
+
+The adapter reads the sensor once per energy management run and sees only the state of that moment.
+A motion or radar sensor that is on for seconds is therefore mostly read as `0`, and EOS would learn
+that nobody is at home. The first template sensor below keeps a detection for ten minutes
+(`delay_off`); choose more than the time between two runs. A binary sensor cannot be read as a
+measurement, so the second one converts it to `0` or `1`:
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - binary_sensor:
+      - name: "Living Room Presence Held"
+        unique_id: "living_room_presence_held"
+        device_class: occupancy
+        availability: "{{ states('binary_sensor.living_room_presence') in ['on', 'off'] }}"
+        state: "{{ is_state('binary_sensor.living_room_presence', 'on') }}"
+        delay_off: "00:10:00"
+  - sensor:
+      - name: "Living Room Presence Value"
+        unique_id: "living_room_presence_value"
+        availability: "{{ states('binary_sensor.living_room_presence_held') in ['on', 'off'] }}"
+        state: "{{ 1 if is_state('binary_sensor.living_room_presence_held', 'on') else 0 }}"
+        state_class: measurement
+```
+<!-- pyml enable line-length -->
+
+The presence forecast learns from this sensor through a presence area, which the thermal zone names:
+
+```json
+{
+  "adapter": {
+    "homeassistant": {
+      "device_measurement_entity_ids": {
+        "living_room_presence": "sensor.living_room_presence_value"
+      }
+    }
+  },
+  "measurement": {
+    "channels": {"living_room_presence": {"quantity": "presence", "unit": "1"}}
+  },
+  "presence": {
+    "provider": "PresenceHistory",
+    "sample_max_age_seconds": 600,
+    "zones": {"living_room": {"measurement_key": "living_room_presence"}}
+  },
+  "thermal": {
+    "presence_max_age_seconds": 600,
+    "zones": {"living_room": {"presence_area_id": "living_room"}}
+  }
+}
+```
+
+Once it has seven days of readings (`presence.minimum_support_days`), EOS plans less heating while
+the sensor reports nobody. By default the room can cool down to 14 °C;
+`thermal.zones.<id>.absence_minimum_temperature_c` sets a higher limit.
+
+This needs the two maximum ages of the example. By default a reading counts for 90 seconds, less than
+the time between two runs (`ems.interval` plus the duration of a run): EOS then recognizes no absence
+and plans the full comfort. Set both to more than that time, `presence.sample_max_age_seconds` to at
+most 3600. The lower one applies. Readings stored before count as well, so first check in Home
+Assistant that the sensor stays on while somebody is there.
+
 ## 5. Further processing of EOS data in Home Assistant
 
 Once published, EOS data behaves like any other Home Assistant entity and can be:
@@ -303,7 +405,7 @@ All data sent to EOS is provided via **Home Assistant entity states and attribut
 | Configuration values  | Sensor / Number | Device modelling     |
 | Measurements          | Sensor          | Initial device state |
 | Energy meter readings | Sensor          | Forecast correction  |
-| Availability flags    | Binary sensor   | Device availability  |
+| Presence              | Sensor (0 or 1) | Comfort of a zone    |
 
 > EOS always **reads** this data; Home Assistant remains the authoritative source for measurements and configuration.
 

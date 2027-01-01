@@ -340,6 +340,73 @@ class TestFailedMigration:
         config.autosave()
         assert uncreated_config.read_bytes() == content
 
+        config.set_nested_value("general/latitude", 12.5)
+        config.reset_settings()
+        assert config.general.latitude != 12.5
+        assert config.devices.inverters
+        assert ConfigEOS.planning_block() is None
+
+    @pytest.mark.parametrize(
+        "good_start, section, value, error",
+        [
+            (True, "optimization", {"horizon_hours": -5}, "optimization.horizon_hours: Input"),
+            (False, "optimization", {"horizon_hours": -5}, "optimization.horizon_hours: Input"),
+            (
+                True,
+                "devices",
+                {"batteries": {"b": {"min_soc_percentage": 90, "max_soc_percentage": 10}}},
+                "devices.batteries.b: Value error, min_soc_percentage must be <= max_soc_percentage",
+            ),
+            (
+                True,
+                "devices",
+                {"inverters": {"i": {"max_grid_import_power_w": "x"}}},
+                "'max_grid_import_power_w' must be a number.",
+            ),
+        ],
+    )
+    def test_reset_keeps_the_settings(
+        self, uncreated_config: Path, good_start: bool, section: str, value: Any, error: str
+    ) -> None:
+        """The answer names the setting. Planning stays possible, or blocked, as before."""
+        former = json.dumps({"general": {"version": "0.4.0", "latitude": 48.1}, section: value})
+        if good_start:
+            settings = {"general": {"version": __version__, "latitude": 50.0}}
+            uncreated_config.write_text(json.dumps(settings), encoding="utf-8")
+        else:
+            uncreated_config.write_text(former, encoding="utf-8")
+        config = get_config(init=True)
+        config.set_nested_value("general/longitude", 11.5)
+        latitude = config.general.latitude
+        uncreated_config.write_text(former, encoding="utf-8")
+
+        response = TestClient(app).post("/v1/config/reset")
+
+        assert response.status_code == 400
+        assert error in response.json()["detail"]
+        assert (config.general.latitude, config.general.longitude) == (latitude, 11.5)
+        assert (ConfigEOS.planning_block() is None) == good_start
+        config.autosave()
+        assert uncreated_config.read_text(encoding="utf-8") == former
+
+    def test_settings_stay_in_use_after_a_refused_reset(self, uncreated_config: Path) -> None:
+        """They are still the ones of the file: a later error must not replace them either."""
+        general = {"version": __version__, "latitude": 50.0}
+        uncreated_config.write_text(json.dumps({"general": general}), encoding="utf-8")
+        config = get_config(init=True)
+        former = {"general": {"version": "0.4.0"}, "optimization": {"horizon_hours": -5}}
+        uncreated_config.write_text(json.dumps(former), encoding="utf-8")
+        with pytest.raises(ValueError, match="optimization.horizon_hours"):
+            config.reset_settings()
+
+        invalid = {"general": general, "prediction": {"hours": -5}}
+        uncreated_config.write_text(json.dumps(invalid), encoding="utf-8")
+        with pytest.raises(ValueError, match="prediction.hours"):
+            config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+
+        assert config.general.latitude == 50.0
+        assert ConfigEOS.planning_block() is None
+
 
 DEVICES: dict[str, Any] = load(RC3_FILE)["devices"]
 
@@ -485,6 +552,23 @@ class TestClients:
     ) -> None:
         assert client.put(f"/v1/config/devices/{path}", json=value).status_code == 200
         assert limits(config) == expected
+
+    def test_new_vehicle_value_by_value(self, client: TestClient, config: ConfigEOS) -> None:
+        """A vehicle that names no profile has no limits of its own."""
+        path = "/v1/config/devices/electric_vehicles/car"
+        assert client.put(f"{path}/capacity_wh", json=60000).status_code == 200
+        assert client.put(f"{path}/max_charge_power_w", json=11000).status_code == 200
+        assert client.get(f"{path}/max_charge_power_w").json() == 11000
+
+    @pytest.mark.parametrize("profile, status", [("generic-ev", 200), ("generic-lfp", 400)])
+    def test_own_profile_of_a_vehicle(
+        self, profile: str, status: int, client: TestClient, config: ConfigEOS
+    ) -> None:
+        """The default profile of a vehicle is generic-ev, that of a home battery generic-lfp."""
+        path = "/v1/config/devices/electric_vehicles"
+        assert client.put(path, json={"car": {"battery_profile": profile}}).status_code == 200
+        assert client.put(f"{path}/car/max_charge_power_w", json=7000).status_code == status
+        assert client.get(f"{path}/car/battery_profile").json() == profile
 
     def test_lock(self, client: TestClient, config: ConfigEOS) -> None:
         unlocked = {"inverter1": {"max_power_w": 10000, "max_ac_charge_power_w": 4000}}

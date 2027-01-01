@@ -269,7 +269,10 @@ class TimeWindow(SettingsBaseModel):
         Returns:
             Duration: The converted Duration object.
         """
-        return to_duration(value)
+        duration = to_duration(value)
+        if duration.total_seconds() < 0:
+            raise ValueError("The duration must not be negative.")
+        return duration
 
     @model_validator(mode="after")
     def validate_day_of_week_with_locale(self) -> "TimeWindow":
@@ -324,7 +327,14 @@ class TimeWindow(SettingsBaseModel):
 
     @field_serializer("duration")
     def serialize_duration(self, value: Duration) -> str:
-        """Serialize duration to string."""
+        """Serialize duration to string, in whole seconds from one second on."""
+        if value.years or value.months:
+            # to_duration() does not read the words "year" and "month".
+            days = value.weeks * 7 + value.remaining_days
+            return (
+                f"P{value.years}Y{value.months}M{days}D"
+                f"T{value.hours}H{value.minutes}M{value.remaining_seconds}S"
+            )
         return "PT0S" if value.total_seconds() == 0 else str(value)
 
     def _window_start_end(self, reference_date: DateTime) -> tuple[DateTime, DateTime]:
@@ -1186,7 +1196,7 @@ class CycleTimeWindowSequence(ValueTimeWindowSequence):
     constrained to a distinct time window.  Assign ``value=0`` to windows
     for the first cycle, ``value=1`` for the second, and so on.  Multiple
     windows may share the same cycle index (their allowed regions are unioned).
-    Windows with ``value=None`` are silently ignored by all cycle-aware methods.
+    Windows with ``value=None`` are ignored by all cycle-aware methods.
 
     The indices name the cycles in order. They need not be consecutive: the cycle with the
     lowest index runs first, see ``cycle_indices()``.

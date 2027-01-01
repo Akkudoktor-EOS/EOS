@@ -1005,8 +1005,9 @@ def test_to_datetime_iso_instant_matches_generic_parser(value: str, in_timezone:
         "2024-02-30T12:00:00+01:00",
         "20241327T000000Z",
         "2024-01-01T00:00:00+24:00",
+        "2024-01-01T00:00:00+01:00:60",
     ],
-    ids=["month-13", "february-30", "basic-month-13", "offset-24h"],
+    ids=["month-13", "february-30", "basic-month-13", "offset-24h", "offset-60-seconds"],
 )
 def test_to_datetime_iso_instant_out_of_range_raises(value: str) -> None:
     """An ISO 8601 instant with an out-of-range field is still rejected."""
@@ -1626,6 +1627,16 @@ class TestToDatetime:
         end = to_datetime(day, in_timezone=zone, to_maxtime=True)
         assert (start.date(), start.hour) == (day, 0)
         assert (end.date(), end.hour) == (day, 23)
+
+    def test_the_log_text_is_only_built_on_demand(self) -> None:
+        """Building it takes longer than the conversion, and trace logging is usually off."""
+        with patch("akkudoktoreos.utils.datetimeutil.logger.trace") as trace:
+            to_datetime("2026-10-05T00:00:00Z", in_timezone="Europe/Berlin")
+
+        trace.assert_called_once()
+        message, *values = trace.call_args.args
+        assert "2026" not in message
+        assert "2026-10-05 02:00:00+02:00" in message.format(*values)
 
 
 class TestToTimezone:

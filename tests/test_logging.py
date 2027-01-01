@@ -22,6 +22,7 @@ from akkudoktoreos.core.logging import (
 )
 from akkudoktoreos.server import eos
 from akkudoktoreos.server.rest.cli import cli_parse_args
+from akkudoktoreos.server.server import ServerCommonSettings
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # -----------------------------
@@ -341,6 +342,7 @@ class TestLoggingGetLogEndpoint:
         config = SimpleNamespace(
             logging=SimpleNamespace(file_path=serialized_log),
             general=SimpleNamespace(timezone="Europe/Berlin"),
+            server=ServerCommonSettings(),
         )
         monkeypatch.setattr(eos, "get_config", lambda: config)
         return TestClient(eos.app)

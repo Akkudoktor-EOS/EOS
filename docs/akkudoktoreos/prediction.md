@@ -55,7 +55,8 @@ from the configuration may be reloaded. To avoid these issues, use the **PUT** e
 data and rely on file/JSON imports only for initial setup.
 :::
 
-The prediction data must be provided in one of the following formats:
+The prediction data must be provided in one of the following formats. The **PUT** endpoint needs the header
+`Content-Type: application/json`.
 
 #### 1. DateTimeData
 
@@ -65,39 +66,63 @@ A dictionary with the following structure:
     {
         "start_datetime": "2024-01-01 00:00:00",
         "interval": "1 hour",
-        "<prediction key>": [value, value, ...],
-        "<prediction key>": [value, value, ...],
+        "<prediction key 1>": [value, value, ...],
+        "<prediction key 2>": [value, value, ...],
         ...
     }
 ```
 
 A `start_datetime` without an offset is a local time of the configured location
 (`general.timezone`). If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
-management run. If `interval` is not provided EOS defaults to one hour. Data without any known
-prediction key of the provider are rejected.
-
-Each value is valid for its whole interval. An import replaces the stored values of the same key
-within the intervals it provides, also those of an earlier import on another time grid. A `null`
-keeps the stored values of its interval.
-
-#### 2. DateTimeDataFrame
-
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a
-`DatetimeIndex`. Use
-[pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
-The column name of the data must be the same as the names of the `prediction key`s.
+management run. If `interval` is not provided EOS defaults to one hour. `interval` must be
+positive, in whole seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not
+`22.5 seconds`. Data without any known prediction key of the provider are rejected.
 
 Each value is valid until the next stored value, but at most for one hour. A step that is longer
 than the ones before counts as a gap until at least four steps of that length follow each other.
-An import removes the stored values that its values cover by this rule. The others stay: one to
-three hourly values, for example, replace only the quarter-hour values at the full hour. An
-import with a value of the wrong type is rejected and changes nothing.
+An import removes the stored values of the same key that its values cover by this rule, but none
+outside the intervals it provides. Values it does not cover stay: one to three hourly values, e.g.,
+replace only the quarter-hour values at the full hour. The import removes all stored values within
+its intervals if the gaps in the forecast do not add up to more time then, e.g. hourly values from a
+quarter past when it provides hourly values from the full hour. A `null` keeps the stored values of
+its interval. An import with a value of the wrong type is rejected and changes nothing.
 
-#### 3. DateTimeSeries
+#### 2. DateTimeDataFrame
 
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) series with a
-`DatetimeIndex`. Use
-[pandas.Series.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.Series.to_json.html#pandas.Series.to_json).
+The values of one or more `prediction key`s by time:
+
+```json
+{
+  "data": {
+    "2024-01-01T00:00:00+01:00": {
+      "<prediction key 1>": 1,
+      "<prediction key 2>": 10
+    },
+    "2024-01-01T01:00:00+01:00": {
+      "<prediction key 1>": 2,
+      "<prediction key 2>": 20
+    }
+  }
+}
+```
+
+Every time needs the same keys. Use `null` for a missing value, it is handled as if the time were
+left out for that key.
+
+To create it from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a `DatetimeIndex`,
+name the columns like the `prediction key`s. If the times have no time zone, add it first with
+[`tz_localize`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.tz_localize.html), e.g.
+`df = df.tz_localize("UTC")` for UTC. Otherwise, EOS reads them as local times of the configured location, and cannot
+tell apart the two passes of the hour that is repeated at the end of daylight saving time.
+
+`date_format="iso"` is required, EOS does not read times in milliseconds:
+
+```python
+body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
+```
+
+The values replace stored ones by the same rule as those of DateTimeData with an `interval` of one hour, also if the
+times are closer together.
 
 ## Adjusted Predictions
 
@@ -401,8 +426,9 @@ Target hours at or above the threshold still use the offset from all available D
 Anchoring requires at least 20 known D+1 hours in total. The normal-hours offset additionally
 requires at least six normal hours, otherwise it is zero.
 
-The provider keeps the existing SMARD and weather files and can reuse the existing
-`stage_a_YYYY-MM.joblib` monthly fits. The Stage A training and its inputs are unchanged.
+The provider keeps its existing SMARD and weather files. It reuses monthly Stage A fits from
+the current scikit-learn version and retrains when only an older fit is available. The Stage A
+training and its inputs are unchanged.
 The worker rebuilds the error history in `error_records_<basis>.json` using completed
 past issues and starts a fresh `calibration_raw_<basis>.json` archive. The point forecast
 can run while the worker builds the history. Quantiles become available when there are
@@ -932,7 +958,7 @@ Example:
 {
   "general": {
     "latitude": 50.1234,
-    "longitude": 9.7654,
+    "longitude": 9.7654
   },
   "pvforecast": {
     "provider": "PVForecastAkkudoktor",
@@ -1037,7 +1063,13 @@ boundaries. With several PV meters only the period all of them report is fitted,
 intervals a meter does not fully cover (a reset, or a gap longer than
 `measurement.emr_max_gap_seconds` or the channel's `max_gap_seconds`, see the meter gaps
 in the measurement documentation) are skipped.
-Probable outage or curtailment days are excluded by default. Without sufficient
+Intervals for which Open-Meteo lacks irradiance data are skipped too, here and in the
+snow feedback below. Gaps of up to an hour are interpolated and stay in use.
+On a forecast day with such a longer gap, the known hours are corrected with the factors of their
+azimuth only, because the energy of the whole day is not known.
+Probable outage or curtailment days are excluded by default, also if such a gap leaves only
+a few known hours of the day. The known hours are compared with the same hours of the complete
+healthy days. Without sufficient
 usable measurements the uncalibrated physical model is used.
 
 ##### Snow on the modules
@@ -1075,7 +1107,8 @@ of the past hours:
 
 Intervals with possible snow are excluded from the calibration fit, so snow is
 never learned as a permanent model loss. Meter jumps larger than the plant can
-produce are ignored.
+produce are ignored. For hours without irradiance data the snow model assumes the mean
+irradiance of the other days at the same time of day, or darkness if none is known.
 
 ```json
 {
@@ -1119,6 +1152,7 @@ the VRM-Installations-ID (site_id).
                 "token": "dummy-token",
                 "site_id": 12345
             }
+        }
     }
 ```
 

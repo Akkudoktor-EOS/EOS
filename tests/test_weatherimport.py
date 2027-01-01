@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy.testing as npt
 import pytest
 
-from akkudoktoreos.core.coreabc import get_ems
+from akkudoktoreos.core.coreabc import get_database, get_ems
 from akkudoktoreos.prediction.weatherimport import WeatherImport
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
@@ -114,3 +114,30 @@ async def test_import(provider, sample_import_1_json, start_datetime, from_file,
     )
     # Allow for some difference due to value calculation on DST change
     npt.assert_allclose(result_values, expected_values, rtol=0.001)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key, old, new", [("weather_temp_air", 1.0, 5.0), ("weather_precip_type", "snow", "rain")]
+)
+async def test_import_on_another_time_grid_after_restart(provider, config_eos, key, old, new):
+    """An import replaces numbers and text that are not loaded from the database yet."""
+    config_eos.merge_settings_from_dict(
+        {"database": {"provider": "SQLite", "initial_load_window_h": 1}}
+    )
+    database = get_database()
+    await database.open()
+    try:
+        start = to_datetime(in_timezone="UTC").start_of("day").add(days=3)
+        await provider.import_from_dict(
+            {"start_datetime": start, "interval": "15 minutes", key: [old] * 24}
+        )
+        await provider.save()
+        provider._db_reset_state()
+
+        await provider.import_from_dict({"start_datetime": start, key: [new] * 4})
+        series = await provider.key_to_raw_series(key)
+        assert series.to_list() == [new] * 4 + [old] * 8
+    finally:
+        await provider.db_delete_records()
+        await database.close()

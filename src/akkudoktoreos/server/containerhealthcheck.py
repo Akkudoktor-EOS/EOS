@@ -33,12 +33,18 @@ def publish_port(port: int) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
+def published_port() -> int:
+    """Return the port of the running server as published at its start."""
+    port = int(Path(os.environ[PORT_FILE_ENV]).read_text(encoding="utf-8"))
+    if not 1 <= port <= 65535:
+        raise ValueError(f"Invalid server port: {port}")
+    return port
+
+
 def main() -> int:
     """Return success only when the selected EOS port serves a healthy response."""
     try:
-        port = int(Path(os.environ[PORT_FILE_ENV]).read_text(encoding="utf-8"))
-        if not 1 <= port <= 65535:
-            raise ValueError(f"Invalid server port: {port}")
+        port = published_port()
         # The probe is always local and must not use HTTP_PROXY from the container.
         opener = build_opener(ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/v1/health", timeout=3) as response:

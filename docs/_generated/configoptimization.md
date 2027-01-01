@@ -11,7 +11,7 @@
 | horizon_hours | `EOS_OPTIMIZATION__HORIZON_HOURS` | `int` | `rw` | `24` | The general time window within which the energy optimization goal shall be achieved [h]. Defaults to 24 hours. |
 | interval_sec | `EOS_OPTIMIZATION__INTERVAL_SEC` | `Literal[900, 3600]` | `rw` | `3600` | The optimization interval [sec]. Defaults to 3600 seconds (1 hour) |
 | keys | | `list[str]` | `ro` | `N/A` | The keys of the solution. |
-| measurement_max_age_seconds | `EOS_OPTIMIZATION__MEASUREMENT_MAX_AGE_SECONDS` | `int` | `rw` | `300` | Maximum age of SoC measurements used for configuration-based optimization [s]. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%. |
+| measurement_max_age_seconds | `EOS_OPTIMIZATION__MEASUREMENT_MAX_AGE_SECONDS` | `int` | `rw` | `900` | Maximum age of SoC measurements used for configuration-based optimization [s]. Set it to more than twice ems.interval, so that the last SoC still counts if a single run cannot read a new one. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%. |
 | penalties | `EOS_OPTIMIZATION__PENALTIES` | `dict[str, Union[float, int, str]]` | `rw` | `required` | Penalty parameters used in fitness evaluation. |
 | search | `EOS_OPTIMIZATION__SEARCH` | `SearchCommonSettings` | `rw` | `required` | OHMRAKEL42 optimizer configuration. |
 | self_consumption_interpolator | `EOS_OPTIMIZATION__SELF_CONSUMPTION_INTERPOLATOR` | `<enum 'GridInterpolatorBackend'>` | `rw` | `scipy` | How the inverter's self-consumption probability table is evaluated [scipy | numpy]. 'scipy' (default) uses scipy.interpolate. 'numpy' gives the same values without importing SciPy, which saves about 35 MB RSS after the first optimization run (useful on devices with little RAM); a run takes about 2.5 % longer. |
@@ -32,7 +32,7 @@
        "optimization": {
            "interval_sec": 3600,
            "horizon_hours": 24,
-           "measurement_max_age_seconds": 300,
+           "measurement_max_age_seconds": 900,
            "tail_horizon_hours": 48,
            "terminal_value_mode": "AUTO",
            "terminal_value_euro_per_kwh": 0.0,
@@ -60,7 +60,7 @@
        "optimization": {
            "interval_sec": 3600,
            "horizon_hours": 24,
-           "measurement_max_age_seconds": 300,
+           "measurement_max_age_seconds": 900,
            "tail_horizon_hours": 48,
            "terminal_value_mode": "AUTO",
            "terminal_value_euro_per_kwh": 0.0,

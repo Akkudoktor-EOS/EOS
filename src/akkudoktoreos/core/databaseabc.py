@@ -35,6 +35,7 @@ from akkudoktoreos.core.coreabc import (
     DatabaseMixin,
     SingletonMixin,
 )
+from akkudoktoreos.core.databasepause import DatabasePausedError
 from akkudoktoreos.core.types import (
     BoundaryMode,
     FillMethod,
@@ -103,6 +104,10 @@ class DatabaseBackendABC(ABC, ConfigMixin, SingletonMixin):
         return self.config.database.compression_level > 0
 
     # Lifecycle
+
+    def namespace_exists(self, namespace: str) -> bool:
+        """Return whether the open backend can use the namespace without creating it first."""
+        return True
 
     @abstractmethod
     def provider_id(self) -> str:
@@ -630,6 +635,8 @@ class DatabaseRecordProtocolMixin(
 
             # Storage
             self._db_metadata = None
+            # Metadata that a backup kept from being saved
+            self._db_metadata_pending: bool = False
             self._db_storage_initialized: bool = False
 
             # Whether an explicit backend open has already been attempted.
@@ -653,11 +660,13 @@ class DatabaseRecordProtocolMixin(
         if (
             provider not in (None, "NoDB")
             and not self.database.is_open
-            and not self._db_open_attempted
+            and (not self._db_open_attempted or self.database.open_refused)
         ):
             self._db_open_attempted = True
             try:
                 await self.database.open(namespace=self.db_namespace())
+            except DatabasePausedError:
+                self._db_open_attempted = False  # Try again after the backup
             except Exception:
                 logger.exception(
                     f"Could not open database backend for namespace '{self.db_namespace()}'."
@@ -897,7 +906,12 @@ class DatabaseRecordProtocolMixin(
 
         key = DATABASE_METADATA_KEY
         value = pickle.dumps(metadata)
-        await self.database.set_metadata(value, namespace=self.db_namespace())
+        try:
+            await self.database.set_metadata(value, namespace=self.db_namespace())
+        except DatabasePausedError:
+            self._db_metadata_pending = True  # Written by the next save
+        else:
+            self._db_metadata_pending = False
 
     async def _db_load_metadata(self) -> Optional[dict]:
         """Load metadata from database."""
@@ -1762,19 +1776,23 @@ class DatabaseRecordProtocolMixin(
         )
 
         # Use bisect to find the first record at or after start_timestamp.
-        # _db_sorted_timestamps and self.records are always kept in parallel
+        # _db_sorted_timestamps and self.records are kept in parallel
         # (same insertion index), so bisect_left gives the correct slice start.
         start_idx = 0
         if start_timestamp and not isinstance(start_timestamp, _DatabaseTimestampUnbound):
             start_idx = bisect.bisect_left(self._db_sorted_timestamps, start_timestamp)
 
-        for record in self.records[start_idx:]:
-            # Indexed records were validated on insertion or loading.
-            # We validate againg to be safe for future refactoring/ changes.
-            record_date_time_timestamp = DatabaseTimestamp.from_datetime(
-                self._db_require_date_time(record)
-            )
+        # Inserting and loading validate the time stamps, and they cannot be changed by key.
+        # Only records that were assigned directly are not indexed.
+        records = self.records[start_idx:]
+        timestamps = self._db_sorted_timestamps[start_idx:]
+        if len(timestamps) != len(records):
+            timestamps = [
+                DatabaseTimestamp.from_datetime(self._db_require_date_time(record))
+                for record in records
+            ]
 
+        for record_date_time_timestamp, record in zip(timestamps, records):
             if start_timestamp and record_date_time_timestamp < start_timestamp:
                 continue
 
@@ -1807,11 +1825,23 @@ class DatabaseRecordProtocolMixin(
         """Write pending record changes to the database.
 
         The pending changes are taken over before the first write. A record that is changed
-        while the database writes stays pending and is written by the next save.
+        while the database writes stays pending and is written by the next save. During a backup
+        all changes stay pending.
 
         Returns:
             Number of records written plus number of records deleted.
         """
+        try:
+            count = await self._db_write_changes()
+        except DatabasePausedError:
+            return 0
+        if self._db_metadata_pending and self._db_metadata is not None:
+            # After the records: the metadata tells up to when they are compacted.
+            await self._db_save_metadata(self._db_metadata)
+        return count
+
+    async def _db_write_changes(self) -> int:
+        """Write pending record changes, see `db_save_records`."""
         # Ensure db in memory data and metadata is initialized
         await self._db_ensure_initialized()
 
@@ -2101,7 +2131,8 @@ class DatabaseRecordProtocolMixin(
         timestamps are snapped to interval boundaries without changing values.
 
         Args:
-            age_threshold: Records older than (newest - age_threshold) are compacted.
+            age_threshold: Records older than (newest - age_threshold) are compacted. ``newest``
+                is the newest record, or now if that record is in the future.
             target_interval: Target resolution after compaction.
 
         Returns:
@@ -2119,7 +2150,8 @@ class DatabaseRecordProtocolMixin(
         if db_max is None or isinstance(db_max, _DatabaseTimestampUnbound):
             return 0
 
-        newest_dt = DatabaseTimestamp.to_datetime(db_max)
+        # The newest record of a forecast is ahead. Values that are still ahead must not count as old.
+        newest_dt = min(DatabaseTimestamp.to_datetime(db_max), to_datetime(in_timezone="UTC"))
         raw_cutoff_dt = newest_dt - age_threshold
 
         # Snap new_cutoff DOWN to the nearest interval boundary.
@@ -2170,11 +2202,11 @@ class DatabaseRecordProtocolMixin(
         # records_in_window list comprehension sees actual data.
         await self._db_ensure_loaded(window_start_ts, window_end_ts)
 
-        existing_count = await self.database.count_records(
-            start_key=self._db_key_from_timestamp(window_start_ts),
-            end_key=self._db_key_from_timestamp(window_end_ts),
-            namespace=self.db_namespace(),
-        )
+        # In memory, not in the database: that does not have the records of the last seconds, or of a
+        # backup, yet.
+        existing_count = bisect.bisect_left(
+            self._db_sorted_timestamps, window_end_ts
+        ) - bisect.bisect_left(self._db_sorted_timestamps, window_start_ts)
 
         window_sec = int((window_end_dt - window_start_dt).total_seconds())
         # Maximum number of buckets resampling could produce (ceiling division)
@@ -2243,6 +2275,15 @@ class DatabaseRecordProtocolMixin(
                     if val is not None and bucket.get(key) is None:
                         bucket[key] = val
 
+            # Create first: an invalid record must not lose the originals.
+            snapped_records = [
+                self.record_class()(
+                    date_time=DateTime.fromtimestamp(snapped_epoch, tz=UTC), **values
+                )
+                for snapped_epoch, values in snapped_bucket.items()
+                if values
+            ]
+
             # Delete entire window (aligned + misaligned)
             deleted = await self.db_delete_records(
                 start_timestamp=window_start_ts,
@@ -2250,11 +2291,7 @@ class DatabaseRecordProtocolMixin(
             )
 
             # Reinsert one record per bucket
-            for snapped_epoch, values in snapped_bucket.items():
-                if not values:
-                    continue
-                snapped_dt = DateTime.fromtimestamp(snapped_epoch, tz=UTC)
-                record = self.record_class()(date_time=snapped_dt, **values)
+            for record in snapped_records:
                 await self.db_insert_record(record, mark_dirty=True)
 
             await self.db_save_records()
@@ -2326,11 +2363,8 @@ class DatabaseRecordProtocolMixin(
             return 0
 
         # ---- Delete originals, re-insert downsampled records -------------
-        deleted = await self.db_delete_records(
-            start_timestamp=window_start_ts,
-            end_timestamp=window_end_ts,
-        )
-
+        # Create first: an invalid record must not lose the originals.
+        records = []
         for i, dt in enumerate(compacted_timestamps):
             values = {
                 key: arr[i]
@@ -2338,8 +2372,14 @@ class DatabaseRecordProtocolMixin(
                 if i < len(arr) and arr[i] is not None
             }
             if values:
-                record = self.record_class()(date_time=dt, **values)
-                await self.db_insert_record(record, mark_dirty=True)
+                records.append(self.record_class()(date_time=dt, **values))
+
+        deleted = await self.db_delete_records(
+            start_timestamp=window_start_ts,
+            end_timestamp=window_end_ts,
+        )
+        for record in records:
+            await self.db_insert_record(record, mark_dirty=True)
 
         await self.db_save_records()
 
