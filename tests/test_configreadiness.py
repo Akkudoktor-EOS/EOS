@@ -287,6 +287,7 @@ class TestChecks:
         set_value(config, "adapter.homeassistant.base_url", "http://homeassistant.local:8123")
         set_value(config, "adapter.homeassistant.token", None)
         assert check_pv(config, addon=False) == ["adapter.homeassistant.token is not set."]
+        assert check_pv(config, addon=True) == []
         set_value(config, "adapter.homeassistant.token", "secret")
         assert check_pv(config, addon=False) == []
 

@@ -59,6 +59,21 @@ def mock_response(json_data, status_code=200):
 
 
 class TestHomeAssistantForecastAccess:
+    def test_addon_keeps_supervisor_when_adapter_has_direct_access(self, pvforecast_instance):
+        forecast = pvforecast_instance.config.pvforecast.homeassistant
+        forecast.base_url = None
+        forecast.token = None
+        shared = pvforecast_instance.config.adapter.homeassistant
+        shared.base_url = "http://other-ha:8123"
+        shared.token = "other-token"
+        with (
+            patch.dict("os.environ", {"SUPERVISOR_TOKEN": "supervisor-token"}),
+            patch("requests.get", return_value=mock_response(REAL_HA_RESPONSE)) as get,
+        ):
+            pvforecast_instance._request_entity_state()
+        assert get.call_args.args[0] == "http://supervisor/core/api/states/sensor.pv1_power_now"
+        assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer supervisor-token"
+
     def test_reuses_adapter_access_when_forecast_access_is_empty(self, pvforecast_instance):
         forecast = pvforecast_instance.config.pvforecast.homeassistant
         forecast.base_url = None

@@ -46,7 +46,12 @@ def forecast_homeassistant_access(
     forecast: HomeAssistantAccessSettings, adapter: HomeAssistantAccessSettings
 ) -> tuple[HomeAssistantAccessSettings, str]:
     """Use the shared connection unless the forecast has its own access configured."""
-    if not forecast.base_url and not forecast.token and adapter.base_url:
+    if (
+        not forecast.base_url
+        and not forecast.token
+        and not os.environ.get("SUPERVISOR_TOKEN")
+        and adapter.base_url
+    ):
         return adapter, "adapter.homeassistant"
     return forecast, "pvforecast.homeassistant"
 
