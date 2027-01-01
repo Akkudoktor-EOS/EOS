@@ -1229,9 +1229,35 @@ class TestHomeAssistantAdapterDispatch:
                     "ev11": ("idle", {"operation_mode_factor": 0.0}),
                 },
             ),
+            patch.object(
+                HomeAssistantAdapter, "_api_base_and_headers", return_value=("http://ha/api", {})
+            ),
+            patch.object(homeassistant_module.requests, "get", return_value=Mock(status_code=404)),
             patch.object(HomeAssistantAdapter, "set_entity_state") as set_state,
         ):
             yield ad, set_state
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("foreign", [True, False])
+    async def test_plan_status_does_not_overwrite_an_existing_foreign_entity(
+        self, adapter, config_eos, foreign
+    ):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        response = Mock(status_code=200)
+        response.json.return_value = {"state": "existing", "attributes": {"friendly_name": "Other"}}
+        if not foreign:
+            response.raise_for_status.side_effect = RuntimeError("unavailable")
+        with (
+            patch.object(HomeAssistantAdapter, "_api_base_and_headers", return_value=("http://ha/api", {})),
+            patch.object(homeassistant_module.requests, "get", return_value=response),
+            patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})),
+        ):
+            await ad.update_data()
+        assert all(
+            call_.args[0] not in {"sensor.eos_plan_status", "sensor.akkudoktor_eos_plan_status"}
+            for call_ in set_state.call_args_list
+        )
 
     @pytest.mark.asyncio
     async def test_publishes_plan_status_only_when_enabled(self, adapter, config_eos):
@@ -1243,20 +1269,23 @@ class TestHomeAssistantAdapterDispatch:
             return_value=("no_plan", attributes),
         ):
             await ad.update_data()
-        assert set_state.call_args_list[0] == call("sensor.eos_plan_status", "no_plan", attributes)
+        assert set_state.call_args_list[0] == call(
+            "sensor.akkudoktor_eos_plan_status", "no_plan", attributes
+        )
+        assert attributes["eos_plan_status_source"] == "akkudoktoreos"
 
     @pytest.mark.asyncio
-    async def test_plan_status_does_not_override_a_configured_output(self, adapter, config_eos):
+    async def test_plan_status_has_a_separate_name_from_configured_output(self, adapter, config_eos):
         ad, _ = adapter
         config_eos.adapter.homeassistant.publish_plan_status = True
         config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_plan_status"]
         with patch("akkudoktoreos.adapter.homeassistant.plan_status") as snapshot:
             await ad.update_data()
-        snapshot.assert_not_called()
+        snapshot.assert_called_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("collision", ["solution", "device"])
-    async def test_plan_status_does_not_collide_with_mqtt(self, adapter, config_eos, collision):
+    async def test_plan_status_has_a_separate_name_from_mqtt(self, adapter, config_eos, collision):
         ad, _ = adapter
         config_eos.adapter.homeassistant.publish_plan_status = True
         ad.ems.plan.return_value.get_resources.return_value = (
@@ -1278,7 +1307,25 @@ class TestHomeAssistantAdapterDispatch:
             ) as snapshot,
         ):
             await ad.update_data()
-        snapshot.assert_not_called()
+        snapshot.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_plan_status_can_update_its_own_entity(self, adapter, config_eos):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "attributes": {"eos_plan_status_source": "akkudoktoreos"}
+        }
+        with (
+            patch.object(homeassistant_module.requests, "get", return_value=response),
+            patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})),
+        ):
+            await ad.update_data()
+        assert any(
+            item.args[0] == "sensor.akkudoktor_eos_plan_status"
+            for item in set_state.call_args_list
+        )
 
     @pytest.mark.asyncio
     async def test_writes_configured_entities(self, adapter):

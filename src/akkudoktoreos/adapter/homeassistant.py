@@ -27,6 +27,9 @@ from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 HOMEASSISTANT_ENTITY_ID_PREFIX = "sensor.eos_"
+PLAN_STATUS_ENTITY_ID = "sensor.akkudoktor_eos_plan_status"
+PLAN_STATUS_OWNER_KEY = "eos_plan_status_source"
+PLAN_STATUS_OWNER_VALUE = "akkudoktoreos"
 
 # Time [s] the list of Home Assistant entity IDs is reused. The configuration lists them on
 # every read; each fresh list is a request for all Home Assistant states.
@@ -286,7 +289,7 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
         default=False,
         json_schema_extra={
             "description": (
-                "Publish sensor.eos_plan_status with plan validity, dispatch time and selected "
+                "Publish sensor.akkudoktor_eos_plan_status with plan validity, dispatch time and selected "
                 "instructions in one snapshot. Automations must check its age and validity."
             )
         },
@@ -596,6 +599,25 @@ class HomeAssistantAdapter(AdapterProvider):
             for resource_id in resource_ids:
                 instruction_entity_ids.append(self._entity_id_from_resource_id(resource_id))
         return sorted(instruction_entity_ids)
+
+    def _plan_status_entity_available(self) -> bool:
+        """Allow the status entity only if absent or already created by EOS."""
+        base_url, headers = self._api_base_and_headers()
+        response = requests.get(
+            f"{base_url}/states/{PLAN_STATUS_ENTITY_ID}",
+            headers=headers,
+            timeout=10,
+            allow_redirects=False,
+        )
+        if response.status_code == 404:
+            return True
+        response.raise_for_status()
+        payload = response.json()
+        attributes = payload.get("attributes") if isinstance(payload, dict) else None
+        return (
+            isinstance(attributes, dict)
+            and attributes.get(PLAN_STATUS_OWNER_KEY) == PLAN_STATUS_OWNER_VALUE
+        )
 
     def set_entity_state(
         self, entity_id: str, state_value: str, attributes: dict | None = None
@@ -978,37 +1000,30 @@ class HomeAssistantAdapter(AdapterProvider):
             )
 
         solution_values = active_solution_values(self.ems)
-        status_id = "sensor.eos_plan_status"
-        configured_outputs = (self.config.adapter.homeassistant.solution_entity_ids or []) + (
-            self.config.adapter.homeassistant.device_instruction_entity_ids or []
-        )
         if self.config.adapter.homeassistant.publish_plan_status:
             plan = self.ems.plan()
-            mqtt_solution = by_mqtt("plan_status") and (
-                "plan_status" in solution_values or status_id in self.get_eos_solution_entity_ids()
-            )
-            mqtt_device = (
-                by_mqtt("plan_status", device=True)
-                and plan is not None
-                and "plan_status" in plan.get_resources()
-            )
-            if status_id in configured_outputs or mqtt_solution or mqtt_device:
-                logger.error(
-                    "Cannot publish plan status: '{}' is also configured as an output.", status_id
-                )
-            else:
-                resources = {
-                    entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
-                    for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
-                    or []
-                }
-                state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
-                try:
-                    await self._request(self.set_entity_state, status_id, state, attributes)
-                except HomeAssistantUnreachable:
-                    raise
-                except Exception as e:
-                    logger.error(f"Cannot publish Home Assistant plan status: {e}")
+            try:
+                available = await self._request(self._plan_status_entity_available)
+                if not available:
+                    logger.error(
+                        "Cannot publish plan status: '{}' belongs to another entity.",
+                        PLAN_STATUS_ENTITY_ID,
+                    )
+                else:
+                    resources = {
+                        entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
+                        for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
+                        or []
+                    }
+                    state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
+                    attributes[PLAN_STATUS_OWNER_KEY] = PLAN_STATUS_OWNER_VALUE
+                    await self._request(
+                        self.set_entity_state, PLAN_STATUS_ENTITY_ID, state, attributes
+                    )
+            except HomeAssistantUnreachable:
+                raise
+            except Exception as e:
+                logger.error("Cannot publish Home Assistant plan status: {}", type(e).__name__)
 
         if solution_values:  # none or outdated: keep the last values
             self._known_solution_keys |= solution_values.keys()
