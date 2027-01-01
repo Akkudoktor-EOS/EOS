@@ -3,6 +3,7 @@
 import json
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
+from uuid import UUID
 
 import pandas as pd
 import pytest
@@ -19,7 +20,14 @@ from akkudoktoreos.core.emplan import (
     FRBCInstruction,
     PPBCStartInterruptionInstruction,
 )
+from akkudoktoreos.core.emsdiagnostics import (
+    DiagnosticFrame,
+    DiagnosticReport,
+    DiagnosticTraceback,
+)
+from akkudoktoreos.core.emsettings import EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.optimization.forecast import ForecastCoverage, ForecastCoverageWindow
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.server.dash import eosstatus, plan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
@@ -364,6 +372,151 @@ class TestPlan:
         assert "EOS not reachable" in page
 
         assert capsys.readouterr().out == ""
+
+
+class TestMissingPlan:
+    """The hints of the Plan page while EOS answers 404 for the solution."""
+
+    REPORT_ID = "4f2b2f5e-6d0e-4c0e-9c38-0f7c3a5d1b11"
+    GENERAL = "No plan available."
+    WAITING = "normal shortly after a start"
+    OVERDUE = "look for the reason in the EOS log"
+    FAILED = "an energy management run failed"
+
+    @pytest.fixture
+    def eos(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+        """Answers of EOS by path: bytes, an object to send as JSON, or an exception to raise."""
+        answers: dict[str, Any] = {
+            "config": {
+                "ems": {"mode": "OPTIMIZATION"},
+                "general": {"timezone_override": BERLIN},
+            },
+            "health": self.health(to_datetime().subtract(minutes=1)),
+            "energy-management/reports": [],
+        }
+
+        def get(url: str, **kwargs: Any) -> requests.Response:
+            answer = answers.get(url.split("/v1/")[1])
+            if isinstance(answer, Exception):
+                raise answer
+            response = requests.Response()
+            response.status_code = 404 if answer is None else 200
+            response._content = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+            return response
+
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(plan.requests, "get", get)
+        return answers
+
+    @staticmethod
+    def health(started_at: DateTime, last_run: str | None = None) -> dict[str, Any]:
+        return {
+            "started_at": to_datetime(started_at, as_string=True),
+            "energy-management": {"last_run_datetime": last_run},
+        }
+
+    @classmethod
+    def add_report(cls, eos: dict[str, Any], timestamp: DateTime) -> None:
+        """A report of a run without PV forecast, as EOS saves it."""
+        report = DiagnosticReport(
+            report_id=UUID(cls.REPORT_ID),
+            timestamp=timestamp,
+            eos="0",
+            python="3",
+            os="Linux",
+            os_release="6",
+            stage=EnergyManagementStage.OPTIMIZATION,
+            error="ForecastCoverageError",
+            events=(),
+            config={},
+            # EOS does not know the source file if it runs below a symbolic link.
+            traceback=[
+                DiagnosticTraceback(
+                    error="ForecastCoverageError",
+                    frames=[DiagnosticFrame(file=None, line=1, function="run")],
+                )
+            ],
+            forecast_coverage=ForecastCoverage(
+                control=ForecastCoverageWindow(96, pv=0, load=96, import_price=95, feed_in_tariff=96),
+                tail=ForecastCoverageWindow(0, 0, 0, 0, 0),
+            ),
+        )
+        content = report.model_dump_json(exclude_none=True)
+        summary = json.loads(content)
+        eos["energy-management/reports"] = [{k: summary[k] for k in ("report_id", "timestamp")}]
+        eos[f"energy-management/reports/{cls.REPORT_ID}"] = content.encode()
+
+    @pytest.mark.parametrize(
+        "mode, title",
+        [
+            ("DISABLED", "Automatic planning is off"),
+            ("PREDICTION", "EOS only updates the predictions"),
+        ],
+    )
+    def test_mode_without_plans_links_to_the_setting(
+        self, eos: dict[str, Any], mode: str, title: str
+    ) -> None:
+        eos["config"]["ems"]["mode"] = mode
+
+        page = to_xml(plan.Plan("localhost", 8503))
+
+        assert title in page
+        assert 'href="/eosdash/configuration?search=ems.mode"' in page
+
+    @pytest.mark.parametrize(
+        "minutes_since_start, startup_delay, expected",
+        [(9, 5, WAITING), (11, 5, OVERDUE), (11, 120, WAITING)],
+    )
+    def test_no_finished_run(
+        self, eos: dict[str, Any], minutes_since_start: int, startup_delay: int, expected: str
+    ) -> None:
+        """A report from before the start of EOS does not count as a failure since then."""
+        started_at = to_datetime().subtract(minutes=minutes_since_start)
+        eos["config"]["ems"]["startup_delay"] = startup_delay
+        eos["health"] = self.health(started_at)
+        self.add_report(eos, started_at.subtract(seconds=1))
+
+        page = to_xml(plan.Plan("localhost", 8503))
+
+        assert expected in page
+        assert self.FAILED not in page
+
+    @pytest.mark.parametrize("readable", [True, False])
+    def test_failed_run(self, eos: dict[str, Any], readable: bool) -> None:
+        eos["health"] = self.health(to_datetime("2026-06-30T22:00:00Z"))
+        self.add_report(eos, to_datetime("2026-06-30T22:30:00Z"))
+        if not readable:
+            eos[f"energy-management/reports/{self.REPORT_ID}"] = b"{"
+
+        page = to_xml(plan.Plan("localhost", 8503))
+
+        assert self.FAILED in page
+        assert "failed at 01.07.2026 00:30" in page
+        assert f'href="/eosdash/admin/reports/{self.REPORT_ID}"' in page
+        assert ("forecasts in this run: PV power, Grid purchase price." in page) == readable
+
+    @pytest.mark.parametrize(
+        "path, answer",
+        [
+            ("health", requests.ConnectionError("EOS not reachable")),
+            ("health", b"Bad Gateway"),
+            ("health", {"status": "alive"}),
+            ("health", {"started_at": None, "energy-management": {"last_run_datetime": None}}),
+            ("health", {"started_at": "P1D", "energy-management": {"last_run_datetime": None}}),
+            ("health", health(to_datetime("2026-07-01"), last_run="2026-07-01")),
+            ("energy-management/reports", None),
+            ("energy-management/reports", [{"report_id": "1"}]),
+        ],
+    )
+    def test_unknown_reason_gives_the_general_hint(
+        self, eos: dict[str, Any], path: str, answer: Any
+    ) -> None:
+        eos[path] = answer
+
+        page = to_xml(plan.Plan("localhost", 8503))
+
+        assert self.GENERAL in page
+        assert "energy management run has succeeded" in page
 
 
 class TestPlanSchedule:
