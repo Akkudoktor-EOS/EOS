@@ -148,7 +148,7 @@
     ]
   },
   "discharge_limit_crate": {
-    "description": "Planning estimate copied from EOS generic-lfp, not a measured AlphaESS curve. C-rates use the effective capacity, 7.8 kWh by default. The generic normal-temperature 0.5C limit is conservative and does not establish a continuous manufacturer rating.",
+    "description": "The indoor module is rated at 1C (32 A). EOS assumes 1C at 20–35 °C and uses generic LFP estimates at colder and hotter grid points. These are planning limits, not measured continuous power.",
     "values": [
       [
         0,
@@ -217,22 +217,22 @@
         0.5
       ],
       [
-        0.5,
-        0.5,
-        0.5,
-        0.5
+        1,
+        1,
+        1,
+        1
       ],
       [
-        0.5,
-        0.5,
-        0.5,
-        0.5
+        1,
+        1,
+        1,
+        1
       ],
       [
-        0.5,
-        0.5,
-        0.5,
-        0.5
+        1,
+        1,
+        1,
+        1
       ],
       [
         0.3,
@@ -276,18 +276,22 @@
     "out_of_range_behavior": "clamp_to_nearest"
   },
   "discharge_efficiency": {
-    "description": "Generic LFP one-way DC pack planning estimate copied from EOS generic-lfp; not measured or specified for this model. Inverter conversion and standby losses are separate.",
+    "description": "Estimated DC pack efficiency from EOS generic-lfp discharge through 0.5C and charge at 0.75C and 1C. No AlphaESS measurements. Inverter conversion and standby losses are separate.",
     "c_rate": [
       0.05,
       0.1,
       0.25,
-      0.5
+      0.5,
+      0.75,
+      1
     ],
     "efficiency": [
       0.975,
       0.975,
       0.97,
-      0.96
+      0.96,
+      0.95,
+      0.94
     ],
     "interpolation": "linear",
     "out_of_range_behavior": "clamp_to_nearest"
@@ -300,7 +304,5 @@
     "description": "AlphaESS T10-HV owner's manual lists indoor charging 0–49 °C and discharge −10–49 °C. EOS inhibits strictly outside these endpoints. Generic maps may be more restrictive at an endpoint."
   },
   "nominal_capacity_wh": 7800,
-  "max_charge_power_w": 8192,
-  "max_discharge_power_w": 8192,
   "full_charge_interval_days": null
 }

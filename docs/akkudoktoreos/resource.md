@@ -261,8 +261,13 @@ All of these are required, except the optional ones. Unknown keys are rejected, 
 key fails validation instead of being ignored.
 
 EOS ships `generic-lfp` for a generic LFP home battery and
-`AlphaESS-SMILE-BAT-8.2PH-indoor` for one indoor AlphaESS module. The AlphaESS profile uses
-generic LFP efficiency and limit curves as planning estimates.
+`AlphaESS-SMILE-BAT-8.2PH-indoor` for indoor AlphaESS modules. The default capacity is
+7,800 Wh of usable energy for one module. Leave the capacity adjustment empty for one module.
+For two to six identical modules in parallel, set `profile_adjustment.nominal_capacity_wh`
+to 7,800 Wh times the module count (15,600 Wh for two). The 1C maps scale with that capacity.
+Set `profile_adjustment.max_charge_power_w` and `profile_adjustment.max_discharge_power_w`
+to the limits of the installed system, including the inverter. Efficiency and derating are
+planning estimates.
 Its [sources and assumptions](https://github.com/Akkudoktor-EOS/EOS/blob/main/src/akkudoktoreos/data/profile/battery/AlphaESS-SMILE-BAT-8.2PH-indoor.sources.md)
 are documented alongside the profile.
 

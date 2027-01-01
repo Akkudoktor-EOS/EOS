@@ -112,12 +112,11 @@ language to the selector. Missing messages use the English text.
   still setting up the forecasts.
 - **Market prices come without fees.** The market price providers deliver the raw price. Add your
   fees per kWh and the VAT with the electricity fee provider in the step **Prices and fees**.
-- **The packaged device profiles know no size.** Batteries, electric vehicles and inverters take
-  their technical data from a profile (`generic-lfp`, `generic-hybrid` by default), which the
-  **Profiles** page of EOSdash shows and edits. These generic profiles have no capacity and no
-  nominal power, so set `profile_adjustment.nominal_capacity_wh` for each battery and electric
-  vehicle and `profile_adjustment.nominal_power_w` for each inverter. The step **Devices** reports
-  a unit without a size.
+- **Set the size for generic profiles.** For `generic-lfp` and `generic-ev`, enter the capacity
+  in Wh in `profile_adjustment.nominal_capacity_wh`. For `generic-hybrid`, enter the nominal AC
+  power in W in `profile_adjustment.nominal_power_w`. Check the **Profiles** page in EOSdash
+  first. If the selected profile already gives the right size, leave the adjustment empty.
+  For example, one indoor AlphaESS SMILE-BAT-8.2PH uses 7,800 Wh of usable energy.
 - **The state of charge is a factor.** The measurement `<device_id>-soc-factor` of a battery or an
   electric vehicle goes from `0.0` (empty) to `1.0` (full), not from 0 to 100.
 - **The state of charge must be fresh.** OHMRAKEL42 does not use a state of charge
