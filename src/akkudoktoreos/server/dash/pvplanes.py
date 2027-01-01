@@ -423,22 +423,28 @@ def check_planes(
     Args:
         planes (list[dict[str, Any]]): The current planes.
         data (dict[str, Any]): The submitted form. ``unconfirmed`` has the plane that was sent
-            and the number of equal planes before.
+            and the number of equal planes before. It has neither if the browser lost the answer
+            of EOSdash. Then the entries stand for the plane that was sent.
 
     Returns:
         tuple[Any, dict[str, Any] | None]: The message for the form, and the draft to show in it.
     """
+    answered = True
     try:
         sent, count = json.loads(str(data.get("unconfirmed")))
         stored = planes.count(sent) > count
-        # A plane is added at the end
-        number = len(planes) - planes[::-1].index(sent) if stored else 0
     except (ValueError, TypeError):
-        return P(
-            tr(
-                "The previous save may have succeeded. Check the current planes before saving again."
-            )
-        ), {**data, "unconfirmed": ""}
+        answered = False
+        try:
+            sent = _submitted_plane(data)
+        except ValueError:
+            sent = None
+        stored = sent in planes
+    # A plane is added at the end
+    number = len(planes) - planes[::-1].index(sent) if stored else 0
+    unknown = P(
+        tr("The previous save may have succeeded. Check the current planes before saving again.")
+    )
     draft = {**data, "unconfirmed": ""}
     index = str(data.get("plane_index", "new"))
     if index == "new":
@@ -449,6 +455,8 @@ def check_planes(
                     number=number,
                 )
             ), draft
+        if not answered:
+            return unknown, draft
         return P(
             tr(
                 "No additional matching plane is visible. The earlier save may still have succeeded; check the current planes before saving again."
@@ -475,6 +483,8 @@ def check_planes(
         ), draft
     elif not unchanged:
         return None, draft  # The form tells that the plane was changed or removed
+    if not answered:
+        return unknown, draft
     return P(tr("Your entries are kept, you can save them again.")), draft
 
 

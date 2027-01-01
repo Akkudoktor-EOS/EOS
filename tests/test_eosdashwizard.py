@@ -1077,10 +1077,30 @@ class TestWizardPVOutage:
         assert "Check the current planes" in form.get_text()
         assert "Discard draft" in form.get_text()
 
-    def test_checking_a_draft_without_a_server_reply_does_not_claim_it_was_not_saved(self) -> None:
-        message, draft = pvplanes.check_planes([], {"plane_index": "new", "unconfirmed": "pending"})
-        assert "may have succeeded" in to_xml(message)
-        assert draft is not None and draft["unconfirmed"] == ""
+    @pytest.mark.parametrize(
+        ("index", "current", "text", "kept"),
+        [
+            ("new", [], "may have succeeded", True),
+            ("new", ["old", "draft"], "Plane 2 has the values you sent", True),
+            ("0", ["old"], "may have succeeded", True),
+            ("0", ["draft"], "already has these values", False),
+            ("0", ["other", "draft"], "Plane 2 has the values you sent", True),
+        ],
+    )
+    def test_checking_a_draft_without_a_server_reply(
+        self, index: str, current: list[str], text: str, kept: bool
+    ) -> None:
+        """The browser lost the answer, so only the entries tell which plane was sent."""
+
+        def plane(name: str) -> dict[str, Any]:
+            return PVForecastPlaneSetting(name=name).model_dump(mode="json")
+
+        data: dict[str, Any] = dict(_plane_form_data(plane("draft")))
+        data.update(plane_index=index, shown=json.dumps(plane("old")), unconfirmed="pending")
+        message, draft = pvplanes.check_planes([plane(name) for name in current], data)
+        assert text in to_xml(message)
+        assert (draft is not None) == kept
+        assert draft is None or draft["unconfirmed"] == ""
 
     @pytest.mark.parametrize(
         ("change", "empty"),
