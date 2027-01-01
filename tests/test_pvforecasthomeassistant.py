@@ -59,6 +59,17 @@ def mock_response(json_data, status_code=200):
 
 
 class TestHomeAssistantForecastAccess:
+    def test_addon_detection_does_not_switch_forecast_to_adapter(self, pvforecast_instance):
+        forecast = pvforecast_instance.config.pvforecast.homeassistant
+        forecast.base_url = None
+        forecast.token = None
+        shared = pvforecast_instance.config.adapter.homeassistant
+        shared.base_url = "http://other-ha:8123"
+        shared.token = "other-token"
+        with patch.dict("os.environ", {"HASSIO_TOKEN": "available"}, clear=True):
+            with pytest.raises(RuntimeError, match="pvforecast.homeassistant.token"):
+                pvforecast_instance._request_entity_state()
+
     def test_addon_keeps_supervisor_when_adapter_has_direct_access(self, pvforecast_instance):
         forecast = pvforecast_instance.config.pvforecast.homeassistant
         forecast.base_url = None

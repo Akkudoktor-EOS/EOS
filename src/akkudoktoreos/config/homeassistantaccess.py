@@ -10,7 +10,7 @@ from typing import Optional
 
 from pydantic import Field
 
-from akkudoktoreos.config.configabc import SettingsBaseModel
+from akkudoktoreos.config.configabc import SettingsBaseModel, is_home_assistant_addon
 
 # Supervisor API endpoint (the token is injected automatically in the add-on container)
 SUPERVISOR_API = "http://supervisor/core/api"
@@ -49,7 +49,7 @@ def forecast_homeassistant_access(
     if (
         not forecast.base_url
         and not forecast.token
-        and not os.environ.get("SUPERVISOR_TOKEN")
+        and not is_home_assistant_addon()
         and adapter.base_url
     ):
         return adapter, "adapter.homeassistant"
