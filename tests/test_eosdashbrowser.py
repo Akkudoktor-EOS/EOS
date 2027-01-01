@@ -701,6 +701,8 @@ class TestEOSdashInBrowser:
     def test_charts_show_once_after_back_and_forward(self, dash: DashPage) -> None:
         """**Forward** to a page that htmx saved with its charts shows each chart once.
 
+        The browser keeps only the charts of the page that shows in its memory.
+
         The search adds an entry to the history of the browser, and the click on **Profiles**
         puts that page into the entry. The case needs about 2 seconds, because it loads the Config
         page and draws the charts twice.
@@ -725,6 +727,11 @@ class TestEOSdashInBrowser:
         assert dash.page.evaluate(CACHE_MISS) is False, "htmx no longer had the page"
         dash.page.wait_for_function(drawn)
         assert figures.count() == charts
+        assert dash.page.evaluate("() => Bokeh.documents.length") == charts
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
         assert dash.errors == []
 
     def test_config_search_back_without_a_cached_page_shows_the_whole_page(
