@@ -106,7 +106,14 @@ def get_homeassistant_forecast(response: Response) -> HomeAssistantForecastPrevi
             continue
         usable_count += 1
         if len(entries) < 5:
-            entries.append(HomeAssistantForecastEntry(datetime=instant.isoformat(), watts=watts))
+            entries.append(
+                HomeAssistantForecastEntry(
+                    datetime=to_datetime(
+                        instant, as_string=True, in_timezone=config.general.timezone
+                    ),
+                    watts=watts,
+                )
+            )
     if not entries:
         raise EOSProblem(
             status=502,
