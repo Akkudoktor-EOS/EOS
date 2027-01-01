@@ -502,9 +502,10 @@ class TestStalePage:
         data = self.submit("pvforecast.planes", key, lambda shown: "3.5")
         assert eos.put("/v1/config/pvforecast/planes", json=[PLANE_B, PLANE_C]).status_code == 200
 
-        configuration.config_update("localhost", 8503, data)
+        error = configuration.config_update("localhost", 8503, data)
 
         latest = configuration.config_update_latest[key]
+        assert error == latest["error"]
         assert "changed meanwhile" in str(latest["error"])
         assert latest["value"] == "3.5"  # the text is offered again
         planes = eos.get("/v1/config/pvforecast/planes").json()
@@ -512,7 +513,7 @@ class TestStalePage:
 
         # The page now shows the current value, so the change can be repeated.
         again = self.submit("pvforecast.planes", key, lambda text: text)
-        configuration.config_update("localhost", 8503, again)
+        assert configuration.config_update("localhost", 8503, again) is None
         assert configuration.config_update_latest[key]["error"] is None
         assert eos.get("/v1/config/pvforecast/planes/1/peakpower").json() == 3.5
 

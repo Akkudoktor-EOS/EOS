@@ -1246,7 +1246,7 @@ def _homeassistant_sensor_preview(eos_host: str, eos_port: Union[str, int], data
                     tr("Use this sensor"),
                     type="button",
                     hx_post=request_url_for(WIZARD_PATH),
-                    hx_target="#page-content",
+                    hx_target="#wizard-ha-sensor-results",
                     hx_swap="innerHTML",
                     hx_vals=json.dumps(
                         {
@@ -1268,7 +1268,9 @@ def _homeassistant_sensor_preview(eos_host: str, eos_port: Union[str, int], data
     )
 
 
-def _assign_homeassistant_sensor(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
+def _assign_homeassistant_sensor(
+    eos_host: str, eos_port: Union[str, int], data: dict
+) -> Optional[str]:
     """Assign a selected sensor using the existing optimistic-concurrency update path."""
     target = data.get("ha_target")
     if target not in HA_SENSOR_TARGETS:
@@ -1301,7 +1303,7 @@ def _assign_homeassistant_sensor(eos_host: str, eos_port: Union[str, int], data:
         if current is not None and not isinstance(current, list):
             raise ValueError("Invalid energy meter configuration")
         updated = list(dict.fromkeys([*(current or []), entity_id]))
-    config_update(
+    return config_update(
         eos_host,
         eos_port,
         {"key": config_name, "shown": shown, "value": json.dumps(updated)},
@@ -1572,7 +1574,6 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
 
     save_status = None
     peakpower_status = None
-    sensor_status = None
     action = data.get("action")
     # Only replace the preview so a lookup cannot overwrite unfinished manual edits.
     if step.id == "location":
@@ -1587,6 +1588,18 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         return _homeassistant_connection_status(eos_host, eos_port)
     if action == "search_homeassistant_sensors":
         return _homeassistant_sensor_preview(eos_host, eos_port, data)
+    if action == "assign_homeassistant_sensor":
+        try:
+            error = _assign_homeassistant_sensor(eos_host, eos_port, data)
+        except (TypeError, ValueError, KeyError):
+            error = "invalid sensor assignment"
+        if error:
+            return Error(
+                tr("Could not confirm the sensor assignment. Search again and check the setting before retrying.")
+            )
+        return Success(
+            tr("Sensor saved. Save other edits before reopening this step to see the setting. Search again to add another sensor.")
+        )
     if step.id == "pv" and action == "preview_homeassistant_forecast":
         return _homeassistant_forecast_preview(eos_host, eos_port)
     try:
@@ -1598,21 +1611,6 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             save_status = save_config(eos_host, eos_port)
         elif action == "peakpower_from_modules":
             peakpower_status = set_peakpower_from_modules(eos_host, eos_port, data)
-        elif action == "assign_homeassistant_sensor":
-            try:
-                _assign_homeassistant_sensor(eos_host, eos_port, data)
-                target = HA_SENSOR_TARGETS[data["ha_target"]][1]
-                if config_update_latest.get(target, {}).get("error"):
-                    sensor_status = Error(
-                        tr("The sensor could not be saved. Check the setting below.")
-                    )
-                else:
-                    sensor_status = Success(
-                        tr("Sensor saved. Review the assignment in Home Assistant settings.")
-                    )
-            except (TypeError, ValueError, KeyError):
-                sensor_status = Error(tr("The sensor could not be saved. Search again and retry."))
-
         locations, location_status = (
             location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
         )
@@ -1668,8 +1666,6 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         content.append(Card(_todo_list(step, readiness), header=H3(tr("Status"))))
 
     if step.id in ("load", "pv", "devices", "measurements", "homeassistant"):
-        if sensor_status:
-            content.append(sensor_status)
         content.append(HomeAssistantSensorSearch(config_details, step.id))
 
     if (

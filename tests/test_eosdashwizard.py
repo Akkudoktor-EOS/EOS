@@ -172,12 +172,35 @@ class TestHomeAssistantSensorSearch:
         assert eos == []
         button = preview.find("button", string="Use this sensor")
         assert button is not None
+        assert button["hx-target"] == "#wizard-ha-sensor-results"
         action = json.loads(str(button["hx-vals"]))
-        Wizard("localhost", 8503, {"wizard_step": "load", **action})
+        assigned = BeautifulSoup(
+            to_xml(Wizard("localhost", 8503, {"wizard_step": "load", **action})), "html.parser"
+        )
+        assert "Sensor saved" in assigned.text
+        assert assigned.select_one("#wizard") is None
         sent = eos[0][2]
         assert sent["key"] == "adapter.homeassistant.load_emr_entity_ids"
         assert json.loads(sent["shown"]) == ["sensor.existing"]
         assert json.loads(sent["value"]) == ["sensor.existing", "sensor.wp_energy"]
+
+    def test_assignment_reports_its_own_update_failure(self, eos, monkeypatch):
+        monkeypatch.setattr(wizard, "config_update", lambda *args: "conflict")
+        page = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "load",
+                    "action": "assign_homeassistant_sensor",
+                    "ha_target": "load",
+                    "entity_id": "sensor.wp_energy",
+                    "shown": "null",
+                },
+            )
+        )
+        assert "Could not confirm the sensor assignment" in page
+        assert "Sensor saved" not in page
 
     def test_soc_search_needs_a_configured_device(self, eos, monkeypatch):
         get = Mock()

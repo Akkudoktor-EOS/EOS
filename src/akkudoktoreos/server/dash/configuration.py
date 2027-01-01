@@ -514,7 +514,7 @@ class EntryChanged(ValueError):
     """The value or entry to change is not the one shown any more: it changed meanwhile."""
 
 
-def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
+def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> Optional[str]:
     """Set a configuration value on the EOS server.
 
     The result is remembered in ``config_update_latest``, so that the configuration card of the
@@ -534,6 +534,9 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
         eos_port (Union[str, int]): The port of the EOS server.
         data (dict): Request data with the config name in ``key``, the new value in ``value`` and
             optionally the value the form showed in ``shown`` or ``current``.
+
+    Returns:
+        The error from this update, or None if EOS confirmed the change.
     """
     key = data["key"]
     value_json_str: str = data.get("value", "")
@@ -586,6 +589,7 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     except requests.exceptions.RequestException as exc:
         error = _no_answer_error(key, exc)
     _remember_update(key, error, config, shown_value)
+    return error
 
 
 def changed_group(

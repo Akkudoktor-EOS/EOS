@@ -1222,6 +1222,8 @@
   "More sensors match. Refine the search.": "Weitere Sensoren passen zur Suche. Bitte verfeinere den Suchbegriff.",
   "The sensor could not be saved. Check the setting below.": "Der Sensor konnte nicht gespeichert werden. Prüfe die Einstellung im Schritt Home Assistant.",
   "Sensor saved. Review the assignment in Home Assistant settings.": "Sensor gespeichert. Prüfe die Zuordnung im Schritt Home Assistant.",
+  "Sensor saved. Save other edits before reopening this step to see the setting. Search again to add another sensor.": "Sensor gespeichert. Speichere andere Eingaben, bevor du diesen Schritt erneut öffnest, um die Einstellung zu sehen. Suche erneut, um einen weiteren Sensor hinzuzufügen.",
+  "Could not confirm the sensor assignment. Search again and check the setting before retrying.": "Die Sensorzuordnung konnte nicht bestätigt werden. Suche erneut und prüfe die Einstellung, bevor du es noch einmal versuchst.",
   "The sensor could not be saved. Search again and retry.": "Der Sensor konnte nicht gespeichert werden. Suche ihn erneut und versuche es noch einmal.",
   "Could not read the PV forecast. Check the entity, attribute and access settings.": "Die PV-Prognose konnte nicht gelesen werden. Prüfe Entität, Attribut und Zugangseinstellungen.",
   "Usable forecast entries: {count}": "Nutzbare Prognosewerte: {count}",
