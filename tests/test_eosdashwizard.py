@@ -1112,6 +1112,28 @@ class TestWizardPVOutage:
         assert "PV plane saved." not in html
         assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
 
+    @pytest.mark.parametrize("server_error", [False, True])
+    def test_unreliable_response_is_treated_as_an_uncertain_save(
+        self, monkeypatch: pytest.MonkeyPatch, server_error: bool
+    ) -> None:
+        plane = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
+        before: list[dict[str, Any]] = []
+        get = Mock(status_code=200, headers={"ETag": '"before"'}, json=lambda: before)
+        put = Mock(status_code=200)
+        if server_error:
+            put.status_code = 500
+            put.raise_for_status.side_effect = requests.exceptions.HTTPError("server error")
+        else:
+            put.json.side_effect = ValueError("invalid JSON")
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
+        monkeypatch.setattr(configuration.requests, "put", lambda *args, **kwargs: put)
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="new", shown="{}")
+        message, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert data["unconfirmed"] == "true"
+        assert "may have succeeded" in to_xml(message)
+
 
 class TestDeletePlane:
     """Result of a deletion in the PV plane editor."""

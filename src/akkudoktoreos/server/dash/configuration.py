@@ -673,8 +673,8 @@ def config_entry_change(
             and ``change`` as needed by ``changed_group``. ``entry`` and ``change`` are JSON text.
 
     Returns:
-        list[Any] | dict[str, Any] | None: The group before the change if EOS did not answer the
-            write, so that the change may be in effect. Otherwise None.
+        list[Any] | dict[str, Any] | None: The group before the change if the write's outcome is
+            uncertain (no answer, an invalid answer or a server error). Otherwise None.
     """
     key = data["key"]
     server = f"http://{eos_host}:{eos_port}"
@@ -716,11 +716,25 @@ def config_entry_change(
             error = f"{key} was changed meanwhile, nothing was changed. Check it and try again."
         else:
             response.raise_for_status()
-            config = response.json()
+            try:
+                config = response.json()
+            except ValueError:
+                uncertain_group = before_write
+                raise ValueError(
+                    "EOS returned an invalid answer; the change may have succeeded. "
+                    "Check the configuration."
+                ) from None
     except (EntryChanged, ValueError) as exc:
         error = f"Can not change {key}: {exc}"
     except requests.exceptions.HTTPError as err:
-        error = _update_error(key, server, err, response, None, secret)
+        if before_write is not None and response is not None and response.status_code >= 500:
+            uncertain_group = before_write
+            error = (
+                f"EOS returned a server error for {key}; the change may have succeeded. "
+                "Check the configuration."
+            )
+        else:
+            error = _update_error(key, server, err, response, None, secret)
     except requests.exceptions.RequestException as exc:
         error = _no_answer_error(key, exc)
         uncertain_group = before_write
