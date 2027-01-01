@@ -886,14 +886,14 @@ class TestPVPlanesEditor:
         assert json.loads(str(shown["value"])) == original
         assert "Recover unsaved plane as new" in html
 
-    def test_saved_plane_with_lost_answer_is_not_offered_as_new(self) -> None:
+    def test_matching_edit_does_not_prove_a_conflicted_save_succeeded(self) -> None:
         original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")
         saved = {**original, "peakpower": 4.0}
         data = _plane_form_data(saved)
         data.update(plane_index="0", shown=json.dumps(original))
         html = to_xml(pvplanes.PVPlanesEditor([saved], "EOS did not answer", data))
-        assert "Recover unsaved plane as new" not in html
-        assert "PV plane saved." in html
+        assert "Recover unsaved plane as new" in html
+        assert "PV plane saved." not in html
 
     @pytest.mark.parametrize(
         ("appeared", "unconfirmed"),
@@ -1112,19 +1112,21 @@ class TestWizardPVOutage:
         assert "PV plane saved." not in html
         assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
 
-    @pytest.mark.parametrize("server_error", [False, True])
+    @pytest.mark.parametrize("reply", ["invalid_json", "empty_object", "null", "server_error"])
     def test_unreliable_response_is_treated_as_an_uncertain_save(
-        self, monkeypatch: pytest.MonkeyPatch, server_error: bool
+        self, monkeypatch: pytest.MonkeyPatch, reply: str
     ) -> None:
         plane = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
         before: list[dict[str, Any]] = []
         get = Mock(status_code=200, headers={"ETag": '"before"'}, json=lambda: before)
         put = Mock(status_code=200)
-        if server_error:
+        if reply == "server_error":
             put.status_code = 500
             put.raise_for_status.side_effect = requests.exceptions.HTTPError("server error")
-        else:
+        elif reply == "invalid_json":
             put.json.side_effect = ValueError("invalid JSON")
+        else:
+            put.json.return_value = {} if reply == "empty_object" else None
         monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
         monkeypatch.setattr(configuration.requests, "put", lambda *args, **kwargs: put)
         data: dict[str, Any] = dict(_plane_form_data(plane))

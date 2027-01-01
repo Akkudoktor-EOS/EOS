@@ -674,7 +674,8 @@ def config_entry_change(
 
     Returns:
         list[Any] | dict[str, Any] | None: The group before the change if the write's outcome is
-            uncertain (no answer, an invalid answer or a server error). Otherwise None.
+            uncertain (no answer, an invalid answer or a server error). A null group is represented
+            as an empty list or mapping. Otherwise None.
     """
     key = data["key"]
     server = f"http://{eos_host}:{eos_port}"
@@ -708,7 +709,11 @@ def config_entry_change(
         )
         group_text = json.dumps(group)
         secret = _without_secrets(key, group, group_text) != group_text
-        before_write = current_group if current_group is not None else []
+        before_write = (
+            current_group
+            if current_group is not None
+            else ([] if hint is not None and hint.form == "items" else {})
+        )
         response = requests.put(
             f"{server}/v1/config/{path}", json=group, headers={"If-Match": tag}, timeout=10
         )
@@ -718,6 +723,8 @@ def config_entry_change(
             response.raise_for_status()
             try:
                 config = response.json()
+                if not isinstance(config, dict) or key.split(".", 1)[0] not in config:
+                    raise ValueError("Invalid configuration response")
             except ValueError:
                 uncertain_group = before_write
                 raise ValueError(
