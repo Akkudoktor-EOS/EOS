@@ -94,6 +94,12 @@ def Bokeh(plot: Plot, header: Optional[str] = None) -> Card:
     height = getattr(plot, "height", None)
     return Card(
         Div(NotStr(div), style=f"min-height: {height}px") if height else NotStr(div),
+        # htmx saves a page with its drawn plot for **Back** and **Forward**, and runs the scripts
+        # again when it brings the page back. So remove the saved plot before BokehJS draws it.
+        Script(
+            "document.currentScript.parentElement.querySelectorAll('[data-root-id]')"
+            ".forEach(root => root.replaceChildren());"
+        ),
         NotStr(script),
         header=header,
     )
