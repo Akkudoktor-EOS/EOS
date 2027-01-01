@@ -253,6 +253,11 @@ class TestHomeAssistantEntities:
                 "state": "1",
                 "attributes": {"unit_of_measurement": "W"},
             },
+            {
+                "entity_id": "sensor.akkudoktor_eos_plan_status",
+                "state": "active",
+                "attributes": {},
+            },
             {"entity_id": "switch.test", "state": "on", "attributes": {}},
         ]
         get = Mock(return_value=result)

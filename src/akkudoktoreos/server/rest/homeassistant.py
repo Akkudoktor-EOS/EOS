@@ -180,6 +180,7 @@ def get_homeassistant_entities(
             not isinstance(entity_id, str)
             or not entity_id.startswith("sensor.")
             or entity_id.startswith("sensor.eos_")
+            or entity_id == "sensor.akkudoktor_eos_plan_status"
             or not isinstance(attrs, dict)
             or not isinstance(state, str)
         ):
