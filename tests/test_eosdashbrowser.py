@@ -840,7 +840,7 @@ class TestEOSdashInBrowser:
     def test_prediction_charts_leave_the_memory_with_the_page(self, dash: DashPage) -> None:
         """The browser keeps no chart of the Prediction page after another tab opens.
 
-        The case needs about 2 seconds, because it opens 2 tabs and draws the charts once.
+        The case needs about 1 second, because it opens 2 tabs and draws the charts once.
         """
         assert dash.open_tab("/eosdash/prediction") == 200
         dash.page.wait_for_function(
