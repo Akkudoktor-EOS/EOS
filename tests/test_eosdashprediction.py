@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
 
 from akkudoktoreos.server.dash import prediction
+from akkudoktoreos.server.dash.plan import ChartTimeAxis
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 PREDICTION_KEYS = [
@@ -27,9 +28,11 @@ PREDICTION_KEYS = [
 @pytest.mark.parametrize("dark", [False, True])
 def test_prediction_preserves_series_and_local_times_without_pandas_deprecations(monkeypatch, dark):
     # Across the autumn DST transition, two distinct instants share a local wall time.
-    timestamps = ["2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z", "2026-10-25T02:30:00Z"]
+    hours = pd.date_range("2026-10-25T00:30:00Z", periods=3, freq="h")
+    quarters = pd.date_range("2026-10-25T00:30:00Z", periods=12, freq="15min")
     values = [1.0, 2.0, 3.0]
-    config = {"test": "configuration"}
+    quarter_values = [value for value in values for _ in range(4)]
+    config = {"general": {"timezone": "Europe/Berlin"}}
     keys = []
 
     def get(url, **kwargs):
@@ -37,13 +40,17 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
             return Mock(json=lambda: config)
         if url.endswith("/v1/prediction/keys"):
             return Mock(json=lambda: PREDICTION_KEYS)
+        if url.endswith("/v1/health"):
+            return Mock(json=lambda: {"energy-management": {"start_datetime": str(hours[0])}})
         assert url.endswith("/v1/prediction/series")
         keys.append(kwargs["params"]["key"])
+        raw = kwargs["params"]["processing"] == "raw"
+        data = zip(hours, values) if raw else zip(quarters, quarter_values)
         return Mock(
             json=lambda: {
-                "data": dict(zip(timestamps, values)),
+                "data": {time.isoformat(): value for time, value in data},
                 "dtype": "float64",
-                "tz": "Europe/Berlin",
+                "tz": "UTC",
             }
         )
 
@@ -66,17 +73,19 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
 
     expected = pd.DataFrame(
         {
-            "date_time": pd.to_datetime(timestamps).tz_convert("Europe/Berlin").tz_localize(None),
-            **{key: values for key in keys},
+            # The axis goes on without a jump, so the repeated hour has its own place.
+            "date_time": pd.date_range("2026-10-25T02:30", periods=12, freq="15min"),
+            **{key: quarter_values for key in keys},
         }
     )
     assert len(keys) == 10
     for plot in plots:
         plot.assert_called_once()
-        actual, actual_config, timezone, actual_dark = plot.call_args.args
-        pd.testing.assert_frame_equal(actual, expected)
+        actual, actual_config, time_axis, actual_dark = plot.call_args.args
+        pd.testing.assert_frame_equal(actual, expected, check_index_type=False)
         assert actual_config == config
-        assert str(timezone) == "Europe/Berlin"
+        assert time_axis.timezone == "Europe/Berlin"
+        assert time_axis.label(actual["date_time"].iloc[-1]) == "25.10. 04:15 +01:00"
         assert actual_dark is dark
     names = [plot.return_value for plot in plots]
     assert grid.call_args_list == [call(*names[:3], cols_max=2), call(*names[3:], cols_max=2)]
@@ -86,6 +95,8 @@ class TestAvailablePredictionSeries:
     @pytest.fixture(autouse=True)
     def dashboard(self, monkeypatch):
         self.config: dict = {
+            "general": {"timezone": "Europe/Berlin"},
+            "prediction": {"hours": 48},
             "load": {
                 "provider": "LoadImport",
                 "loadakkudoktor": {"loadakkudoktor_year_energy_kwh": 4000},
@@ -100,6 +111,10 @@ class TestAvailablePredictionSeries:
         self.empty_keys: set[str] = set()
         self.null_keys: set[str] = set()
         self.keys_status = 200
+        self.health_status = 200
+        self.start: str | None = "2026-10-30T00:00:00+00:00"
+        self.stored: dict[str, dict[str, float | None]] = {}
+        self.params: dict[str, dict[str, str]] = {}
 
         def response(payload, status=200):
             result = Mock(status_code=status, json=lambda: payload)
@@ -116,12 +131,30 @@ class TestAvailablePredictionSeries:
                 if self.keys_status != 200:
                     return response({"detail": "Cannot list keys"}, self.keys_status)
                 return response(self.available)
+            if url.endswith("/v1/health"):
+                health = {"energy-management": {"start_datetime": self.start}}
+                return response(health, self.health_status)
             assert url.endswith("/v1/prediction/series")
             key = kwargs["params"]["key"]
             self.requested.append(key)
+            self.params[key] = kwargs["params"]
             assert key in self.available
             if key in self.failures:
                 return response({"detail": f"Cannot retrieve {key}"}, self.failures[key])
+            if key in self.stored:
+                window = [
+                    pd.Timestamp(self.params[key].get(name, default))
+                    for name, default in (
+                        ("start_datetime", "2000-01-01T00:00Z"),
+                        ("end_datetime", "2100-01-01T00:00Z"),
+                    )
+                ]
+                stored = {
+                    time: value
+                    for time, value in self.stored[key].items()
+                    if window[0] <= pd.Timestamp(time) < window[1]
+                }
+                return response({"data": stored, "dtype": "float64", "tz": "UTC"})
             values = (
                 {}
                 if key in self.empty_keys
@@ -130,7 +163,7 @@ class TestAvailablePredictionSeries:
                     "2026-10-30T00:15:00Z": None if key in self.null_keys else 200.0,
                 }
             )
-            return response({"data": values, "dtype": "float64", "tz": "Europe/Berlin"})
+            return response({"data": values, "dtype": "float64", "tz": "UTC"})
 
         monkeypatch.setattr(prediction.requests, "get", get)
         # Keep real Bokeh plotting: missing columns must not be hidden by plot mocks.
@@ -221,12 +254,13 @@ class TestAvailablePredictionSeries:
                 "weather_ghi": [1.0] * 5,
             }
         )
+        time_axis = ChartTimeAxis.from_times(frame["date_time"], "UTC")
         for forecast in (
             prediction.PVForecast,
             prediction.ElectricityPriceForecast,
             prediction.LoadForecast,
         ):
-            period = forecast(frame, self.config, "UTC", False).x_range
+            period = forecast(frame, self.config, time_axis, False).x_range
             assert period.start == pd.Timestamp("2026-10-30T00:45")
             assert period.end == pd.Timestamp("2026-10-30T04:15")
 
@@ -241,8 +275,135 @@ class TestAvailablePredictionSeries:
     def test_the_price_axis_names_the_price_and_the_currency(self, zone: str, label: str) -> None:
         times = pd.date_range("2026-10-30", periods=2, freq="h")
         frame = pd.DataFrame({"date_time": times, "elecprice_marketprice_kwh": [0.1, 0.2]})
-        chart = prediction.ElectricityPriceForecast(frame, self.config, zone, False)
+        time_axis = ChartTimeAxis.from_times(frame["date_time"], zone)
+        chart = prediction.ElectricityPriceForecast(frame, self.config, time_axis, False)
         assert chart.yaxis[0].axis_label == label
+        assert chart.legend[0].items[0].label.value == "Grid purchase price"
+
+    def test_hours_without_a_forecast_stay_empty(self) -> None:
+        """EOS answers in UTC, and the first stored value may begin before the period."""
+        self.start = "2026-10-30T00:15:00+00:00"
+        self.available = ["pvforecast_ac_power", "elecprice_marketprice_kwh", "weather_ghi"]
+        hours = pd.date_range("2026-10-30T00:00Z", periods=6, freq="h")
+        self.stored = {
+            "pvforecast_ac_power": {str(hours[i]): float(i) for i in (0, 1, 2, 5)},
+            "elecprice_marketprice_kwh": {str(hour): 0.3 for hour in hours},
+            "weather_ghi": {str(hours[1]): 1.0},
+        }
+        prediction._details("http://localhost:8503", False)
+        pv, price = self.grid.call_args_list[0].args
+        shown = pd.DataFrame(pv.renderers[0].data_source.data).set_index("date_time")
+        power = shown["pvforecast_ac_power"]
+        assert power.index[0] == pd.Timestamp("2026-10-30T01:15")
+        assert power[:"2026-10-30T03:45"].tolist() == [0.0] * 3 + [1.0] * 4 + [2.0] * 4
+        assert power["2026-10-30T04:00":"2026-10-30T05:45"].isna().all()
+        assert power["2026-10-30T06:00":].tolist() == [5.0] * 4
+        assert pv.xaxis[0].axis_label == "Datetime\n[localtime Europe/Berlin]"
+        assert price.yaxis[0].axis_label == "Grid purchase price [EUR/kWh]"
+        params = self.params["pvforecast_ac_power"]
+        assert params["processing"] == "raw"
+        assert params["start_datetime"] == "2026-10-29T18:15:00+00:00"
+        assert params["end_datetime"] == "2026-11-01T06:15:00+00:00"
+        assert self.params["weather_ghi"]["processing"] == "resampled"
+
+    @pytest.mark.parametrize(
+        ("zone", "start", "hours", "end"),
+        [
+            ("Europe/Berlin", "2026-10-24T12:15:00+02:00", 48, "2026-10-26T12:15:00+01:00"),
+            ("Europe/Berlin", "2027-03-27T12:15:00+01:00", 48, "2027-03-29T12:15:00+02:00"),
+            # The repeated hour in autumn
+            ("Europe/Berlin", "2026-10-25T02:30:00+02:00", 24, "2026-10-26T02:30:00+01:00"),
+            # EOS does not correct a change by half an hour
+            ("Australia/Lord_Howe", "2026-10-03T12:15+10:30", 24, "2026-10-04T12:45+11:00"),
+            # Without an end
+            ("Europe/Berlin", "2026-10-30T12:15:00+01:00", 0, None),
+            ("Europe/Berlin", "2026-10-30T12:15:00+01:00", None, None),
+        ],
+    )
+    def test_the_period_is_the_one_of_eos(
+        self, zone: str, start: str, hours: int | None, end: str | None
+    ) -> None:
+        self.start = start
+        self.config["general"]["timezone"] = zone
+        self.config["prediction"]["hours"] = hours
+        period = prediction._forecast_period("http://localhost:8503", self.config)
+        assert period == (pd.Timestamp(start), None if end is None else pd.Timestamp(end))
+        prediction._details("http://localhost:8503", False)
+        params = self.params["pvforecast_ac_power"]
+        assert "start_datetime" in params and ("end_datetime" in params) == (end is not None)
+
+    @pytest.mark.parametrize("change", ["hours first", "quarter-hours first"])
+    def test_a_new_time_grid_at_the_edge_of_the_period_is_no_gap(self, change: str) -> None:
+        """EOS tells a new grid from a gap by the values around it, also outside the period."""
+        self.start, end = "2026-10-30T12:15:00+00:00", "2026-11-01T12:15:00+00:00"
+        switch, freqs = {
+            "hours first": ("2026-10-30T14:00Z", ("h", "15min")),
+            "quarter-hours first": ("2026-11-01T10:00Z", ("15min", "h")),
+        }[change]
+        times = pd.date_range("2026-10-30T00:00Z", switch, freq=freqs[0], inclusive="left").append(
+            pd.date_range(switch, "2026-11-02T00:00Z", freq=freqs[1])
+        )
+        self.available = ["pvforecast_ac_power"]
+        self.stored = {"pvforecast_ac_power": {str(time): 1.0 for time in times}}
+        prediction._details("http://localhost:8503", False)
+        data = self.grid.call_args_list[0].args[0].renderers[0].data_source.data
+        expected = pd.date_range(self.start, end, freq="15min", inclusive="left")
+        assert list(pd.to_datetime(data["date_time"])) == list(
+            expected.tz_convert("Europe/Berlin").tz_localize(None)
+        )
+        assert not pd.isna(data["pvforecast_ac_power"]).any()
+
+    def test_a_failed_health_request_does_not_hide_the_forecast(self) -> None:
+        self.health_status = 500
+        prediction._details("http://localhost:8503", False)
+        assert len(self.grid.call_args_list[0].args) == 3
+        assert "start_datetime" not in self.params["pvforecast_ac_power"]
+
+    def test_the_entire_forecast_without_the_start_of_the_period_and_a_location(self) -> None:
+        self.start = None
+        del self.config["general"]
+        prediction._details("http://localhost:8503", False)
+        assert "start_datetime" not in self.params["pvforecast_ac_power"]
+        chart = self.grid.call_args_list[0].args[0]
+        assert chart.xaxis[0].axis_label == "Datetime\n[localtime UTC]"
+        assert chart.renderers[0].data_source.data["date_time"][0] == pd.Timestamp("2026-10-30")
+
+    @pytest.mark.parametrize(
+        ("minutes", "period", "expected"),
+        [
+            # Finer values: the first one of each quarter-hour
+            ([0, 5, 10, 15, 20, 25], (None, None), {0: 0, 15: 15}),
+            # Values off the quarter-hours do not get lost
+            ([7, 22], (None, None), {0: 7, 15: 7, 30: 22}),
+            # The grid changes from quarter-hours to hours, as the planner reads it
+            (
+                [0, 15, *range(60, 420, 60)],
+                (None, None),
+                {0: 0, 15: 15, 30: 15, 45: 15} | {m: m // 60 * 60 for m in range(60, 420, 15)},
+            ),
+            # A period that starts later, also after the last value
+            ([0, 60], (75, None), {75: 60, 90: 60, 105: 60}),
+            ([0, 60], (120, None), {}),
+            # A period that ends earlier
+            ([0, 60], (30, 75), {30: 0, 45: 0, 60: 60}),
+            # A single value counts for an hour
+            ([0], (None, None), {0: 0, 15: 0, 30: 0, 45: 0}),
+        ],
+    )
+    def test_stored_values_per_quarter_hour(
+        self,
+        minutes: list[int],
+        period: tuple[int | None, int | None],
+        expected: dict[int, int],
+    ) -> None:
+        day = pd.Timestamp("2026-10-30", tz="UTC")
+        index = pd.DatetimeIndex([day + pd.Timedelta(minutes=m) for m in minutes])
+        shown = prediction._quarter_hours(
+            pd.Series([float(m) for m in minutes], index=index),
+            *(None if edge is None else day + pd.Timedelta(minutes=edge) for edge in period),
+        )
+        offsets = [(time - day) // pd.Timedelta(minutes=1) for time in shown.index]
+        assert dict(zip(offsets, shown.tolist())) == expected
 
     def test_unavailable_charts_are_skipped(self):
         self.available = ["loadforecast_power_w", "loadakkudoktor_mean_power_w"]
@@ -290,7 +451,11 @@ class TestPrediction:
                 "today": start.int_timestamp * 1000,
                 "generated_at": start.int_timestamp * 1000,
             },
-            "config": {key: {"provider": key} for key in ("pvforecast", "load", "elecprice")},
+            "config": {
+                "general": {"timezone": "Europe/Berlin"},
+                **{key: {"provider": key} for key in ("pvforecast", "load", "elecprice")},
+            },
+            "health": {"energy-management": {"start_datetime": str(start)}},
             "keys": ["pvforecast_ac_power", "loadforecast_power_w", "elecprice_marketprice_kwh"],
             "series": {
                 "data": {str(time): 1.0 for time in times},
@@ -324,7 +489,7 @@ class TestPrediction:
         for chart in (drawn.args[0] for drawn in draw.call_args_list):
             assert chart.title.text in entire.text
             shown = chart.renderers[0].data_source.data["date_time"]
-            assert len(shown) == 240 and pd.Timestamp(shown[-1]) == pd.Timestamp("2026-05-10T23:00")
+            assert len(shown) == 960 and pd.Timestamp(shown[-1]) == pd.Timestamp("2026-05-10T23:45")
 
     @pytest.mark.parametrize("missing", [False, True])
     def test_mixed_intervals_within_a_day(

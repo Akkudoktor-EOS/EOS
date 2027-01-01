@@ -35,6 +35,7 @@ from akkudoktoreos.server.dash.bokeh import (
     create_figure,
 )
 from akkudoktoreos.server.dash.components import Error
+from akkudoktoreos.server.dash.plan import ChartTimeAxis
 from akkudoktoreos.server.dash.translation import LANGUAGE
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime
@@ -293,8 +294,9 @@ def _period(predictions: pd.DataFrame) -> Range1d:
     return Range1d(start=times.min() - margin, end=times.max() + margin)
 
 
-def _finish(plot: figure, dark: bool) -> FT:
+def _finish(plot: figure, time_axis: ChartTimeAxis, dark: bool) -> FT:
     """Fit the texts to a narrow screen, and keep the legend off the curves."""
+    time_axis.apply(plot)
     for text, attribute in ((plot.title, "text"), (plot.xaxis[0], "axis_label")):
         for bracket in "([":
             wrapped = getattr(text, attribute).replace(f" {bracket}", f"\n{bracket}", 1)
@@ -304,7 +306,7 @@ def _finish(plot: figure, dark: bool) -> FT:
         args=dict(ticker=plot.xaxis[0].ticker),
         code="""
         const width = cb_obj.inner_width;
-        if (width) ticker.desired_num_ticks = Math.max(2, Math.min(6, Math.floor(width / 70)));
+        if (width) ticker.desired_num_ticks = Math.max(4, Math.min(6, Math.floor(width / 70)));
         """,
     )
     plot.js_on_change("inner_width", fewer_times)
@@ -322,7 +324,7 @@ def _finish(plot: figure, dark: bool) -> FT:
     return Bokeh(plot)
 
 
-def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool) -> FT:
+def PVForecast(predictions: pd.DataFrame, config: dict, time_axis: ChartTimeAxis, dark: bool) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["pvforecast"]["provider"]
 
@@ -330,7 +332,7 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
         x_axis_type="datetime",
         x_range=_period(predictions),
         title=tr("PV Power Prediction ({provider})", provider=provider),
-        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=time_axis.timezone),
         y_axis_label=tr("Power [W]"),
         sizing_mode="stretch_width",
         height=400,
@@ -343,16 +345,16 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
         legend_label=tr("AC Power"),
         color="lightblue",
     )
-    return _finish(plot, dark)
+    return _finish(plot, time_axis, dark)
 
 
 def ElectricityPriceForecast(
-    predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool
+    predictions: pd.DataFrame, config: dict, time_axis: ChartTimeAxis, dark: bool
 ) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["elecprice"]["provider"]
     # EOS has no setting for the currency, the Plan page takes it from the time zone too.
-    territory = get_global("zone_territories").get(str(date_time_tz))
+    territory = get_global("zone_territories").get(time_axis.timezone)
     currencies = get_territory_currencies(territory) if territory else []
     price_label = tr("Price [Amt./kWh]")
     if currencies:
@@ -366,7 +368,7 @@ def ElectricityPriceForecast(
             predictions["elecprice_marketprice_kwh"].max() + 0.1,
         ),
         title=tr("Electricity Price Prediction ({provider})", provider=provider),
-        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=time_axis.timezone),
         y_axis_label=price_label,
         sizing_mode="stretch_width",
         height=400,
@@ -379,11 +381,11 @@ def ElectricityPriceForecast(
         legend_label=tr("Grid purchase price"),
         color="lightblue",
     )
-    return _finish(plot, dark)
+    return _finish(plot, time_axis, dark)
 
 
 def WeatherTempAirHumidityForecast(
-    predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool
+    predictions: pd.DataFrame, config: dict, time_axis: ChartTimeAxis, dark: bool
 ) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["weather"]["provider"]
@@ -391,7 +393,7 @@ def WeatherTempAirHumidityForecast(
     plot = create_figure(
         x_axis_type="datetime",
         title=tr("Air Temperature and Humidity Prediction ({provider})", provider=provider),
-        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=time_axis.timezone),
         y_axis_label=tr("Temperature [°C]"),
         sizing_mode="stretch_width",
         height=400,
@@ -417,11 +419,11 @@ def WeatherTempAirHumidityForecast(
         color="green",
         y_range_name="humidity",
     )
-    return _finish(plot, dark)
+    return _finish(plot, time_axis, dark)
 
 
 def WeatherIrradianceForecast(
-    predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool
+    predictions: pd.DataFrame, config: dict, time_axis: ChartTimeAxis, dark: bool
 ) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["weather"]["provider"]
@@ -429,7 +431,7 @@ def WeatherIrradianceForecast(
     plot = create_figure(
         x_axis_type="datetime",
         title=tr("Irradiance Prediction ({provider})", provider=provider),
-        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=time_axis.timezone),
         y_axis_label=tr("Irradiance [W/m2]"),
         sizing_mode="stretch_width",
         height=400,
@@ -455,10 +457,12 @@ def WeatherIrradianceForecast(
         legend_label=tr("Diffuse Horizontal Irradiance"),
         color="blue",
     )
-    return _finish(plot, dark)
+    return _finish(plot, time_axis, dark)
 
 
-def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark: bool) -> FT:
+def LoadForecast(
+    predictions: pd.DataFrame, config: dict, time_axis: ChartTimeAxis, dark: bool
+) -> FT:
     source = ColumnDataSource(predictions)
     provider = config["load"]["provider"]
     if provider == "LoadAkkudoktorAdjusted":
@@ -469,7 +473,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         x_range=_period(predictions),
         title=tr("Load Prediction ({provider})", provider=provider),
         x_axis_type="datetime",
-        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=time_axis.timezone),
         y_axis_label=tr("Load [W]"),
         sizing_mode="stretch_width",
         height=400,
@@ -506,7 +510,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
             color="green",
             y_range_name="stddev",
         )
-    return _finish(plot, dark)
+    return _finish(plot, time_axis, dark)
 
 
 def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> FT:
@@ -626,18 +630,81 @@ def _details(server: str, dark: bool) -> tuple[FT, FT]:
     return entire, Div(*providers, weather)
 
 
+def _forecast_period(
+    server: str, config: dict
+) -> tuple[Optional[pd.Timestamp], Optional[pd.Timestamp]]:
+    """Start and end of the prediction period, None for what EOS does not tell or limit."""
+    try:
+        result = requests.get(f"{server}/v1/health", timeout=10)
+        result.raise_for_status()
+        start = pd.Timestamp(result.json()["energy-management"]["start_datetime"])
+        if pd.isna(start):
+            return None, None
+        start = start.tz_convert("UTC").floor("15min")
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        return None, None
+    hours = (config.get("prediction") or {}).get("hours")
+    if not hours:
+        return start, None
+    local = start.tz_convert(_timezone(config))
+    end = local + pd.Timedelta(hours=hours)
+    # As in EOS, the period ends at the same local time if the clock changes by whole hours.
+    change = (local.utcoffset() - end.utcoffset()) / pd.Timedelta(hours=1)
+    return start, (end + pd.Timedelta(hours=int(change))).tz_convert("UTC")
+
+
+def _timezone(config: dict) -> str:
+    """Zone of the location, as for today and tomorrow. EOS answers in UTC."""
+    return (config.get("general") or {}).get("timezone") or "UTC"
+
+
+def _quarter_hours(
+    series: pd.Series, start: Optional[pd.Timestamp], end: Optional[pd.Timestamp]
+) -> pd.Series:
+    """Values per quarter-hour as long as the stored ones are valid, without the gaps.
+
+    Args:
+        series: The stored values.
+        start: First quarter-hour that may be shown, None for the one of the first value.
+        end: End of the quarter-hours that may be shown, None for the one of the last value.
+
+    Returns:
+        The values at the start of each quarter-hour that has one, in UTC.
+    """
+    series = series.dropna().sort_index()
+    if series.empty:
+        return series
+    slot = BAR_WIDTH_15MIN / 1000
+    stamps = np.array([time.timestamp() for time in series.index])
+    stops = stamps + validity_seconds(stamps, stamps)
+    first = stamps[0] // slot * slot
+    if start is not None:
+        first = max(first, start.timestamp())
+    last = stops[-1] if end is None else min(stops[-1], end.timestamp())
+    slots = np.arange(first, last, slot)
+    # The value that is valid at the start of the quarter-hour, otherwise the first one in it
+    before = np.searchsorted(stamps, slots, side="right") - 1
+    valid = (before >= 0) & (slots < stops[before])
+    after = np.searchsorted(stamps, slots)
+    within = np.append(stamps, np.inf)[after] < slots + slot
+    shown = valid | within
+    values = series.to_numpy()[np.where(valid, before, after)[shown]]
+    return pd.Series(values, index=pd.to_datetime(slots[shown], unit="s", utc=True))
+
+
 def _detail_charts(server: str, config: dict, dark: bool) -> tuple[FT, FT]:
+    # Only the weather is interpolated. In the forecasts an hour without a value stays empty.
     prediction_requests = [
-        ("pvforecast_ac_power", "first", "ffill"),
-        ("elecprice_marketprice_kwh", "first", "ffill"),
-        ("weather_relative_humidity", "mean", "linear"),
-        ("weather_temp_air", "mean", "linear"),
-        ("weather_ghi", "mean", "linear"),
-        ("weather_dni", "mean", "linear"),
-        ("weather_dhi", "mean", "linear"),
-        ("loadforecast_power_w", "first", "ffill"),
-        ("loadakkudoktor_std_power_w", "first", "ffill"),
-        ("loadakkudoktor_mean_power_w", "first", "ffill"),
+        "pvforecast_ac_power",
+        "elecprice_marketprice_kwh",
+        "weather_relative_humidity",
+        "weather_temp_air",
+        "weather_ghi",
+        "weather_dni",
+        "weather_dhi",
+        "loadforecast_power_w",
+        "loadakkudoktor_std_power_w",
+        "loadakkudoktor_mean_power_w",
     ]
 
     series_list = []
@@ -647,20 +714,25 @@ def _detail_charts(server: str, config: dict, dark: bool) -> tuple[FT, FT]:
         result.raise_for_status()
         available_keys = set(result.json())
 
-        for options in prediction_requests:
-            key = options[0]
+        start, end = _forecast_period(server, config)
+        for key in prediction_requests:
             if key not in available_keys:
                 continue
-            resample_method = options[1]
-            fill_method = options[2]
 
-            params = {
-                "key": key,
-                "interval": "15 minutes",
-                "processing": "resampled",
-                "resample_method": resample_method,
-                "fill_method": fill_method,
-            }
+            params = {"key": key, "processing": "raw"}
+            if key.startswith("weather_"):
+                params |= {
+                    "interval": "15 minutes",
+                    "processing": "resampled",
+                    "resample_method": "mean",
+                    "fill_method": "linear",
+                }
+            else:
+                # How long a value is valid depends on the values around it, at most an hour each.
+                if start is not None:
+                    params["start_datetime"] = (start - pd.Timedelta(hours=6)).isoformat()
+                if end is not None:
+                    params["end_datetime"] = (end + pd.Timedelta(hours=6)).isoformat()
 
             result = requests.get(
                 f"{server}/v1/prediction/series",
@@ -672,9 +744,14 @@ def _detail_charts(server: str, config: dict, dark: bool) -> tuple[FT, FT]:
                 continue
             result.raise_for_status()
 
-            series = PydanticDateTimeSeries(**result.json()).to_series().rename(key)
-            if not series.dropna().empty:
-                series_list.append(series)
+            series = PydanticDateTimeSeries(**result.json()).to_series()
+            if series.dropna().empty:
+                continue
+            series = series.tz_convert("UTC")
+            if not key.startswith("weather_"):
+                series = _quarter_hours(series, start, end)
+            if not series.empty:
+                series_list.append(series.rename(key))
 
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
@@ -697,16 +774,15 @@ def _detail_charts(server: str, config: dict, dark: bool) -> tuple[FT, FT]:
     if not series_list:
         return message, message
 
-    predictions = pd.concat(series_list, axis=1).reset_index()
+    predictions = pd.concat(series_list, axis=1, sort=True).reset_index()
     predictions = predictions.rename(columns={"index": "date_time"})
 
-    # Remove time offset from UTC to get naive local time and make bokeh plot in local time
-    date_time_tz = predictions["date_time"].dt.tz
-    predictions["date_time"] = pd.to_datetime(predictions["date_time"]).dt.tz_localize(None)
+    time_axis = ChartTimeAxis.from_times(predictions["date_time"], _timezone(config))
+    predictions["date_time"] = predictions["date_time"].map(time_axis.place)
 
     entire, weather = (
         [
-            forecast(predictions, config, date_time_tz, dark)
+            forecast(predictions, config, time_axis, dark)
             for forecast, required_keys in charts
             if required_keys.issubset(predictions.columns)
         ]
