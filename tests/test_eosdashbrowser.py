@@ -1035,6 +1035,148 @@ class TestEOSdashInBrowser:
         assert dash.history_length() == entries
         assert dash.errors == []
 
+    def test_late_answers_do_not_replace_a_newer_page(self, dash: DashPage) -> None:
+        """The page that the user opened last shows, whatever answer comes last (#2062).
+
+        The case needs about 5 seconds. It loads the Config page several times, and late answers
+        need time to show that they change nothing.
+        """
+        page = dash.page
+        about, admin = (f"button[hx-get='/eosdash/{name}']" for name in ("about", "admin"))
+
+        def hold(pattern: str, action: Callable[[], object]) -> list[Route]:
+            """Run an action and hold back the answers of its requests."""
+            held: list[Route] = []
+            page.route(pattern, held.append)
+            with page.expect_request(pattern):
+                action()
+            return held
+
+        def release(pattern: str, held: list[Route]) -> None:
+            """Let the answers through, also those of the requests that follow."""
+            page.unroute(pattern)
+            for route in held:
+                try:
+                    route.continue_()
+                except Exception:  # noqa: S110 - the page aborted this request
+                    pass
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(300)
+
+        def assert_about() -> None:
+            assert urlsplit(dash.address()).path == "/eosdash/about"
+            assert dash.marked_tabs() == ["/eosdash/about"]
+            assert "Akkudoktor EOSdash" in dash.page_text()
+
+        def search_twice() -> str:
+            """Search twice. Return the address of the first search."""
+            assert dash.open_tab("/eosdash/configuration") == 200
+            page.click(SEARCH_BOX)
+            dash.swap(lambda: page.keyboard.type("general"))
+            address = dash.address()
+            dash.swap(lambda: page.keyboard.type(".l"))
+            return address
+
+        def assert_first_search(address: str) -> None:
+            assert dash.address() == address
+            assert page.locator(SEARCH_BOX).input_value() == "general"
+
+        # A step of the setup answers after another tab
+        assert dash.open_tab("/eosdash/wizard") == 200
+        held = hold("**/eosdash/wizard*", lambda: page.click("#wizard-next"))
+        dash.swap(lambda: page.click(about))
+        release("**/eosdash/wizard*", held)
+        assert_about()
+
+        # A double click queues a second request
+        held = hold("**/eosdash/admin?*", lambda: page.dblclick(admin))
+        dash.swap(lambda: page.click(about))
+        release("**/eosdash/admin?*", held)
+        assert_about()
+
+        # Back before the tab answers
+        address = search_twice()
+        held = hold("**/eosdash/admin?*", lambda: page.dblclick(admin))
+        assert not dash.go_back()
+        release("**/eosdash/admin?*", held)
+        assert_first_search(address)
+
+        # Back loads the page from the server, and a tab answers first
+        address = search_twice()
+        dash.drop_cached_page(address)
+        searches = "**/eosdash/configuration?*"
+        held = hold(searches, lambda: page.evaluate("() => history.back()"))
+        dash.swap(lambda: page.click(about))
+        release(searches, held)
+        assert_about()
+
+        # Back during a search, and the search answers first
+        address = search_twice()
+        held = hold(searches, lambda: page.keyboard.type("at"))
+        dash.drop_cached_page(address)
+        with page.expect_request(searches):
+            page.evaluate("() => history.back()")
+        release(searches, held)
+        assert_first_search(address)
+        assert dash.errors == []
+
+    def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
+        """A form takes no second value while the first is on its way, and its answer shows (#2062).
+
+        The case needs about 2 seconds. It loads the Config page twice.
+        """
+        page = dash.page
+        box = page.locator("#general-longitude-update-form input[type='text']")
+        puts: list[Route] = []
+
+        def hold(route: Route) -> None:
+            if route.request.method == "PUT":
+                puts.append(route)
+            else:
+                route.fallback()
+
+        def change(value: str) -> None:
+            """Change the longitude. Its answer is held back."""
+            box.evaluate("field => field.closest('details').open = true")
+            box.fill(value)
+            with page.expect_request(lambda request: request.method == "PUT"):
+                box.press("Enter")
+            assert box.is_disabled()
+
+        def assert_shown(value: str) -> None:
+            page.wait_for_function(
+                """value => {
+                    const field = document.querySelector(
+                        "#general-longitude-update-form input[type='text']");
+                    return field && !field.disabled && field.value === value;
+                }""",
+                arg=value,
+            )
+            url = f"{servers['server']}/v1/config/general/longitude"
+            assert requests.get(url, timeout=10).json() == float(value)
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        page.click(SEARCH_BOX)
+        dash.swap(lambda: page.keyboard.type("general.longitude"))
+        page.route("**/eosdash/configuration", hold)
+
+        # The next page fails to load
+        change("11.11")
+        page.route("**/eosdash/about?*", lambda route: route.fulfill(status=502), times=1)
+        with page.expect_response("**/eosdash/about?*"):
+            page.click("button[hx-get='/eosdash/about']")
+        dash.swap(lambda: puts.pop().continue_())
+        assert_shown("11.11")
+        assert urlsplit(dash.address()).path == "/eosdash/configuration"
+        dash.errors.clear()
+
+        # The Config page loads again before EOS has the change
+        change("12.22")
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
+        puts.pop().continue_()
+        assert_shown("12.22")
+        assert dash.errors == []
+
     def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:
         """A person clicks **Config**, searches and switches **Configuration (read-only)** 8 times.
 

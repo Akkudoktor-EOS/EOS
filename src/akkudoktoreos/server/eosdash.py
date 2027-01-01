@@ -49,7 +49,12 @@ from akkudoktoreos.server.dash.bokeh import (
     RELEASE_CHARTS_JS,
     BokehJS,
 )
-from akkudoktoreos.server.dash.components import MARK_OPEN_TAB_JS, Page, TabLoader
+from akkudoktoreos.server.dash.components import (
+    MARK_OPEN_TAB_JS,
+    ORDER_ANSWERS_JS,
+    Page,
+    TabLoader,
+)
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
@@ -246,6 +251,7 @@ hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
     Script(MARK_OPEN_TAB_JS),
+    Script(ORDER_ANSWERS_JS),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
@@ -328,6 +334,7 @@ hdrs = (
             const target = evt.detail.target;
             const elt = (evt.detail.requestConfig && evt.detail.requestConfig.elt) || evt.detail.elt;
             saved = null;
+            if (!evt.detail.shouldSwap) return;
             // Only for controls inside the page content, navigation still starts at the top
             if (!target || target.id !== "page-content" || !elt || !target.contains(elt)) return;
             const s = scroller(target);

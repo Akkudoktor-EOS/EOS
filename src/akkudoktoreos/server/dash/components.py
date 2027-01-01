@@ -1411,6 +1411,129 @@ MARK_OPEN_TAB_JS = """
 """
 
 
+# Orders the requests for the page content. htmx orders only the requests of one element, so a late
+# answer would replace a page that the user opened after it.
+#
+# - The answer of a tab, a step, a search or the history shows only if none that the user asked for
+#   later shows already. So an older answer still shows if the newer page fails to load.
+# - The answer of a control shows only on the page that the control is from. A change is never
+#   aborted, as EOSdash may not have it yet.
+# - A control is disabled while its change is on the way. htmx would queue a second change, and drop
+#   it with the element when a page is swapped in.
+ORDER_ANSWERS_JS = """
+(function () {
+    const CONTENT = ["page-content", "config-sections"];
+    const orders = new WeakMap();  // event of the user -> its place in the order of the events
+    const sent = new WeakMap();    // request -> what was known when it was sent
+    let count = 0;
+    let shown = 0;         // place of the newest page that shows, or that the address names
+    let page = 0;          // changes when another page shows
+    let restoring = null;  // request of htmx for a page of the history
+
+    function orderOf(event) {
+        if (!event) return ++count;
+        if (!orders.has(event)) orders.set(event, ++count);
+        return orders.get(event);
+    }
+    function stopRestoring() {
+        if (restoring) restoring.abort();
+        restoring = null;
+    }
+    function isOld(request) {
+        return request.order < shown || (!request.isTab && request.page !== page);
+    }
+    function describe(elt, verb, event) {
+        return {
+            order: orderOf(event),
+            page: page,
+            isChange: verb !== "get",
+            isTab: !!elt.closest("#dashboard-menu"),
+            // htmx sends the requests of this script from the body
+            isRefresh: elt === document.body,
+            setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
+        };
+    }
+    // While a change is on its way. htmx leaves the marked attribute out of the pages it saves.
+    function lock(elt, xhr) {
+        const focused = document.activeElement;
+        const locked = [elt, ...(elt.elements || [])].filter((item) => !item.disabled);
+        for (const item of locked) {
+            item.setAttribute("disabled", "");
+            item.setAttribute("data-disabled-by-htmx", "");
+        }
+        xhr.addEventListener("loadend", () => {
+            for (const item of locked) {
+                item.removeAttribute("disabled");
+                item.removeAttribute("data-disabled-by-htmx");
+            }
+            // A disabled element loses the focus
+            if (!locked.includes(focused) || document.activeElement !== document.body) return;
+            const again = focused.isConnected ? focused : document.getElementById(focused.id);
+            if (again) again.focus({ preventScroll: true });
+        });
+    }
+    function beforeSwap(event) {
+        const detail = event.detail;
+        const request = detail.xhr && sent.get(detail.xhr);
+        if (!request || !detail.shouldSwap) return;
+        if (isOld(request)) {
+            detail.shouldSwap = false;
+            // The Config page may have loaded before EOS had the change
+            if (request.isChange && document.getElementById("config-sections")
+                    && location.pathname.endsWith("/eosdash/configuration")) {
+                htmx.ajax("GET", location.href, {
+                    target: "#config-sections", select: "#config-sections", swap: "outerHTML" });
+            }
+            return;
+        }
+        // The history can have replaced the content area since the click
+        if (!detail.target.isConnected) {
+            detail.target = document.getElementById(detail.target.id) || detail.target;
+        }
+        if (request.isChange || request.isRefresh) return;
+        shown = request.order;
+        if (request.isTab) page++;
+        if (request.setsAddress) stopRestoring();
+    }
+
+    // The search waits after a key. A click in that time is newer.
+    document.addEventListener("keyup", orderOf, true);
+    // htmx triggers this also when it sends a queued request
+    document.addEventListener("htmx:confirm", (event) => {
+        const { elt, verb, target, triggeringEvent } = event.detail;
+        if (!CONTENT.includes(target.id)) return;
+        const request = describe(elt, verb, triggeringEvent);
+        if (!request.isChange && isOld(request)) event.preventDefault();
+    });
+    document.addEventListener("htmx:beforeSend", (event) => {
+        const { xhr, target, requestConfig } = event.detail;
+        if (!CONTENT.includes(target.id)) return;
+        const { elt, verb, triggeringEvent } = requestConfig;
+        const request = describe(elt, verb, triggeringEvent);
+        sent.set(xhr, request);
+        // On the target, as the event does not reach the document if the target is gone
+        target.addEventListener("htmx:beforeSwap", beforeSwap);
+        if (request.isChange) lock(elt, xhr);
+    });
+    // The browser changes the address before htmx has the page
+    document.addEventListener("htmx:historyCacheMiss", (event) => {
+        stopRestoring();
+        restoring = event.detail.xhr;
+        shown = ++count;
+    });
+    document.addEventListener("htmx:historyRestore", (event) => {
+        page++;
+        if (event.detail.cacheMiss) {
+            restoring = null;
+            return;
+        }
+        stopRestoring();
+        shown = ++count;
+    });
+})();
+"""
+
+
 def DashboardTabs(dashboard_items: dict[str, str], active_path: Optional[str] = None) -> Nav:
     """Creates the menu of the dashboard, one tab for each page.
 
