@@ -44,9 +44,9 @@ PV_DRAFT_SCRIPT = r"""
     function editor() { return document.getElementById('pv-plane-editor'); }
     function draftForm() { return document.querySelector('#wizard form[data-pv-draft-form="true"]'); }
     function key() { return 'eos-pv-draft:' + new URL(wizard().dataset.pvRestoreUrl, location.href).pathname; }
-    function show(name) {
+    function show(name, visible = true) {
         const message = document.querySelector(`[data-pv-${name}-warning]`);
-        if (message) message.hidden = false;
+        if (message) message.hidden = !visible;
         return message;
     }
     function warn() {
@@ -139,9 +139,26 @@ PV_DRAFT_SCRIPT = r"""
         if (form && (form === sent || form === draftForm())) store(form);
     });
     document.addEventListener('click', event => {
-        if (!event.target.closest('[data-pv-discard]')) return;
-        forget();
-        location.reload();
+        const button = event.target.closest('[data-pv-discard]');
+        if (!button || restoring) return;
+        // Replace only the plane of the draft. The forms of the other planes keep their entries.
+        const section = button.closest('details[id]') || editor();
+        restoring = true;
+        htmx.ajax('GET', wizard().dataset.pvRestoreUrl, {
+            source: wizard(), target: section, select: '#' + section.id, swap: 'outerHTML'
+        }).catch(() => {}).finally(() => {
+            restoring = false;
+            if (draftForm()) {
+                tell('no-answer');
+                return;
+            }
+            forget();
+            for (const name of ['existing-draft', 'no-answer']) show(name, false);
+            // EOS did not answer, or the plane is gone: show the page as it is now
+            if (!document.getElementById(section.id)) htmx.ajax(
+                'GET', wizard().dataset.pvRestoreUrl,
+                {source: wizard(), target: '#page-content', swap: 'innerHTML'});
+        });
     });
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', refresh);
     else setTimeout(refresh, 0);
@@ -509,7 +526,7 @@ def check_planes(
         if stored:
             return P(
                 tr(
-                    "Plane {number} has the values you sent. If it is the one you wanted to add, you are done. Saving again adds another plane.",
+                    "Plane {number} has the values you sent. If it is the one you wanted to add, discard the draft. Saving again adds another plane.",
                     number=number,
                 )
             ), draft
@@ -535,7 +552,7 @@ def check_planes(
     elif not unchanged and stored:
         return P(
             tr(
-                "Plane {number} has the values you sent. If it is the one you wanted to change, you are done. Saving again adds another plane.",
+                "Plane {number} has the values you sent. If it is the one you wanted to change, discard the draft. Saving again adds another plane.",
                 number=number,
             )
         ), draft
@@ -590,8 +607,10 @@ def _plane_form(
         "if (!count.value || !power.value || !count.checkValidity() || !power.checkValidity()"
         f" || Number(power.value) <= 0) {{ message.textContent = {invalid_message}; return; }}"
         "message.textContent = '';"
-        f"document.getElementById('{peak_id}').value = "
-        "String(Math.round(Number(count.value) * Number(power.value)) / 1000);"
+        f"const peak = document.getElementById('{peak_id}');"
+        "peak.value = String(Math.round(Number(count.value) * Number(power.value)) / 1000);"
+        # The browser sends no event for a value set by a script, and the draft would miss it
+        "peak.dispatchEvent(new Event('input', {bubbles: true}));"
     )
     # Enter in the calculator would submit the form and save the plane without the result
     calculate_on_enter = f"if (event.key === 'Enter') {{ event.preventDefault(); {calculate} }}"
@@ -697,7 +716,7 @@ def _plane_form(
             ConfigButton(tr("Save plane"), type="submit", disabled=True)
             if submitted and submitted.get("unconfirmed")
             else ConfigButton(tr("Save plane"), type="submit"),
-            # A reload of the browser would lose the entries and open the first step of the wizard
+            # A reload of the browser would open the first step of the wizard
             ConfigButton(
                 tr("Check the current planes"),
                 type="button",
@@ -708,7 +727,12 @@ def _plane_form(
             )
             if submitted and submitted.get("unconfirmed")
             else None,
-            Button(tr("Discard draft"), type="button", data_pv_discard="true")
+            Button(
+                tr("Discard draft"),
+                type="button",
+                data_pv_discard="true",
+                cls="ml-2 px-3 py-1 border rounded",
+            )
             if submitted and (submitted.get("unconfirmed") or submitted.get("browser_draft"))
             else None,
             cls="mt-4 space-y-4",
@@ -805,6 +829,7 @@ def PVPlanesEditor(
                     ),
                 ),
                 open=bool(submitted and not recover and submitted.get("plane_index") == index_text),
+                id=f"pv-plane-{index_text}",
                 cls="border rounded p-4",
             )
         )
@@ -820,6 +845,10 @@ def PVPlanesEditor(
             ),
             P(
                 tr(
+                    "The saved plane was changed or removed. You can save your entries as a new plane or discard the draft and edit the current plane."
+                )
+                if submitted.get("browser_draft")
+                else tr(
                     "The saved plane was changed or removed. You can save your entries as a new plane or reload and edit the current plane."
                 )
             )
@@ -829,6 +858,7 @@ def PVPlanesEditor(
             if submitted and (recover or submitted.get("plane_index") == "new")
             else _plane_form({}, "new"),
             open=bool(submitted and (recover or submitted.get("plane_index") == "new")),
+            id="pv-plane-new",
             cls="border rounded p-4",
         )
     )

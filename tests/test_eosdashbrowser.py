@@ -350,8 +350,7 @@ class TestEOSdashInBrowser:
             assert form.locator('input[name="plane_index"]').input_value() == "0"
             assert form.locator('input[name="name"]').input_value() == "Edited draft"
             form.get_by_role("button", name="Discard draft").click()
-            page.wait_for_load_state("networkidle")
-            assert page.locator('form[data-pv-draft-form="true"]').count() == 0
+            form.wait_for(state="detached")
             assert requests.get(planes_url, timeout=10).json()[0]["name"] == "Original"
         finally:
             requests.put(planes_url, json=original, timeout=10).raise_for_status()
@@ -462,6 +461,41 @@ class TestEOSdashInBrowser:
             dash.swap(lambda: page.locator(f"{FIRST_PLANE_FORM} button[type=submit]").click())
             assert pv_planes() == [draft, "Edited"]
             pv_planes("First", "Edited")
+
+    def test_pv_draft_and_the_entries_of_another_plane(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """The draft has the calculated peak power. Another plane keeps its entries without it.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = dash.page
+        page.goto(f"{dash.base_url}/eosdash/wizard", wait_until="networkidle")
+        dash.swap(lambda: page.click("#wizard-step-pv"))
+        page.get_by_text("1: First").first.click()
+        self._lose_answers(page, FIRST_PLANE_FORM, ("save_pv_plane",))
+        form = page.locator(DRAFT_FORM)
+        form.get_by_text("Calculate peak power from modules").click()
+        page.fill("#pv-plane-0-module-count", "10")
+        page.fill("#pv-plane-0-module-power", "400")
+        form.get_by_role("button", name="Calculate", exact=True).click()
+        page.reload(wait_until="networkidle")
+        dash.swap(lambda: page.click("#wizard-step-pv"))
+        form.wait_for()
+        assert page.input_value("#pv-plane-0-peakpower") == "4"
+
+        page.get_by_text("Add PV plane", exact=True).click()
+        page.fill("#pv-plane-new-name", "Second")
+        page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        box = page.locator("[data-pv-existing-draft-warning]").bounding_box()
+        assert box is not None and 0 < box["y"] < 1000
+        form.get_by_role("button", name="Discard draft").click()
+        form.wait_for(state="detached")
+        assert page.locator("[data-pv-existing-draft-warning]").is_hidden()
+        assert page.input_value("#pv-plane-0-peakpower") == "1.0"
+        dash.swap(lambda: page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click())
+        assert pv_planes() == ["First", "Second"]
 
     def test_pv_plane_editor(self, dash: DashPage, servers: dict[str, Any]) -> None:
         """Create, recover, edit and delete a plane in the browser and the real EOS API.
