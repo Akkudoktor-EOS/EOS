@@ -33,6 +33,31 @@ Typical use cases in Home Assistant:
 * Device or manufacturer integrations
 * Debugging and validation
 
+### Setting up Home Assistant sensors
+
+The setup wizard can test the connection before the adapter is enabled. Its sensor search suggests
+cumulative energy meters, device state-of-charge, power and temperature readings, and PV forecast
+entities. Selecting a sensor changes only the chosen setting. Enable `HomeAssistant` in
+`adapter.provider` to read measurements during a run.
+
+For the load forecast, select total consumption including locally consumed solar energy. A grid
+import meter alone can miss that energy, and overlapping meters count it twice. Check the direction
+and sign of power readings: EOS converts supported units but does not reverse their sign. A
+state-of-charge sensor without a unit must report a factor between 0 and 1; EOS converts `%`.
+
+The Home Assistant PV forecast provider can reuse the connection configured for the adapter when
+its own `base_url` and `token` are empty and EOS is not running as an add-on. In an add-on, the
+Supervisor connection remains the default. Configure both forecast access fields to use a separate
+Home Assistant instance; the credentials of the two connections are never combined.
+
+:::{admonition} Access to Home Assistant sensor data
+:class: warning
+The EOS REST API has no authentication. Anyone who can reach it can use the configured Home
+Assistant connection to search supported sensors and read their names, units, numeric states and
+update times. Restrict access to EOS and EOSdash to trusted clients, for example with network
+filtering or an authenticated reverse proxy.
+:::
+
 ### Configuration steps in EOS
 
 #### 1. Enable and configure the Home Assistant adapter
