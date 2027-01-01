@@ -15,7 +15,11 @@ from akkudoktoreos.adapter.homeassistant import (
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.config.configsecrets import SETTING_NAME
-from akkudoktoreos.core.emplan import EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.core.emplan import (
+    EnergyManagementInstruction,
+    EnergyManagementPlan,
+    FRBCInstruction,
+)
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.measurement.measurement import MeasurementChannelSettings
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -1337,7 +1341,7 @@ class TestHomeAssistantAdapterDispatch:
             "sensor.eos_battery1", "sensor.eos_appliance1"
         ]
         now = to_datetime(in_timezone="UTC")
-        instructions = [
+        instructions: list[EnergyManagementInstruction] = [
             FRBCInstruction(
                 id=f"{device}@start", actuator_id="a", execution_time=now.subtract(minutes=1),
                 operation_mode_id="IDLE", operation_mode_factor=0,
