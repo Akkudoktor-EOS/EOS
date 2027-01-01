@@ -698,6 +698,42 @@ class TestEOSdashInBrowser:
         assert [copy_value(number) for number in range(2)] == values
         assert dash.errors == []
 
+    def test_charts_show_once_after_back_and_forward(self, dash: DashPage) -> None:
+        """**Forward** to a page that htmx saved with its charts shows each chart once.
+
+        The browser keeps only the charts of the page that shows in its memory.
+
+        The search adds an entry to the history of the browser, and the click on **Profiles**
+        puts that page into the entry. The case needs about 2 seconds, because it loads the Config
+        page and draws the charts twice.
+        """
+        figures = dash.page.locator("#page-content .bk-Figure")
+        drawn = (
+            "() => { const roots = [...document.querySelectorAll('#page-content [data-root-id]')];"
+            " return roots.length > 0 && roots.every(root => root.querySelector('.bk-Figure')) }"
+        )
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.open_tab("/eosdash/profile") == 200
+        dash.page.wait_for_function(drawn)
+        charts = figures.count()
+        assert charts == dash.page.locator("#page-content [data-root-id]").count()
+
+        dash.go_back()
+        dash.page.evaluate(ARM_RESTORE)
+        dash.page.go_forward()
+        dash.page.wait_for_function(RESTORED)
+        assert dash.page.evaluate(CACHE_MISS) is False, "htmx no longer had the page"
+        dash.page.wait_for_function(drawn)
+        assert figures.count() == charts
+        assert dash.page.evaluate("() => Bokeh.documents.length") == charts
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
+        assert dash.errors == []
+
     def test_config_search_back_without_a_cached_page_shows_the_whole_page(
         self, dash: DashPage
     ) -> None:
@@ -781,6 +817,49 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_url(f"{dash.base_url}{address}", wait_until="networkidle")
         assert dash.page.locator("#page-content summary").count() == all_cards
         assert dash.page.locator(SEARCH_BOX).input_value() == ""
+        assert dash.errors == []
+
+    def test_prediction_shows_the_selected_day_after_back(self, dash: DashPage) -> None:
+        """The browser does not select **Tomorrow** again while the page shows today.
+
+        Loading two pages and going back takes about two seconds in Chrome.
+        """
+        address = f"{dash.base_url}/eosdash/prediction"
+        dash.page.goto(address, wait_until="networkidle")
+        tomorrow = dash.page.locator("input[name=prediction-day][value='1']")
+        tomorrow.check(force=True)
+        assert dash.page.locator("[data-forecast-day='1']").is_visible()
+        dash.page.goto(f"{dash.base_url}/eosdash/about", wait_until="networkidle")
+        dash.page.go_back(wait_until="networkidle")
+
+        assert dash.page.url == address
+        assert dash.page.locator("[data-forecast-day='0']").is_visible()
+        assert not tomorrow.is_checked()
+        assert dash.errors == []
+
+    def test_prediction_shows_the_selected_day_after_forward(self, dash: DashPage) -> None:
+        """**Back** to a search and **Forward** show the selected day, and each chart once.
+
+        The case needs about 3 seconds, because it loads the Config and the Prediction page twice.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/prediction']"))
+        charts = dash.page.locator("[data-forecast-day] .bk-Figure")
+        charts.first.wait_for(state="attached")
+        count = charts.count()
+        dash.page.locator("input[name=prediction-day][value='1']").check(force=True)
+        dash.go_back()
+        dash.page.evaluate(ARM_RESTORE)
+        dash.page.go_forward()
+        dash.page.wait_for_function(RESTORED)
+        dash.page.wait_for_load_state("networkidle")
+
+        selected = dash.page.locator("input[name=prediction-day]:checked").get_attribute("value")
+        assert dash.page.locator(f"[data-forecast-day='{selected}']").is_visible()
+        charts.first.wait_for(state="attached")
+        assert charts.count() == count
         assert dash.errors == []
 
     def test_back_from_the_cache_of_the_browser_loads_the_page_again(

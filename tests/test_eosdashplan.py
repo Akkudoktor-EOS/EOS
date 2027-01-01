@@ -1,21 +1,31 @@
 """Tests for the charts of the EOSdash plan page."""
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 import requests
+from bokeh.embed import file_html
 from bokeh.models import CustomJSTickFormatter, DatetimeTickFormatter, HBar, HoverTool
+from bokeh.resources import INLINE
 from fastapi.encoders import jsonable_encoder
 from fasthtml.common import to_xml
 
 from akkudoktoreos.config.config import SettingsEOS
-from akkudoktoreos.core.emplan import EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.core.emplan import (
+    EnergyManagementPlan,
+    FRBCInstruction,
+    PPBCStartInterruptionInstruction,
+)
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.server.dash import eosstatus, plan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser
 
 BERLIN = "Europe/Berlin"
 
@@ -123,6 +133,31 @@ class TestPlanChartCard:
             "change": pd.Timestamp("2026-10-25T03:00:00Z").timestamp() * 1000,
             "shift": -3_600_000,
         }
+
+    @pytest.mark.browser
+    def test_bar_labels_fit_after_resize(
+        self, chromium: "Browser", plots: list[Any], config: SettingsEOS
+    ) -> None:
+        """Chromium startup and Bokeh layout can take over a second."""
+        start = to_datetime("2026-10-20T01:00:00+02:00", in_timezone=BERLIN)
+        plan.PlanChartCard(
+            make_plan((start, "FORCED_CHARGE"), (start.add(hours=1), "IDLE")),
+            make_solution(start, {"grid_energy_wh": [1.0] * 8}),
+            config,
+            None,
+        )
+        page = chromium.new_page(viewport={"width": 1440, "height": 600})
+        try:
+            page.set_content(file_html(plots[0], INLINE))
+            labels = "Array.from(Bokeh.index)[0].model.renderers[0].data_source.data.text"
+            page.wait_for_function(
+                f"() => Array.from(Bokeh.index).length && {labels}[0] === 'forced_charge'"
+            )
+            page.set_viewport_size({"width": 400, "height": 600})
+            page.wait_for_function(f"() => {labels}[0] === ''")
+            assert page.evaluate(labels) == ["", "idle"]
+        finally:
+            page.close()
 
     def test_usual_day(self, plots: list[Any], config: SettingsEOS) -> None:
         start = to_datetime("2026-10-20T01:00:00+02:00", in_timezone=BERLIN)
@@ -237,21 +272,136 @@ class TestInstructionCard:
         assert "17:00:00" not in card
 
 
-def test_the_plan_page_does_not_print_its_request(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The page logs with the logger, not on standard output."""
+class TestPlan:
+    def test_schedule_before_charts(
+        self, plots: list[Any], config: SettingsEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        start = to_datetime("2099-01-01T08:00:00Z", in_timezone="UTC")
+        schedule = make_plan(
+            (start.add(hours=1), "IDLE"),
+            (to_datetime("2000-01-01", in_timezone="UTC"), "OFF"),
+            (start, "FORCED_CHARGE"),
+            (start.add(hours=2), "SELF_CONSUMPTION"),
+            (start.add(hours=3), "NON_EXPORT"),
+        )
+        schedule.instructions.append(
+            PPBCStartInterruptionInstruction(
+                id="washer@1",
+                execution_time=start.add(hours=2),
+                power_profile_id="wash",
+                sequence_container_id="cycle",
+                power_sequence_id="spin",
+            )
+        )
+        schedule.generated_at = start.subtract(hours=1)
+        plan.plan_settings().device_alias["battery1"] = "Home battery"
+        monkeypatch.setattr(
+            eosstatus,
+            "eos_health",
+            {"energy-management": {"last_run_datetime": schedule.generated_at}},
+        )
+        monkeypatch.setattr(eosstatus, "eos_plan", schedule)
+        monkeypatch.setattr(
+            eosstatus, "eos_solution", make_solution(start, {"grid_energy_wh": [1.0] * 3})
+        )
 
-    def unreachable(*args: Any, **kwargs: Any) -> None:
-        raise requests.exceptions.ConnectionError("EOS not reachable")
+        page = to_xml(plan.Plan("localhost", 8503))
+        summary = page.split("</ol>")[0]
+        assert "Next scheduled actions" in summary
+        assert "Plan generated at 01.01.2099 08:00" in summary
+        assert (
+            summary.index("09:00")
+            < summary.index("Home battery")
+            < summary.index("Forced charge")
+            < summary.index("10:00")
+        )
+        assert "Off" not in summary
+        assert summary.count("11:00") == 1 and "Self consumption" in summary
+        assert "Pause power sequence" in summary and "Hold" not in summary
+        assert TestPlanChartCard.bars(plots[0])
+        assert plots[0].x_range.start == plots[1].x_range.start
+        assert plots[0].x_range.end == plots[1].x_range.end
+        assert "Energy Management Plan (6)" in page
 
-    monkeypatch.setattr(eosstatus, "eos_config", None)
-    monkeypatch.setattr(plan.requests, "get", unreachable)
+        schedule.clear()
+        page = to_xml(plan.Plan("localhost", 8503))
+        assert "No upcoming actions scheduled." in page
+        assert "Can not create plan chart" not in page
 
-    page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
+    @pytest.mark.parametrize("missing_solution", [True, False])
+    def test_missing_plan(self, monkeypatch: pytest.MonkeyPatch, missing_solution: bool) -> None:
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(eosstatus, "eos_solution", None)
+        start = to_datetime("2026-01-01", in_timezone="UTC")
+        solution = make_solution(start, {"grid_energy_wh": [1.0] * 2})
+        missing = requests.Response()
+        missing.status_code = 404
+        responses: list[Mock | requests.Response] = [Mock(json=lambda: {})]
+        if not missing_solution:
+            responses.append(Mock(json=lambda: jsonable_encoder(solution)))
+        responses.append(missing)
+        monkeypatch.setattr(plan.requests, "get", Mock(side_effect=responses))
 
-    # An answer with an error status would not be shown by htmx.
-    assert "Can not retrieve configuration" in page
-    assert "EOS not reachable" in page
+        page = to_xml(plan.Plan("localhost", 8503))
+        assert "No plan available." in page
+        assert "automatic optimization" in page and "energy management run" in page
 
-    assert capsys.readouterr().out == ""
+    def test_the_plan_page_does_not_print_its_request(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The page logs with the logger, not on standard output."""
+
+        def unreachable(*args: Any, **kwargs: Any) -> None:
+            raise requests.exceptions.ConnectionError("EOS not reachable")
+
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(plan.requests, "get", unreachable)
+
+        page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
+
+        # An answer with an error status would not be shown by htmx.
+        assert "Can not retrieve configuration" in page
+        assert "EOS not reachable" in page
+
+        assert capsys.readouterr().out == ""
+
+
+class TestPlanSchedule:
+    def test_schedule_shows_changes_per_device(self, plots: list[Any], config: SettingsEOS) -> None:
+        start = to_datetime("2099-01-01T08:00:00Z", in_timezone="UTC")
+        schedule = make_plan(
+            (start.add(hours=2), "NON_EXPORT"),
+            (to_datetime("2000-01-01", in_timezone="UTC"), "NON_EXPORT"),
+            (start, "NON_EXPORT"),
+            (start.add(hours=1), "IDLE"),
+        )
+        for index, instruction in enumerate(schedule.instructions):
+            assert isinstance(instruction, FRBCInstruction)
+            instruction.peak_shaving_threshold_w = 1000 + index
+        for hour, factor in enumerate((0.5, 0.75, 1.0)):
+            schedule.instructions.append(
+                FRBCInstruction(
+                    id=f"car@{hour}",
+                    execution_time=start.add(hours=hour),
+                    actuator_id="car",
+                    operation_mode_id="GRID_SUPPORT_IMPORT",
+                    operation_mode_factor=factor,
+                )
+            )
+        plan.plan_settings().alias[plan.mode_key("IDLE")] = "Wait"
+        plan.plan_settings().device_alias.update(battery1="Storage", car="Storage")
+
+        summary = to_xml(plan.PlanSchedule(schedule, config))
+
+        # The timeline names two devices with the same alias in the same way.
+        assert summary.count(">Storage<") == 2 and summary.count(">Storage (car)<") == 3
+        assert summary.index("Wait") < summary.index("Hold, charge from PV only")
+        assert summary.index("Charge 50%") < summary.index("Charge 75%") < summary.index(">Charge<")
+
+    def test_schedule_tells_the_repeated_hour_apart(self, config: SettingsEOS) -> None:
+        start = to_datetime("2099-10-25T02:00:00+02:00", in_timezone=BERLIN)
+        schedule = make_plan((start, "FORCED_CHARGE"), (start.add(hours=1), "IDLE"))
+
+        summary = to_xml(plan.PlanSchedule(schedule, config))
+
+        assert "25.10. 02:00 +02:00" in summary and "25.10. 02:00 +01:00" in summary

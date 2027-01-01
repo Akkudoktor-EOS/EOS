@@ -46,6 +46,7 @@ from akkudoktoreos.server.dash.admin import Admin
 from akkudoktoreos.server.dash.bokeh import (
     BOKEHJS_FILENAME,
     BOKEHJS_FILEPATH,
+    RELEASE_CHARTS_JS,
     BokehJS,
 )
 from akkudoktoreos.server.dash.components import Page
@@ -243,6 +244,7 @@ if not favicon_filepath.exists():
 # Get frankenui and tailwind headers via CDN using Theme.green.headers()
 hdrs = (
     BokehJS(),
+    Script(RELEASE_CHARTS_JS),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
