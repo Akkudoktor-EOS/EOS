@@ -697,8 +697,9 @@ def config_entry_change(
         if not (tag := response.headers.get("ETag")):
             raise ValueError("EOS can not change it safely, update EOS.")
         current_group = response.json()
-        if current_group is not None and not isinstance(current_group, (list, dict)):
-            raise ValueError("The configuration group is not a list or mapping.")
+        group_type = list if hint is not None and hint.form == "items" else dict
+        if current_group is not None and not isinstance(current_group, group_type):
+            raise ValueError("The configuration group has an unexpected type.")
         group = changed_group(
             current_group,
             hint is not None and hint.form == "items",
@@ -724,7 +725,7 @@ def config_entry_change(
             try:
                 config = response.json()
                 if not isinstance(config, dict) or not isinstance(
-                    get_nested_value(config, key.split(".")), (list, dict)
+                    get_nested_value(config, key.split(".")), type(group)
                 ):
                     raise ValueError("Invalid configuration response")
             except ValueError:

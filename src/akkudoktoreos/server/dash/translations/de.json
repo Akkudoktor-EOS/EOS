@@ -1207,6 +1207,7 @@
   "PV plane saved.": "PV-Fläche gespeichert.",
   "The save result is unknown. Reload and check the current planes before trying again.": "Das Ergebnis des Speicherns ist unbekannt. Lade die Seite neu und prüfe die vorhandenen Flächen, bevor du es erneut versuchst.",
   "Unsaved PV plane": "PV-Fläche aus dem Formular",
+  "Unconfirmed PV plane": "PV-Fläche mit unbestätigter Speicherung",
   "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again.": "Die Konfiguration konnte nicht gelesen werden. Das Speichern könnte erfolgreich gewesen sein. Prüfe nach Wiederherstellung der Verbindung die vorhandenen Flächen, bevor du erneut speicherst.",
   "PV plane": "PV-Fläche",
   "Must be at most {limit}.": "Darf höchstens {limit} sein.",

@@ -895,6 +895,17 @@ class TestPVPlanesEditor:
         assert "Recover unsaved plane as new" in html
         assert "PV plane saved." not in html
 
+    def test_uncertain_edit_does_not_offer_to_save_as_new(self) -> None:
+        original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")
+        saved = {**original, "peakpower": 4.0}
+        data = _plane_form_data(saved)
+        data.update(plane_index="0", shown=json.dumps(original), unconfirmed="true")
+        html = to_xml(pvplanes.PVPlanesEditor([saved], "EOS did not answer", data))
+        assert "Unconfirmed PV plane" in html
+        assert "Recover unsaved plane as new" not in html
+        assert "You can save your entries as a new plane" not in html
+        assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
+
     @pytest.mark.parametrize(
         ("appeared", "unconfirmed"),
         [(False, "[{plane}, 1]"), (True, "[{plane}, 1]"), (True, "[{plane}]"), (True, "[1, 0]")],
@@ -1027,6 +1038,36 @@ class TestSubmittedPlane:
 class TestWizardPVOutage:
     """PV form recovery when EOS cannot be reached."""
 
+    @pytest.mark.parametrize(
+        ("change", "empty"),
+        [
+            ({"action": "add_entry", "key": "pvforecast.planes", "entry": "{}"}, []),
+            (
+                {
+                    "action": "add_entry",
+                    "key": "devices.batteries",
+                    "entry_key": "a",
+                    "entry": "{}",
+                },
+                {},
+            ),
+        ],
+    )
+    def test_null_group_is_returned_as_the_right_empty_container(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, str], empty: Any
+    ) -> None:
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"null"
+        response.headers["ETag"] = '"before"'
+        monkeypatch.setattr(requests, "get", lambda *args, **kwargs: response)
+
+        def fail(*args: Any, **kwargs: Any) -> None:
+            raise requests.exceptions.ReadTimeout("timed out")
+
+        monkeypatch.setattr(requests, "put", fail)
+        assert configuration.config_entry_change("localhost", 8503, change) == empty
+
     @pytest.mark.parametrize("error", ["EOS unavailable", None])
     def test_only_a_failed_save_keeps_the_form_when_eos_cannot_be_read(
         self, monkeypatch: pytest.MonkeyPatch, error: str | None
@@ -1045,7 +1086,6 @@ class TestWizardPVOutage:
         for text in ("Unsaved unique roof", "EOS unavailable", "check the current planes"):
             assert (text in html) == (error is not None)
         assert ("PV plane saved." in html) == (error is None)
-
 
     @pytest.mark.parametrize(
         ("index", "stored", "name", "expected"),
@@ -1113,7 +1153,7 @@ class TestWizardPVOutage:
         assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
 
     @pytest.mark.parametrize(
-        "reply", ["invalid_json", "empty_object", "null", "partial", "server_error"]
+        "reply", ["invalid_json", "empty_object", "null", "partial", "wrong_type", "server_error"]
     )
     def test_unreliable_response_is_treated_as_an_uncertain_save(
         self, monkeypatch: pytest.MonkeyPatch, reply: str
@@ -1129,6 +1169,8 @@ class TestWizardPVOutage:
             put.json.side_effect = ValueError("invalid JSON")
         elif reply == "partial":
             put.json.return_value = {"pvforecast": {}}
+        elif reply == "wrong_type":
+            put.json.return_value = {"pvforecast": {"planes": {}}}
         else:
             put.json.return_value = {} if reply == "empty_object" else None
         monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
@@ -1139,6 +1181,21 @@ class TestWizardPVOutage:
         assert not saved
         assert data["unconfirmed"] == "true"
         assert "may have succeeded" in to_xml(message)
+
+    def test_wrong_group_type_is_rejected_before_writing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        get = Mock(status_code=200, headers={"ETag": '"before"'}, json=lambda: {})
+        put = Mock()
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
+        monkeypatch.setattr(configuration.requests, "put", put)
+        data: dict[str, Any] = dict(
+            _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        )
+        data.update(plane_index="new", shown="{}")
+        _, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        put.assert_not_called()
 
 
 class TestDeletePlane:

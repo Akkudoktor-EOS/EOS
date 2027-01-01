@@ -491,7 +491,9 @@ def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
             )
         ),
         _plane_form({}, index, data, status),
-        header=H3(tr("Unsaved PV plane")),
+        header=H3(
+            tr("Unconfirmed PV plane") if data.get("unconfirmed") else tr("Unsaved PV plane")
+        ),
         cls="space-y-4",
     )
 
@@ -559,10 +561,14 @@ def PVPlanesEditor(
                 cls="border rounded p-4",
             )
         )
+    if recover and submitted and submitted.get("unconfirmed"):
+        draft_title = tr("Unconfirmed PV plane")
+    else:
+        draft_title = tr("Recover unsaved plane as new") if recover else tr("Add PV plane")
     cards.append(
         Details(
             Summary(
-                tr("Recover unsaved plane as new") if recover else tr("Add PV plane"),
+                draft_title,
                 cls="cursor-pointer font-medium",
             ),
             P(
@@ -570,7 +576,7 @@ def PVPlanesEditor(
                     "The saved plane was changed or removed. You can save your entries as a new plane or reload and edit the current plane."
                 )
             )
-            if recover
+            if recover and submitted and not submitted.get("unconfirmed")
             else None,
             _plane_form({}, "new", submitted, status)
             if submitted and (recover or submitted.get("plane_index") == "new")

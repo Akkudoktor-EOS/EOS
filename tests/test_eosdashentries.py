@@ -666,26 +666,6 @@ class TestNoAnswer:
         assert "Can not read the configuration" in page
 
     @pytest.mark.parametrize(
-        ("change", "empty"),
-        [
-            ({"action": "add_entry", "key": "pvforecast.planes", "entry": "{}"}, []),
-            (
-                {"action": "add_entry", "key": "devices.batteries", "entry_key": "a", "entry": "{}"},
-                {},
-            ),
-        ],
-    )
-    def test_null_group_is_returned_as_the_right_empty_container(
-        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, str], empty: Any
-    ) -> None:
-        response = requests.Response()
-        response.status_code = 200
-        response._content = b"null"
-        response.headers["ETag"] = '"before"'
-        monkeypatch.setattr(requests, "get", lambda *args, **kwargs: response)
-        assert configuration.config_entry_change("localhost", 8503, change) == empty
-
-    @pytest.mark.parametrize(
         "change",
         [
             {"action": "update", "key": "general.latitude", "value": "50.0"},
