@@ -321,6 +321,15 @@ class TestEOSdashInBrowser:
             form.wait_for(state="visible")
             assert form.locator('input[name="plane_index"]').input_value() == "0"
             assert form.locator('input[name="name"]').input_value() == "Draft"
+            page.get_by_text("Add PV plane", exact=True).click()
+            page.locator("#pv-plane-new-name").fill("Another plane")
+            page.locator("#pv-plane-new-peakpower").fill("0.2")
+            page.locator(
+                'form:has(input[name="plane_index"][value="new"]) button[type="submit"]'
+            ).click()
+            page.get_by_text(
+                "Finish or discard the current PV draft before saving another plane."
+            ).wait_for()
             form.get_by_role("button", name="Check the current planes").click()
             page.wait_for_selector(
                 'form[data-pv-draft-form="true"]:not(:has(input[name="unconfirmed"]))'

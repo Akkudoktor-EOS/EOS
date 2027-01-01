@@ -83,6 +83,15 @@ PV_DRAFT_SCRIPT = r"""
         const element = event.detail.elt;
         const form = element && element.closest('form[data-pv-plane-form]');
         if (!form) return;
+        const draft = wizard().querySelector('form[data-pv-draft-form="true"]');
+        let stored = false;
+        try { stored = Boolean(sessionStorage.getItem(key())); } catch (error) { warn(); }
+        if ((draft && draft !== form) || (stored && !form.querySelector('[name="browser_draft"]'))) {
+            event.preventDefault();
+            const warning = document.querySelector('[data-pv-existing-draft-warning]');
+            if (warning) warning.hidden = false;
+            return;
+        }
         store(form);
     });
     document.addEventListener('htmx:beforeRequest', event => {
@@ -660,6 +669,11 @@ def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
             data_pv_storage_warning="true",
         ),
         P(
+            tr("Finish or discard the current PV draft before saving another plane."),
+            hidden=True,
+            data_pv_existing_draft_warning="true",
+        ),
+        P(
             tr(
                 "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again."
             )
@@ -765,6 +779,11 @@ def PVPlanesEditor(
             tr("Draft storage is unavailable in this browser; copy your entries before reloading."),
             hidden=True,
             data_pv_storage_warning="true",
+        ),
+        P(
+            tr("Finish or discard the current PV draft before saving another plane."),
+            hidden=True,
+            data_pv_existing_draft_warning="true",
         ),
         P(tr("Add one plane for each group of modules with the same orientation and tilt.")),
         None if submitted else status,
