@@ -8,6 +8,7 @@ from pydantic import Field
 
 from akkudoktoreos.config.homeassistantaccess import (
     HomeAssistantAccessSettings,
+    forecast_homeassistant_access,
     homeassistant_api,
 )
 from akkudoktoreos.prediction.pvforecastabc import PVForecastProvider
@@ -70,7 +71,10 @@ class PVForecastHomeAssistant(PVForecastProvider):
 
     def _request_entity_state(self) -> dict[str, Any]:
         settings = self.config.pvforecast.homeassistant
-        base_url, headers = homeassistant_api(settings, "pvforecast.homeassistant")
+        access, access_name = forecast_homeassistant_access(
+            settings, self.config.adapter.homeassistant
+        )
+        base_url, headers = homeassistant_api(access, access_name)
         url = f"{base_url}/states/{settings.entity_id}"
         try:
             response = requests.get(url, headers=headers, timeout=30)

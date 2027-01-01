@@ -279,6 +279,17 @@ class TestChecks:
         set_value(config, "pvforecast.homeassistant.token", None)
         assert check_pv(config, addon=False) == ["pvforecast.homeassistant.token is not set."]
 
+    def test_pv_homeassistant_uses_adapter_access_when_forecast_access_is_empty(self, config):
+        set_value(config, "pvforecast.provider", "PVForecastHomeAssistant")
+        set_value(config, "pvforecast.homeassistant.entity_id", "sensor.pv")
+        set_value(config, "pvforecast.homeassistant.base_url", None)
+        set_value(config, "pvforecast.homeassistant.token", None)
+        set_value(config, "adapter.homeassistant.base_url", "http://homeassistant.local:8123")
+        set_value(config, "adapter.homeassistant.token", None)
+        assert check_pv(config, addon=False) == ["adapter.homeassistant.token is not set."]
+        set_value(config, "adapter.homeassistant.token", "secret")
+        assert check_pv(config, addon=False) == []
+
     def test_weather(self, config):
         set_value(config, "weather.provider", None)
         assert len(check_weather(config)) == 1

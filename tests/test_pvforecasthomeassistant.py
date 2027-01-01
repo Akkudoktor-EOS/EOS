@@ -58,6 +58,41 @@ def mock_response(json_data, status_code=200):
     return mock
 
 
+class TestHomeAssistantForecastAccess:
+    def test_reuses_adapter_access_when_forecast_access_is_empty(self, pvforecast_instance):
+        forecast = pvforecast_instance.config.pvforecast.homeassistant
+        forecast.base_url = None
+        forecast.token = None
+        shared = pvforecast_instance.config.adapter.homeassistant
+        shared.base_url = "http://shared-ha:8123"
+        shared.token = "shared-token"
+        with patch("requests.get", return_value=mock_response(REAL_HA_RESPONSE)) as get:
+            pvforecast_instance._request_entity_state()
+        assert get.call_args.args[0] == "http://shared-ha:8123/api/states/sensor.pv1_power_now"
+        assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer shared-token"
+
+    def test_forecast_access_overrides_adapter_access(self, pvforecast_instance):
+        shared = pvforecast_instance.config.adapter.homeassistant
+        shared.base_url = "http://shared-ha:8123"
+        shared.token = "shared-token"
+        with patch("requests.get", return_value=mock_response(REAL_HA_RESPONSE)) as get:
+            pvforecast_instance._request_entity_state()
+        assert (
+            get.call_args.args[0]
+            == "http://homeassistant.local:8123/api/states/sensor.pv1_power_now"
+        )
+        assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer dummy-token"
+
+    def test_incomplete_forecast_access_does_not_mix_credentials(self, pvforecast_instance):
+        forecast = pvforecast_instance.config.pvforecast.homeassistant
+        forecast.token = None
+        shared = pvforecast_instance.config.adapter.homeassistant
+        shared.base_url = "http://shared-ha:8123"
+        shared.token = "shared-token"
+        with pytest.raises(RuntimeError, match="pvforecast.homeassistant.token"):
+            pvforecast_instance._request_entity_state()
+
+
 @pytest.mark.asyncio
 async def test_update_data_updates_ac_power(pvforecast_instance):
     with (

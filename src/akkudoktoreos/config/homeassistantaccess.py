@@ -42,6 +42,15 @@ class HomeAssistantAccessSettings(SettingsBaseModel):
     )
 
 
+def forecast_homeassistant_access(
+    forecast: HomeAssistantAccessSettings, adapter: HomeAssistantAccessSettings
+) -> tuple[HomeAssistantAccessSettings, str]:
+    """Use the shared connection unless the forecast has its own access configured."""
+    if not forecast.base_url and not forecast.token and adapter.base_url:
+        return adapter, "adapter.homeassistant"
+    return forecast, "pvforecast.homeassistant"
+
+
 def homeassistant_api(
     settings: HomeAssistantAccessSettings, settings_name: str
 ) -> tuple[str, dict[str, str]]:

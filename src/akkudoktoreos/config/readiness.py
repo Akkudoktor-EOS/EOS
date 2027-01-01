@@ -210,6 +210,13 @@ def _homeassistant_access(config: ConfigDict, name: str, addon: bool) -> list[st
     """
     base_url = config_value(config, f"{name}.base_url")
     token = config_value(config, f"{name}.token")
+    if (
+        name == "pvforecast.homeassistant"
+        and _is_empty(base_url)
+        and _is_empty(token)
+        and not _is_empty(config_value(config, "adapter.homeassistant.base_url"))
+    ):
+        return _homeassistant_access(config, "adapter.homeassistant", addon)
     if addon:
         if _is_empty(base_url) and _is_empty(token):
             return []
