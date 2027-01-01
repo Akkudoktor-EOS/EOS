@@ -78,8 +78,7 @@ def plan_status(
         ends.extend(
             item.execution_time
             for item in plan.instructions
-            if item.resource_id == instruction.resource_id
-            and _before(now, item.execution_time)
+            if item.resource_id == instruction.resource_id and _before(now, item.execution_time)
         )
         end = ends[0]
         for candidate in ends[1:]:
