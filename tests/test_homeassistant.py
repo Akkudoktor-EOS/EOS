@@ -1267,13 +1267,17 @@ class TestHomeAssistantAdapterDispatch:
         response = Mock(status_code=200)
         response.json.return_value = {"state": "existing", "attributes": {"friendly_name": "Other"}}
         if not foreign:
-            response.raise_for_status.side_effect = RuntimeError("unavailable")
+            response.raise_for_status.side_effect = RuntimeError("401 Unauthorized")
         with (
             patch.object(HomeAssistantAdapter, "_api_base_and_headers", return_value=("http://ha/api", {})),
             patch.object(homeassistant_module.requests, "get", return_value=response),
             patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})),
+            patch.object(homeassistant_module.logger, "error") as log_error,
         ):
             await ad.update_data()
+        reason = "belongs to another entity" if foreign else "401 Unauthorized"
+        message, *args = log_error.call_args.args
+        assert reason in message.format(*args)
         assert all(
             call_.args[0] not in {"sensor.eos_plan_status", "sensor.akkudoktor_eos_plan_status"}
             for call_ in set_state.call_args_list

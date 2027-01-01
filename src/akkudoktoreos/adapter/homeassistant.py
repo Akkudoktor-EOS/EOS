@@ -1065,4 +1065,4 @@ class HomeAssistantAdapter(AdapterProvider):
             except HomeAssistantUnreachable:
                 raise
             except Exception as e:
-                logger.error("Cannot publish Home Assistant plan status: {}", type(e).__name__)
+                logger.error("Cannot publish Home Assistant plan status: {}", e)
