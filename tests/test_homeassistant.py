@@ -1203,6 +1203,20 @@ class TestHomeAssistantApiAccess:
         assert HomeAssistantAdapter.get_entity_state_and_unit(adapter, "sensor.p") == ("1.2", "kW")
         get.assert_called_once()
 
+    def test_the_list_of_input_entities_has_no_output_of_eos(self, monkeypatch) -> None:
+        response = Mock(ok=True)
+        response.json.return_value = [
+            {"entity_id": entity_id}
+            for entity_id in (
+                "sensor.pv",
+                "sensor.eos_battery1",
+                "sensor.akkudoktor_eos_plan_status",
+            )
+        ]
+        monkeypatch.setattr(homeassistant_module.requests, "get", Mock(return_value=response))
+        adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
+        assert HomeAssistantAdapter.get_homeassistant_entity_ids(adapter) == ["sensor.pv"]
+
     def test_set_entity_state_posts_to_base_url(self, monkeypatch) -> None:
         monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
         post = Mock(return_value=Mock(status_code=200))

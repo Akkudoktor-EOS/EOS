@@ -444,6 +444,7 @@ class HomeAssistantAdapter(AdapterProvider):
                 entity["entity_id"]
                 for entity in data
                 if not entity["entity_id"].startswith(HOMEASSISTANT_ENTITY_ID_PREFIX)
+                and entity["entity_id"] != PLAN_STATUS_ENTITY_ID
             ]
             debug_msg = f"homeassistant_entity_ids: {entity_ids}"
             logger.debug(debug_msg)
