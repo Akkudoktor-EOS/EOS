@@ -29,7 +29,14 @@ from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.dash import components
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, ConsoleMessage, Page, Request, Route
+    from playwright.sync_api import (
+        APIResponse,
+        Browser,
+        ConsoleMessage,
+        Page,
+        Request,
+        Route,
+    )
 
 pytestmark = pytest.mark.browser
 
@@ -1120,10 +1127,20 @@ class TestEOSdashInBrowser:
         assert_first_search(address)
         assert dash.errors == []
 
-    def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
-        """A form takes no second value while the first is on its way, and its answer shows (#2062).
+        # Back fails to load, so the tab clicked before still shows
+        address = search_twice()
+        dash.drop_cached_page(address)
+        held = hold("**/eosdash/about?*", lambda: page.click(about))
+        page.route(searches, lambda route: route.fulfill(status=502))
+        with page.expect_response(searches):
+            page.evaluate("() => history.back()")
+        release("**/eosdash/about?*", held)
+        assert_about()
 
-        The case needs about 2 seconds. It loads the Config page twice.
+    def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
+        """The page is locked while a value is on its way, and the page shows the new value (#2062).
+
+        The case needs about 4 seconds. It loads the Config and the Setup page several times.
         """
         page = dash.page
         box = page.locator("#general-longitude-update-form input[type='text']")
@@ -1141,14 +1158,14 @@ class TestEOSdashInBrowser:
             box.fill(value)
             with page.expect_request(lambda request: request.method == "PUT"):
                 box.press("Enter")
-            assert box.is_disabled()
+            assert page.locator("#page-content[inert]").count() == 1
 
         def assert_shown(value: str) -> None:
             page.wait_for_function(
                 """value => {
                     const field = document.querySelector(
                         "#general-longitude-update-form input[type='text']");
-                    return field && !field.disabled && field.value === value;
+                    return field && !field.closest('[inert]') && field.value === value;
                 }""",
                 arg=value,
             )
@@ -1175,6 +1192,34 @@ class TestEOSdashInBrowser:
         dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
         puts.pop().continue_()
         assert_shown("12.22")
+
+        # The Config page was built before EOS had the change, and answers after it
+        change("13.33")
+        loads: list[tuple[Route, APIResponse]] = []
+        tab = "**/eosdash/configuration?*"
+        page.route(tab, lambda route: loads.append((route, route.fetch())), times=1)
+        with page.expect_request(tab):
+            page.click("button[hx-get='/eosdash/configuration']")
+        dash.swap(lambda: puts.pop().continue_())
+        assert_shown("13.33")
+        route, response = loads.pop()
+        dash.swap(lambda: route.fulfill(response=response))
+        assert_shown("13.33")
+
+        # A change on the setup page does not bring back the step before
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.swap(lambda: page.click("#wizard-step-location"))
+        steps: list[Route] = []
+        page.route("**/eosdash/wizard?*", steps.append, times=1)
+        with page.expect_request("**/eosdash/wizard?*"):
+            page.click("#wizard-next")
+        change("14.44")
+        dash.swap(lambda: steps.pop().continue_())
+        assert page.locator("#page-content[inert]").count() == 0
+        with page.expect_response("**/eosdash/configuration"):
+            puts.pop().continue_()
+        page.wait_for_timeout(300)
+        assert "Step 3 of" in dash.page_content()
         assert dash.errors == []
 
     def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:
@@ -1289,6 +1334,8 @@ class TestEOSdashInBrowser:
         assert response_info.value.ok
         assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
         assert dash.page.locator("#page-content summary").count() == cards
+        focused = dash.page.locator(value_input)
+        assert focused.evaluate("field => field === document.activeElement")
         assert dash.errors == []
 
     def test_menu_tabs_send_no_search(self, dash: DashPage) -> None:

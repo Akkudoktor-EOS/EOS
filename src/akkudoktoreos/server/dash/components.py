@@ -1418,16 +1418,19 @@ MARK_OPEN_TAB_JS = """
 #   later shows already. So an older answer still shows if the newer page fails to load.
 # - The answer of a control shows only on the page that the control is from. A change is never
 #   aborted, as EOSdash may not have it yet.
-# - A control is disabled while its change is on the way. htmx would queue a second change, and drop
-#   it with the element when a page is swapped in.
+# - The page content is locked while its change or a page of the history is on the way, as the answer
+#   replaces it. Otherwise htmx would drop a second change, and the user would lose what they type.
+# - The Config page loads its cards again if EOS may not have had a change when it built them.
 ORDER_ANSWERS_JS = """
 (function () {
     const CONTENT = ["page-content", "config-sections"];
-    const orders = new WeakMap();  // event of the user -> its place in the order of the events
+    const orders = new WeakMap();  // event of the user -> its place in the order of all events
     const sent = new WeakMap();    // request -> what was known when it was sent
+    const locks = new Set();       // requests that lock the page content
     let count = 0;
     let shown = 0;         // place of the newest page that shows, or that the address names
     let page = 0;          // changes when another page shows
+    let changed = 0;       // place of the last answer to a change
     let restoring = null;  // request of htmx for a page of the history
 
     function orderOf(event) {
@@ -1435,65 +1438,100 @@ ORDER_ANSWERS_JS = """
         if (!orders.has(event)) orders.set(event, ++count);
         return orders.get(event);
     }
-    function stopRestoring() {
-        if (restoring) restoring.abort();
-        restoring = null;
+    function describe(elt, verb, event) {
+        // Requests of refreshCards() keep the place of the page that they refresh
+        const isRefresh = elt.id === "config-sections";
+        return {
+            order: isRefresh ? shown : orderOf(event),
+            sentAt: ++count,
+            page: page,
+            isChange: verb !== "get",
+            isTab: !!elt.closest("#dashboard-menu"),
+            isRefresh: isRefresh,
+            setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
+        };
     }
     function isOld(request) {
         return request.order < shown || (!request.isTab && request.page !== page);
     }
-    function describe(elt, verb, event) {
-        return {
-            order: orderOf(event),
-            page: page,
-            isChange: verb !== "get",
-            isTab: !!elt.closest("#dashboard-menu"),
-            // htmx sends the requests of this script from the body
-            isRefresh: elt === document.body,
-            setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
-        };
+
+    function showLock() {
+        const content = document.getElementById("page-content");
+        if (content) content.toggleAttribute("inert", locks.size > 0);
     }
-    // While a change is on its way. htmx leaves the marked attribute out of the pages it saves.
-    function lock(elt, xhr) {
-        const focused = document.activeElement;
-        const locked = [elt, ...(elt.elements || [])].filter((item) => !item.disabled);
-        for (const item of locked) {
-            item.setAttribute("disabled", "");
-            item.setAttribute("data-disabled-by-htmx", "");
-        }
+    function lock(xhr) {
+        locks.add(xhr);
+        showLock();
         xhr.addEventListener("loadend", () => {
-            for (const item of locked) {
-                item.removeAttribute("disabled");
-                item.removeAttribute("data-disabled-by-htmx");
-            }
-            // A disabled element loses the focus
-            if (!locked.includes(focused) || document.activeElement !== document.body) return;
-            const again = focused.isConnected ? focused : document.getElementById(focused.id);
+            locks.delete(xhr);
+            showLock();
+        });
+    }
+    function showOtherPage() {
+        page++;
+        for (const xhr of locks) if (xhr !== restoring) locks.delete(xhr);
+        showLock();
+    }
+    // Locked content loses the focus. The ids of the fields are unique only in their form.
+    function keepFocus(xhr, field) {
+        const form = field && field.id && field.parentElement.closest("[id]");
+        if (!form || !form.closest("#page-content")) return;
+        const before = page;
+        xhr.addEventListener("loadend", () => {
+            if (page !== before || document.activeElement !== document.body) return;
+            const newForm = document.getElementById(form.id);
+            const again = newForm && newForm.querySelector("#" + CSS.escape(field.id));
             if (again) again.focus({ preventScroll: true });
         });
     }
+
+    function stopRestoring() {
+        const xhr = restoring;
+        restoring = null;
+        if (xhr) xhr.abort();
+    }
+    function onConfigPage() {
+        return location.pathname.endsWith("/eosdash/configuration");
+    }
+    function loadCards(source, path) {
+        htmx.ajax("GET", path, {
+            source: source, target: "#config-sections", select: "#config-sections",
+            swap: "outerHTML" });
+    }
+    function refreshCards() {
+        const cards = document.getElementById("config-sections");
+        if (cards && onConfigPage()) loadCards(cards, location.href);
+    }
+    // A change can answer before a search that the user typed before it. Its answer has the text.
+    function finishSearch() {
+        const box = document.getElementById("config-search");
+        const search = new URLSearchParams(location.search).get("search") || "";
+        if (box && onConfigPage() && box.value !== search) {
+            loadCards(box, box.getAttribute("hx-get"));
+        }
+    }
+
     function beforeSwap(event) {
         const detail = event.detail;
         const request = detail.xhr && sent.get(detail.xhr);
         if (!request || !detail.shouldSwap) return;
+        // The event comes again on each parent
+        sent.delete(detail.xhr);
         if (isOld(request)) {
             detail.shouldSwap = false;
-            // The Config page may have loaded before EOS had the change
-            if (request.isChange && document.getElementById("config-sections")
-                    && location.pathname.endsWith("/eosdash/configuration")) {
-                htmx.ajax("GET", location.href, {
-                    target: "#config-sections", select: "#config-sections", swap: "outerHTML" });
-            }
+            if (request.isChange) setTimeout(refreshCards);
             return;
         }
         // The history can have replaced the content area since the click
         if (!detail.target.isConnected) {
             detail.target = document.getElementById(detail.target.id) || detail.target;
         }
+        if (request.sentAt < changed) setTimeout(refreshCards);
+        if (request.isChange) setTimeout(finishSearch);
         if (request.isChange || request.isRefresh) return;
         shown = request.order;
-        if (request.isTab) page++;
         if (request.setsAddress) stopRestoring();
+        if (detail.target.id === "page-content") showOtherPage();
     }
 
     // The search waits after a key. A click in that time is newer.
@@ -1513,22 +1551,47 @@ ORDER_ANSWERS_JS = """
         sent.set(xhr, request);
         // On the target, as the event does not reach the document if the target is gone
         target.addEventListener("htmx:beforeSwap", beforeSwap);
-        if (request.isChange) lock(elt, xhr);
+        if (!request.isChange) return;
+        const focused = document.activeElement;
+        lock(xhr);
+        keepFocus(xhr, focused);
+        xhr.addEventListener("loadend", () => {
+            changed = ++count;
+            // The pages that htmx saved for Back can show the value before the change
+            try {
+                sessionStorage.removeItem("htmx-history-cache");
+            } catch (error) {
+                // The browser refuses the storage. Then htmx saves no page.
+            }
+        });
     });
     // The browser changes the address before htmx has the page
     document.addEventListener("htmx:historyCacheMiss", (event) => {
+        const xhr = event.detail.xhr;
+        const before = shown;
+        const place = ++count;
         stopRestoring();
-        restoring = event.detail.xhr;
-        shown = ++count;
+        restoring = xhr;
+        shown = place;
+        lock(xhr);
+        xhr.addEventListener("load", () => {
+            if (xhr.status < 400 && place < changed) setTimeout(refreshCards);
+        });
+        xhr.addEventListener("loadend", () => {
+            // It failed, as htmx:historyRestore did not come
+            if (restoring !== xhr) return;
+            restoring = null;
+            if (shown === place) shown = before;
+        });
     });
     document.addEventListener("htmx:historyRestore", (event) => {
-        page++;
         if (event.detail.cacheMiss) {
             restoring = null;
-            return;
+        } else {
+            stopRestoring();
+            shown = ++count;
         }
-        stopRestoring();
-        shown = ++count;
+        showOtherPage();
     });
 })();
 """
@@ -1623,7 +1686,15 @@ def DashboardContent(content: Any) -> Card:
         Card: A styled `Card` element containing the content.
     """
     return Card(
-        ScrollArea(Container(content, id="page-content"), cls="h-[75vh] w-full rounded-md"),
+        ScrollArea(
+            # ORDER_ANSWERS_JS locks the content with `inert`. Only a longer wait shows.
+            Container(
+                content,
+                id="page-content",
+                cls="inert:opacity-60 inert:transition-opacity inert:delay-300",
+            ),
+            cls="h-[75vh] w-full rounded-md",
+        ),
     )
 
 
