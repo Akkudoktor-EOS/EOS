@@ -1216,6 +1216,7 @@
   "Unconfirmed PV plane": "PV-Fläche mit unbestätigter Speicherung",
   "The previous save may have succeeded. Check the current planes before saving again.": "Der vorherige Speichervorgang könnte erfolgreich gewesen sein. Prüfe die vorhandenen Flächen vor dem erneuten Speichern.",
   "Draft storage is unavailable in this browser; copy your entries before reloading.": "In diesem Browser kann der Entwurf nicht gespeichert werden. Kopiere deine Eingaben, bevor du die Seite neu lädst.",
+  "EOSdash did not answer. Your PV draft is kept in this browser tab. Try again.": "EOSdash hat nicht geantwortet. Dein PV-Entwurf bleibt in diesem Browser-Tab erhalten. Versuche es erneut.",
   "Finish or discard the current PV draft before saving another plane.": "Schließe den aktuellen PV-Entwurf ab oder verwirf ihn, bevor du eine andere Fläche speicherst.",
   "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again.": "Die Konfiguration konnte nicht gelesen werden. Das Speichern könnte erfolgreich gewesen sein. Prüfe nach Wiederherstellung der Verbindung die vorhandenen Flächen, bevor du erneut speicherst.",
   "PV plane": "PV-Fläche",

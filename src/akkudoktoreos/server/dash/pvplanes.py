@@ -30,17 +30,33 @@ from akkudoktoreos.server.dash.configuration import (
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.translation import translate as tr
 
+PV_EDITOR_ID = "pv-plane-editor"
+
+# The browser keeps the draft of a save that is not confirmed. The restored draft replaces only the
+# editor, so the results of other actions on the page stay.
 PV_DRAFT_SCRIPT = r"""
 (() => {
     if (window.eosPvDraftInstalled) return;
     window.eosPvDraftInstalled = true;
-    let restoring = false, saving = null, unavailable = false;
+    // The form of the last save stays on the page if EOSdash does not answer
+    let restoring = false, saving = null, sent = null, unavailable = false;
     function wizard() { return document.getElementById('wizard'); }
+    function editor() { return document.getElementById('pv-plane-editor'); }
+    function draftForm() { return document.querySelector('#wizard form[data-pv-draft-form="true"]'); }
     function key() { return 'eos-pv-draft:' + new URL(wizard().dataset.pvRestoreUrl, location.href).pathname; }
+    function show(name) {
+        const message = document.querySelector(`[data-pv-${name}-warning]`);
+        if (message) message.hidden = false;
+        return message;
+    }
     function warn() {
         unavailable = true;
-        const message = document.querySelector('[data-pv-storage-warning]');
-        if (message) message.hidden = false;
+        show('storage');
+    }
+    function tell(name) {
+        // The button can be far below the message
+        const message = show(name);
+        if (message) message.scrollIntoView({block: 'center'});
     }
     function store(form) {
         try {
@@ -50,49 +66,62 @@ PV_DRAFT_SCRIPT = r"""
             sessionStorage.setItem(key(), JSON.stringify(values));
         } catch (error) { warn(); }
     }
+    function stored() {
+        try {
+            const raw = sessionStorage.getItem(key());
+            let values = null;
+            try { values = JSON.parse(raw); } catch (error) { /* Not a draft */ }
+            if (values && typeof values === 'object') return values;
+            if (raw !== null) sessionStorage.removeItem(key());
+        } catch (error) { warn(); }
+        return null;
+    }
+    function forget() {
+        try { sessionStorage.removeItem(key()); } catch (error) { warn(); }
+    }
     function refresh() {
         const root = wizard();
         if (!root || root.dataset.pvStep !== 'true') return;
         if (unavailable) warn();
-        try {
-            if (root.dataset.pvDraftStatus === 'resolved' || root.dataset.pvDraftStatus === 'rejected') {
-                sessionStorage.removeItem(key());
-                root.dataset.pvDraftStatus = '';
-            }
-            const draftForm = root.querySelector('form[data-pv-draft-form="true"]');
-            if (draftForm && root.dataset.pvDraftStatus === 'pending') {
-                store(draftForm);
-                root.dataset.pvDraftStatus = '';
-                return;
-            }
-            if (draftForm || saving || restoring) return;
-            const raw = sessionStorage.getItem(key());
-            if (!raw) return;
-            const values = JSON.parse(raw);
-            values.action = 'restore_pv_plane';
-            values.wizard_step = 'pv';
-            values.browser_draft = 'true';
-            if (!values.unconfirmed) values.unconfirmed = 'pending';
-            restoring = true;
-            htmx.ajax('POST', root.dataset.pvRestoreUrl, {
-                target: '#page-content', swap: 'innerHTML', values
-            }).finally(() => { restoring = false; });
-        } catch (error) { warn(); }
+        const status = root.dataset.pvDraftStatus;
+        root.dataset.pvDraftStatus = '';
+        if (status === 'resolved' || status === 'rejected') forget();
+        const draft = draftForm();
+        if (draft && status === 'pending') store(draft);
+        // Without the editor, e.g. for a provider without planes, the draft waits
+        if (draft || saving || restoring || !editor()) return;
+        const values = stored();
+        if (!values) return;
+        values.action = 'restore_pv_plane';
+        if (!values.unconfirmed) values.unconfirmed = 'pending';
+        const target = editor();
+        restoring = true;
+        htmx.ajax('POST', root.dataset.pvRestoreUrl, {
+            source: target, target, select: '#pv-plane-editor', swap: 'outerHTML', values
+        }).catch(() => {}).finally(() => {
+            restoring = false;
+            if (editor() === target) tell('no-answer');
+            else refresh();  // The page can have a new editor by now
+        });
     }
     document.addEventListener('htmx:configRequest', event => {
         const element = event.detail.elt;
         const form = element && element.closest('form[data-pv-plane-form]');
         if (!form) return;
-        const draft = wizard().querySelector('form[data-pv-draft-form="true"]');
-        let stored = false;
-        try { stored = Boolean(sessionStorage.getItem(key())); } catch (error) { warn(); }
-        if ((draft && draft !== form) || (stored && !form.querySelector('[name="browser_draft"]'))) {
-            event.preventDefault();
-            const warning = document.querySelector('[data-pv-existing-draft-warning]');
-            if (warning) warning.hidden = false;
+        const draft = draftForm();
+        if (draft ? draft === form : !stored()) {
+            sent = form;
+            store(form);
             return;
         }
-        store(form);
+        event.preventDefault();
+        if (draft) {
+            tell('existing-draft');
+        } else {
+            // EOSdash did not answer the last save: first show the draft with its check
+            if (form === sent) store(form);
+            refresh();
+        }
     });
     document.addEventListener('htmx:beforeRequest', event => {
         const element = event.detail.elt;
@@ -106,17 +135,46 @@ PV_DRAFT_SCRIPT = r"""
     });
     document.addEventListener('htmx:afterSettle', refresh);
     for (const type of ['input', 'change']) document.addEventListener(type, event => {
-        const form = event.target.closest('form[data-pv-draft-form="true"]');
-        if (form) store(form);
+        const form = event.target.closest('form[data-pv-plane-form]');
+        if (form && (form === sent || form === draftForm())) store(form);
     });
     document.addEventListener('click', event => {
         if (!event.target.closest('[data-pv-discard]')) return;
-        try { sessionStorage.removeItem(key()); } catch (error) { warn(); }
+        forget();
         location.reload();
     });
-    setTimeout(refresh, 0);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', refresh);
+    else setTimeout(refresh, 0);
 })();
 """
+
+
+def _draft_notices() -> tuple[Any, ...]:
+    """Return the script that keeps the draft and its messages, which the script shows."""
+    return (
+        Script(PV_DRAFT_SCRIPT),
+        P(
+            tr("Draft storage is unavailable in this browser; copy your entries before reloading."),
+            hidden=True,
+            data_pv_storage_warning="true",
+        ),
+        P(
+            tr("Finish or discard the current PV draft before saving another plane."),
+            hidden=True,
+            data_pv_existing_draft_warning="true",
+        ),
+        P(
+            tr("EOSdash did not answer. Your PV draft is kept in this browser tab. Try again."),
+            hidden=True,
+            data_pv_no_answer_warning="true",
+        ),
+    )
+
+
+def PVDraftPlaceholder() -> Div:
+    """Take the place of the editor for a draft while the configuration cannot be read."""
+    return Div(*_draft_notices(), id=PV_EDITOR_ID)
+
 
 # These are the fields of PVForecastPlaneSetting. Their descriptions come from the
 # model so that the explanation stays aligned with the API's configuration schema.
@@ -672,17 +730,7 @@ def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
     if index != "new" and not index.isdigit():
         index = "new"
     return Card(
-        Script(PV_DRAFT_SCRIPT),
-        P(
-            tr("Draft storage is unavailable in this browser; copy your entries before reloading."),
-            hidden=True,
-            data_pv_storage_warning="true",
-        ),
-        P(
-            tr("Finish or discard the current PV draft before saving another plane."),
-            hidden=True,
-            data_pv_existing_draft_warning="true",
-        ),
+        *_draft_notices(),
         P(
             tr(
                 "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again."
@@ -692,6 +740,7 @@ def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
         header=H3(
             tr("Unconfirmed PV plane") if data.get("unconfirmed") else tr("Unsaved PV plane")
         ),
+        id=PV_EDITOR_ID,
         cls="space-y-4",
     )
 
@@ -784,20 +833,11 @@ def PVPlanesEditor(
         )
     )
     return Card(
-        Script(PV_DRAFT_SCRIPT),
-        P(
-            tr("Draft storage is unavailable in this browser; copy your entries before reloading."),
-            hidden=True,
-            data_pv_storage_warning="true",
-        ),
-        P(
-            tr("Finish or discard the current PV draft before saving another plane."),
-            hidden=True,
-            data_pv_existing_draft_warning="true",
-        ),
+        *_draft_notices(),
         P(tr("Add one plane for each group of modules with the same orientation and tilt.")),
         None if submitted else status,
         *cards,
         header=H3(tr("PV planes")),
+        id=PV_EDITOR_ID,
         cls="space-y-4",
     )

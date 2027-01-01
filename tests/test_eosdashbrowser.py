@@ -55,6 +55,10 @@ PAGE_TIMEOUT_MS = 30000
 PAGE_CONTENT_SELECTOR = "#page-content"
 # The search box of the Config page.
 SEARCH_BOX = "input[name='search']"
+# The forms of the PV planes in the setup wizard: an unconfirmed draft, the first and a new plane.
+DRAFT_FORM = "form[data-pv-draft-form=true]"
+FIRST_PLANE_FORM = "form[data-pv-plane-form]:has([name=plane_index][value='0'])"
+NEW_PLANE_FORM = "form[data-pv-plane-form]:has([name=plane_index][value=new])"
 # The name of the element that has the focus.
 FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
 # htmx triggers ``htmx:afterSwap`` when the new content is in the page. It triggers
@@ -352,6 +356,112 @@ class TestEOSdashInBrowser:
         finally:
             requests.put(planes_url, json=original, timeout=10).raise_for_status()
             requests.put(provider_url, json=original_provider, timeout=10).raise_for_status()
+
+    @pytest.fixture
+    def pv_planes(self, servers: dict[str, Any]) -> Iterator[Callable[..., list[Any]]]:
+        """Return a function that sets the planes, if given, and returns the names of the planes."""
+        url = f"{servers['server']}/v1/config/pvforecast"
+        original = {
+            key: requests.get(f"{url}/{key}", timeout=10).json() for key in ("planes", "provider")
+        }
+        requests.put(
+            f"{url}/provider", json="PVForecastAkkudoktor", timeout=10
+        ).raise_for_status()
+
+        def planes(*names: str) -> list[Any]:
+            if names:
+                entries = [{"name": name, "peakpower": 1} for name in names]
+                requests.put(f"{url}/planes", json=entries, timeout=10).raise_for_status()
+            return [plane["name"] for plane in requests.get(f"{url}/planes", timeout=10).json()]
+
+        yield planes
+        for key, value in original.items():
+            requests.put(f"{url}/{key}", json=value, timeout=10).raise_for_status()
+
+    def _lose_answers(self, page: Page, form: str, actions: tuple[str, ...]) -> None:
+        """Save the form of a plane while the browser loses the requests of the actions."""
+
+        def disconnect(route: Route) -> None:
+            fields = parse_qs(route.request.post_data or "")
+            if fields.get("action", [""])[0] in actions:
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        page.route("**/eosdash/wizard", disconnect)
+        page.locator(f"{form} button[type=submit]").click()
+        if "restore_pv_plane" in actions:
+            page.locator("[data-pv-no-answer-warning]").wait_for()
+        else:
+            page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        page.unroute("**/eosdash/wizard", disconnect)
+
+    def test_pv_draft_leaves_the_rest_of_the_page(
+        self, dash: DashPage, servers: dict[str, Any], pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A restored draft keeps the language and the message of a deleted plane.
+
+        A provider without planes has no editor for the draft. The browser must not ask for it
+        again and again. This takes over one second because it waits for browser requests.
+        """
+        pv_planes("First", "Second")
+        page = dash.page
+        page.goto(
+            f"{dash.base_url}/eosdash/wizard?wizard_step=pv&wizard_language=de",
+            wait_until="networkidle",
+        )
+        page.get_by_text("1: First").first.click()
+        self._lose_answers(page, FIRST_PLANE_FORM, ("save_pv_plane",))
+        assert "Entwurf verwerfen" in page.inner_text(DRAFT_FORM)
+
+        page.get_by_text("2: Second").first.click()
+        page.get_by_text("Fläche löschen").last.click()
+        page.get_by_role("button", name="Löschen bestätigen").last.click()
+        page.get_by_text("2: Second").first.wait_for(state="detached")
+        page.locator(DRAFT_FORM).wait_for()
+        assert pv_planes() == ["First"]
+        assert page.get_by_text("PV-Fläche gelöscht.").is_visible()
+
+        url = f"{servers['server']}/v1/config/pvforecast/provider"
+        requests.put(url, json="PVForecastImport", timeout=10).raise_for_status()
+        posts: list[str] = []
+        page.on("request", lambda request: posts.append(request.method))
+        dash.swap(lambda: page.click("#wizard-step-pv"))
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(500)
+        assert posts.count("POST") <= 1
+
+    def test_pv_draft_after_an_outage_of_eosdash(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A save works again after EOSdash was away, or if the browser keeps an unreadable draft.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = dash.page
+        page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")
+        page.get_by_text("Add PV plane", exact=True).click()
+        page.fill("#pv-plane-new-name", "Second")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane", "restore_pv_plane"))
+        page.fill("#pv-plane-new-name", "Edited")
+        page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        page.locator(DRAFT_FORM).wait_for()
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        dash.swap(lambda: page.locator(f"{DRAFT_FORM} button[type=submit]").click())
+        assert pv_planes() == ["First", "Edited"]
+
+        for draft in ("{", "null"):
+            page.evaluate(
+                "draft => sessionStorage.setItem('eos-pv-draft:/eosdash/wizard', draft)", draft
+            )
+            page.reload(wait_until="networkidle")
+            page.get_by_text("1: First").first.click()
+            page.fill("#pv-plane-0-name", draft)
+            dash.swap(lambda: page.locator(f"{FIRST_PLANE_FORM} button[type=submit]").click())
+            assert pv_planes() == [draft, "Edited"]
+            pv_planes("First", "Edited")
 
     def test_pv_plane_editor(self, dash: DashPage, servers: dict[str, Any]) -> None:
         """Create, recover, edit and delete a plane in the browser and the real EOS API.

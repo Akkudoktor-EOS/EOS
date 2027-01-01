@@ -72,6 +72,7 @@ from akkudoktoreos.server.dash.geocoding import (
 )
 from akkudoktoreos.server.dash.markdown import Markdown
 from akkudoktoreos.server.dash.pvplanes import (
+    PVDraftPlaceholder,
     PVPlaneDraft,
     PVPlanesEditor,
     check_planes,
@@ -1349,6 +1350,7 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                 tr("Can not read the configuration from '{eos_host}': {e}", eos_host=eos_host, e=e)
             ),
             PVPlaneDraft(plane_submitted, plane_status) if plane_submitted else plane_status,
+            PVDraftPlaceholder() if step.id == "pv" and not plane_submitted else None,
             hx_vals=json.dumps({"wizard_step": step.id}),
             id="wizard",
             data_pv_step=str(step.id == "pv").lower(),
@@ -1382,6 +1384,9 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                     plane_status = Error(str(error))
                 else:
                     plane_status = Success(tr("PV plane deleted."))
+                # A restored draft replaces the editor, but not this message
+                content.append(plane_status)
+                plane_status = None
             if action == "check_pv_planes" and plane_submitted:
                 plane_status, plane_submitted = check_planes(planes, plane_submitted)
                 if plane_submitted is None:
