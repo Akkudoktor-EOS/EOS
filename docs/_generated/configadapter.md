@@ -36,6 +36,7 @@
                "pv_production_emr_entity_ids": null,
                "device_measurement_entity_ids": null,
                "device_instruction_entity_ids": null,
+               "publish_plan_status": false,
                "solution_entity_ids": null
            },
            "nodered": {
@@ -79,6 +80,7 @@
                "pv_production_emr_entity_ids": null,
                "device_measurement_entity_ids": null,
                "device_instruction_entity_ids": null,
+               "publish_plan_status": false,
                "solution_entity_ids": null,
                "homeassistant_entity_ids": [],
                "eos_solution_entity_ids": [],
@@ -230,6 +232,7 @@ E.g. The instruction for device id 'battery1' becomes the entity_id 'sensor.eos_
 | grid_import_emr_entity_ids | `Optional[list[str]]` | `rw` | `None` | Entity ID(s) of import from grid energy meter readings [kWh] |
 | homeassistant_entity_ids | `list[str]` | `ro` | `N/A` | Entity IDs available at Home Assistant. |
 | load_emr_entity_ids | `Optional[list[str]]` | `rw` | `None` | Entity ID(s) of load energy meter readings [kWh] |
+| publish_plan_status | `bool` | `rw` | `False` | Publish sensor.eos_plan_status with plan validity, dispatch time and selected instructions in one snapshot. Automations must check its age and validity. |
 | pv_production_emr_entity_ids | `Optional[list[str]]` | `rw` | `None` | Entity ID(s) of PV production energy meter readings [kWh] |
 | solution_entity_ids | `Optional[list[str]]` | `rw` | `None` | Entity IDs for optimization solution keys to be updated by EOS.
 The solution keys have to be prepended by 'sensor.eos_' to build the entity_id.
@@ -271,6 +274,7 @@ E.g. solution key 'battery1_idle_op_mode' becomes the entity_id 'sensor.eos_batt
                "device_instruction_entity_ids": [
                    "sensor.eos_battery1"
                ],
+               "publish_plan_status": false,
                "solution_entity_ids": [
                    "sensor.eos_battery1_idle_mode_mode"
                ]
@@ -313,6 +317,7 @@ E.g. solution key 'battery1_idle_op_mode' becomes the entity_id 'sensor.eos_batt
                "device_instruction_entity_ids": [
                    "sensor.eos_battery1"
                ],
+               "publish_plan_status": false,
                "solution_entity_ids": [
                    "sensor.eos_battery1_idle_mode_mode"
                ],

@@ -12631,6 +12631,12 @@
               ]
             ]
           },
+          "publish_plan_status": {
+            "type": "boolean",
+            "title": "Publish Plan Status",
+            "description": "Publish sensor.eos_plan_status with plan validity, dispatch time and selected instructions in one snapshot. Automations must check its age and validity.",
+            "default": false
+          },
           "solution_entity_ids": {
             "anyOf": [
               {
@@ -12836,6 +12842,12 @@
                 "sensor.eos_battery1"
               ]
             ]
+          },
+          "publish_plan_status": {
+            "type": "boolean",
+            "title": "Publish Plan Status",
+            "description": "Publish sensor.eos_plan_status with plan validity, dispatch time and selected instructions in one snapshot. Automations must check its age and validity.",
+            "default": false
           },
           "solution_entity_ids": {
             "anyOf": [
