@@ -1045,6 +1045,43 @@ class TestSubmittedPlane:
 class TestWizardPVOutage:
     """PV form recovery when EOS cannot be reached."""
 
+    @pytest.mark.parametrize("index", ["new", "0"])
+    def test_restoring_a_draft_keeps_its_original_index_and_uncertainty(
+        self, monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], index: str
+    ) -> None:
+        plane = PVForecastPlaneSetting(name="Existing").model_dump(mode="json")
+        config["pvforecast"].update(provider="PVForecastAkkudoktor", planes=[plane])
+        monkeypatch.setattr(wizard, "get_config", lambda *args: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
+        monkeypatch.setattr(
+            pvplanes, "config_entry_change", lambda *args: pytest.fail("unexpected write")
+        )
+        data: dict[str, Any] = dict(_plane_form_data({**plane, "name": "Draft"}))
+        data.update(
+            wizard_step="pv",
+            action="restore_pv_plane",
+            plane_index=index,
+            shown=json.dumps(plane),
+            unconfirmed=json.dumps([plane, 1]),
+        )
+        html = to_xml(Wizard("localhost", 8503, data))
+        form = BeautifulSoup(html, "html.parser").select_one('form[data-pv-draft-form="true"]')
+        assert form is not None
+        index_field = form.select_one('[name="plane_index"]')
+        unconfirmed_field = form.select_one('[name="unconfirmed"]')
+        name_field = form.select_one('[name="name"]')
+        assert index_field is not None and index_field["value"] == index
+        assert unconfirmed_field is not None
+        assert json.loads(str(unconfirmed_field["value"])) == [plane, 1]
+        assert name_field is not None and name_field["value"] == "Draft"
+        assert "Check the current planes" in form.get_text()
+        assert "Discard draft" in form.get_text()
+
+    def test_checking_a_draft_without_a_server_reply_does_not_claim_it_was_not_saved(self) -> None:
+        message, draft = pvplanes.check_planes([], {"plane_index": "new", "unconfirmed": "pending"})
+        assert "may have succeeded" in to_xml(message)
+        assert draft is not None and draft["unconfirmed"] == ""
+
     @pytest.mark.parametrize(
         ("change", "empty"),
         [
@@ -1145,7 +1182,7 @@ class TestWizardPVOutage:
     @pytest.mark.parametrize(
         ("index", "current", "title", "text", "saved"),
         [
-            ("new", ["old"], "Add PV plane", "No plane was added", ["old", "draft"]),
+            ("new", ["old"], "Add PV plane", "No additional matching plane", ["old", "draft"]),
             ("new", ["old", "sent"], "Add PV plane", "Plane 2 has", ["old", "sent", "draft"]),
             ("0", ["old"], "1: old", "Your entries are kept", ["draft"]),
             ("0", ["sent"], "1: sent", "Your entries are kept", ["draft"]),
@@ -1223,7 +1260,8 @@ class TestWizardPVOutage:
         assert [entry["name"] for entry in planes] == saved
 
     @pytest.mark.parametrize(
-        ("stored", "text"), [(1, "No plane was added"), (2, "Plane 2 has the values you sent")]
+        ("stored", "text"),
+        [(1, "No additional matching plane"), (2, "Plane 2 has the values you sent")],
     )
     def test_an_equal_plane_from_before_is_not_the_one_sent(self, stored: int, text: str) -> None:
         plane = PVForecastPlaneSetting().model_dump(mode="json")
@@ -1231,6 +1269,8 @@ class TestWizardPVOutage:
         data.update(plane_index="new", shown="{}", unconfirmed=json.dumps([plane, 1]))
         message, draft = pvplanes.check_planes([plane] * stored, data)
         assert text in to_xml(message)
+        if stored == 1:
+            assert "may still have succeeded" in to_xml(message)
         assert draft is not None
 
     def test_checking_the_planes_keeps_an_invalid_draft(self) -> None:

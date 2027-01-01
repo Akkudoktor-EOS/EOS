@@ -1268,7 +1268,7 @@ def Wizard(
         eos_port (Union[str, int]): The port of the EOS server.
         data (Optional[dict], optional): Request data: the step to show in ``wizard_step`` and
             optionally an ``action`` (``update`` a configuration value, ``add_entry`` or
-            ``delete_entry`` of a group, ``save_pv_plane``, ``check_pv_planes``,
+            ``delete_entry`` of a group, ``save_pv_plane``, ``check_pv_planes``, ``restore_pv_plane``,
             ``save_to_file``, ``peakpower_from_modules``).
 
     Returns:
@@ -1294,6 +1294,7 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
     peakpower_status = None
     plane_status = None
     plane_submitted = None
+    plane_draft_status = ""
     action = data.get("action")
     # Only replace the preview so a lookup cannot overwrite unfinished manual edits.
     if step.id == "location":
@@ -1314,8 +1315,22 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             plane_status, saved = save_plane(eos_host, eos_port, data)
             if not saved:
                 plane_submitted = data
+            plane_draft_status = (
+                "resolved"
+                if saved
+                else "pending"
+                if data.get("unconfirmed") or data.get("browser_draft")
+                else "rejected"
+            )
         elif action == "check_pv_planes" and step.id == "pv":
             plane_submitted = data
+            plane_draft_status = "pending"
+        elif action == "restore_pv_plane" and step.id == "pv":
+            data["browser_draft"] = "true"
+            if not data.get("unconfirmed"):
+                data["unconfirmed"] = "pending"
+            plane_submitted = data
+            plane_draft_status = "pending"
 
         locations, location_status = (
             location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
@@ -1336,6 +1351,9 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             PVPlaneDraft(plane_submitted, plane_status) if plane_submitted else plane_status,
             hx_vals=json.dumps({"wizard_step": step.id}),
             id="wizard",
+            data_pv_step=str(step.id == "pv").lower(),
+            data_pv_draft_status=plane_draft_status,
+            data_pv_restore_url=request_url_for(WIZARD_PATH),
             cls="space-y-4",
         )
     config_details = create_config_details(ConfigEOS, config)
@@ -1366,6 +1384,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                     plane_status = Success(tr("PV plane deleted."))
             if action == "check_pv_planes" and plane_submitted:
                 plane_status, plane_submitted = check_planes(planes, plane_submitted)
+                if plane_submitted is None:
+                    plane_draft_status = "resolved"
             content.append(PVPlanesEditor(planes, plane_status, plane_submitted))
             if card is not None:
                 helper = (
@@ -1428,5 +1448,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         data_copy_label=tr("Copy"),
         data_copied_label=tr("Copied!"),
         data_copy_alert=tr("Copied to clipboard"),
+        data_pv_step=str(step.id == "pv").lower(),
+        data_pv_draft_status=plane_draft_status,
+        data_pv_restore_url=request_url_for(WIZARD_PATH),
         cls="space-y-4",
     )

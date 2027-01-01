@@ -12,6 +12,7 @@ from fasthtml.common import (
     Input,
     Label,
     Option,
+    Script,
     Select,
     Span,
     Summary,
@@ -28,6 +29,85 @@ from akkudoktoreos.server.dash.configuration import (
 )
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.translation import translate as tr
+
+PV_DRAFT_SCRIPT = r"""
+(() => {
+    if (window.eosPvDraftInstalled) return;
+    window.eosPvDraftInstalled = true;
+    let restoring = false, saving = null, unavailable = false;
+    function wizard() { return document.getElementById('wizard'); }
+    function key() { return 'eos-pv-draft:' + new URL(wizard().dataset.pvRestoreUrl, location.href).pathname; }
+    function warn() {
+        unavailable = true;
+        const message = document.querySelector('[data-pv-storage-warning]');
+        if (message) message.hidden = false;
+    }
+    function store(form) {
+        try {
+            const values = Object.fromEntries(new FormData(form).entries());
+            values.browser_draft = 'true';
+            if (!values.unconfirmed) values.unconfirmed = 'pending';
+            sessionStorage.setItem(key(), JSON.stringify(values));
+        } catch (error) { warn(); }
+    }
+    function refresh() {
+        const root = wizard();
+        if (!root || root.dataset.pvStep !== 'true') return;
+        if (unavailable) warn();
+        try {
+            if (root.dataset.pvDraftStatus === 'resolved' || root.dataset.pvDraftStatus === 'rejected') {
+                sessionStorage.removeItem(key());
+                root.dataset.pvDraftStatus = '';
+            }
+            const draftForm = root.querySelector('form[data-pv-draft-form="true"]');
+            if (draftForm && root.dataset.pvDraftStatus === 'pending') {
+                store(draftForm);
+                root.dataset.pvDraftStatus = '';
+                return;
+            }
+            if (draftForm || saving || restoring) return;
+            const raw = sessionStorage.getItem(key());
+            if (!raw) return;
+            const values = JSON.parse(raw);
+            values.action = 'restore_pv_plane';
+            values.wizard_step = 'pv';
+            values.browser_draft = 'true';
+            if (!values.unconfirmed) values.unconfirmed = 'pending';
+            restoring = true;
+            htmx.ajax('POST', root.dataset.pvRestoreUrl, {
+                target: '#page-content', swap: 'innerHTML', values
+            }).finally(() => { restoring = false; });
+        } catch (error) { warn(); }
+    }
+    document.addEventListener('htmx:configRequest', event => {
+        const element = event.detail.elt;
+        const form = element && element.closest('form[data-pv-plane-form]');
+        if (!form) return;
+        store(form);
+    });
+    document.addEventListener('htmx:beforeRequest', event => {
+        const element = event.detail.elt;
+        if (element && element.closest('form[data-pv-plane-form]')) saving = event.detail.xhr;
+    });
+    document.addEventListener('htmx:afterRequest', event => {
+        if (saving && event.detail.xhr === saving) {
+            saving = null;
+            setTimeout(refresh, 0);
+        }
+    });
+    document.addEventListener('htmx:afterSettle', refresh);
+    for (const type of ['input', 'change']) document.addEventListener(type, event => {
+        const form = event.target.closest('form[data-pv-draft-form="true"]');
+        if (form) store(form);
+    });
+    document.addEventListener('click', event => {
+        if (!event.target.closest('[data-pv-discard]')) return;
+        try { sessionStorage.removeItem(key()); } catch (error) { warn(); }
+        location.reload();
+    });
+    setTimeout(refresh, 0);
+})();
+"""
 
 # These are the fields of PVForecastPlaneSetting. Their descriptions come from the
 # model so that the explanation stays aligned with the API's configuration schema.
@@ -345,7 +425,11 @@ def check_planes(
         # A plane is added at the end
         number = len(planes) - planes[::-1].index(sent) if stored else 0
     except (ValueError, TypeError):
-        sent, stored, number = None, False, 0
+        return P(
+            tr(
+                "The previous save may have succeeded. Check the current planes before saving again."
+            )
+        ), {**data, "unconfirmed": ""}
     draft = {**data, "unconfirmed": ""}
     index = str(data.get("plane_index", "new"))
     if index == "new":
@@ -358,7 +442,7 @@ def check_planes(
             ), draft
         return P(
             tr(
-                "No plane was added with the values you sent. Your entries are kept, you can save them again."
+                "No additional matching plane is visible. The earlier save may still have succeeded; check the current planes before saving again."
             )
         ), draft
     current = planes[int(index)] if index.isdecimal() and int(index) < len(planes) else None
@@ -436,6 +520,9 @@ def _plane_form(
     calculate_on_enter = f"if (event.key === 'Enter') {{ event.preventDefault(); {calculate} }}"
     return Form(
         Input(type="hidden", name="action", value="save_pv_plane"),
+        Input(type="hidden", name="browser_draft", value="true")
+        if submitted and (submitted.get("browser_draft") or submitted.get("unconfirmed"))
+        else None,
         Input(
             type="hidden",
             name="plane_index",
@@ -544,12 +631,19 @@ def _plane_form(
             )
             if submitted and submitted.get("unconfirmed")
             else None,
+            Button(tr("Discard draft"), type="button", data_pv_discard="true")
+            if submitted and (submitted.get("unconfirmed") or submitted.get("browser_draft"))
+            else None,
             cls="mt-4 space-y-4",
         ),
         enctype="application/x-www-form-urlencoded",
         hx_post=request_url_for("/eosdash/wizard"),
         hx_target="#page-content",
         hx_swap="innerHTML",
+        data_pv_plane_form="true",
+        data_pv_draft_form=str(
+            bool(submitted and (submitted.get("unconfirmed") or submitted.get("browser_draft")))
+        ).lower(),
     )
 
 
@@ -559,6 +653,12 @@ def PVPlaneDraft(data: dict[str, Any], status: Any = None) -> Card:
     if index != "new" and not index.isdigit():
         index = "new"
     return Card(
+        Script(PV_DRAFT_SCRIPT),
+        P(
+            tr("Draft storage is unavailable in this browser; copy your entries before reloading."),
+            hidden=True,
+            data_pv_storage_warning="true",
+        ),
         P(
             tr(
                 "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again."
@@ -660,6 +760,12 @@ def PVPlanesEditor(
         )
     )
     return Card(
+        Script(PV_DRAFT_SCRIPT),
+        P(
+            tr("Draft storage is unavailable in this browser; copy your entries before reloading."),
+            hidden=True,
+            data_pv_storage_warning="true",
+        ),
         P(tr("Add one plane for each group of modules with the same orientation and tilt.")),
         None if submitted else status,
         *cards,

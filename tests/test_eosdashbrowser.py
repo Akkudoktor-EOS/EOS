@@ -278,6 +278,72 @@ class TestEOSdashInBrowser:
 
     eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
 
+    def test_pv_draft_survives_reload_after_an_interrupted_edit(
+        self, dash: DashPage, servers: dict[str, Any]
+    ) -> None:
+        """The browser keeps an uncertain edit and its original index through reloads.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        planes_url = f"{servers['server']}/v1/config/pvforecast/planes"
+        provider_url = f"{servers['server']}/v1/config/pvforecast/provider"
+        original = requests.get(planes_url, timeout=10).json()
+        original_provider = requests.get(provider_url, timeout=10).json()
+        try:
+            requests.put(provider_url, json="PVForecastAkkudoktor", timeout=10).raise_for_status()
+            requests.put(
+                planes_url, json=[{"name": "Original", "peakpower": 1}], timeout=10
+            ).raise_for_status()
+            page = dash.page
+            page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")
+            page.locator("summary").filter(has_text="1: Original").first.click()
+            page.locator("#pv-plane-0-name").fill("Draft")
+
+            def disconnect(route: Route) -> None:
+                fields = (
+                    parse_qs(route.request.post_data or "")
+                    if route.request.method == "POST"
+                    else {}
+                )
+                if fields.get("action") == ["save_pv_plane"]:
+                    route.abort("failed")
+                else:
+                    route.continue_()
+
+            page.route("**/eosdash/wizard", disconnect)
+            page.locator(
+                'form:has(input[name="plane_index"][value="0"]) button[type="submit"]'
+            ).click()
+            page.wait_for_selector('input[name="unconfirmed"]', state="attached")
+            page.unroute("**/eosdash/wizard", disconnect)
+            page.reload(wait_until="networkidle")
+            form = page.locator('form[data-pv-draft-form="true"]')
+            form.wait_for(state="visible")
+            assert form.locator('input[name="plane_index"]').input_value() == "0"
+            assert form.locator('input[name="name"]').input_value() == "Draft"
+            form.get_by_role("button", name="Check the current planes").click()
+            page.wait_for_selector(
+                'form[data-pv-draft-form="true"]:not(:has(input[name="unconfirmed"]))'
+            )
+            form.locator('input[name="name"]').fill("Edited draft")
+            page.locator("#wizard-next").click()
+            page.wait_for_function(
+                "JSON.parse(document.querySelector('#wizard').getAttribute('hx-vals')).wizard_step === 'weather'"
+            )
+            page.locator("#wizard-back").click()
+            form.wait_for(state="visible")
+            page.reload(wait_until="networkidle")
+            form.wait_for(state="visible")
+            assert form.locator('input[name="plane_index"]').input_value() == "0"
+            assert form.locator('input[name="name"]').input_value() == "Edited draft"
+            form.get_by_role("button", name="Discard draft").click()
+            page.wait_for_load_state("networkidle")
+            assert page.locator('form[data-pv-draft-form="true"]').count() == 0
+            assert requests.get(planes_url, timeout=10).json()[0]["name"] == "Original"
+        finally:
+            requests.put(planes_url, json=original, timeout=10).raise_for_status()
+            requests.put(provider_url, json=original_provider, timeout=10).raise_for_status()
+
     def test_pv_plane_editor(self, dash: DashPage, servers: dict[str, Any]) -> None:
         """Create, recover, edit and delete a plane in the browser and the real EOS API.
 
