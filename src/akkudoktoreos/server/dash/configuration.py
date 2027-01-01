@@ -653,7 +653,9 @@ def changed_group(
     return listed[:index] + listed[index + 1 :]
 
 
-def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) -> Any:
+def config_entry_change(
+    eos_host: str, eos_port: Union[str, int], data: dict
+) -> list[Any] | dict[str, Any] | None:
     """Add, delete or change one entry of a group of configuration values on the EOS server.
 
     The group is read as it is now and changed by this one entry, so entries that were added or
@@ -671,8 +673,8 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
             and ``change`` as needed by ``changed_group``. ``entry`` and ``change`` are JSON text.
 
     Returns:
-        Any: The group before the change if EOS did not answer the write, so that the change may be
-            in effect. Otherwise None.
+        list[Any] | dict[str, Any] | None: The group before the change if EOS did not answer the
+            write, so that the change may be in effect. Otherwise None.
     """
     key = data["key"]
     server = f"http://{eos_host}:{eos_port}"
@@ -694,6 +696,8 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         if not (tag := response.headers.get("ETag")):
             raise ValueError("EOS can not change it safely, update EOS.")
         current_group = response.json()
+        if current_group is not None and not isinstance(current_group, (list, dict)):
+            raise ValueError("The configuration group is not a list or mapping.")
         group = changed_group(
             current_group,
             hint is not None and hint.form == "items",
