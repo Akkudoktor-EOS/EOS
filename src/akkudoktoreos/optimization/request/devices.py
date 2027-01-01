@@ -497,6 +497,23 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         )
         return margin
 
+    def _passive_loss_percent(self, unit: StorageParams, slots: int) -> list[float]:
+        """Return the standby and self-discharge of a battery per slot [% of its capacity]."""
+        if unit.capacity_wh <= 0.0:
+            return [0.0] * slots
+        slot_h = self.grid.interval_seconds / 3600.0
+
+        def loss(hours: float) -> float:
+            # The self-discharge at the start SoC, the highest that matters while it is only held.
+            rate = 1.0 - (1.0 - unit.self_discharge_per_day) ** (hours / 24.0)
+            standby_wh = unit.standby_power_w * hours
+            return standby_wh / unit.capacity_wh * 100.0 + unit.initial_soc_pct * rate
+
+        losses = [loss(slot_h)] * slots
+        if losses:
+            losses[0] = loss(slot_h * self.grid.first_slot_fraction)
+        return losses
+
     def _reserve(
         self, device: BatteriesCommonSettings, unit: StorageParams
     ) -> Optional[ReserveTargets]:
@@ -534,6 +551,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             unit.initial_soc_pct,
             import_price_per_wh=self.import_price_per_wh,
             round_trip_efficiency=unit.charging_efficiency * unit.discharging_efficiency,
+            passive_loss_percent=self._passive_loss_percent(unit, len(percent)),
         )
         logger.debug(
             "Battery reserve of {}: {}-{}% in {} of {} slots; {} slots hold the start SoC.",

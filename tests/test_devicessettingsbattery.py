@@ -16,7 +16,7 @@ measurement is available. TestMeasurementAccess uses the real measurement store.
 """
 
 import dataclasses
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import pytest
 from pydantic import ValidationError
@@ -36,6 +36,8 @@ from akkudoktoreos.devices.profile.profilestore import get_profile_store
 from akkudoktoreos.devices.settings import batterymeasurement
 from akkudoktoreos.devices.settings.batteryresolution import (
     BatterySocRangeError,
+    resolve_battery_parameters,
+    resolve_battery_power_curves,
     resolve_soc_range,
 )
 from akkudoktoreos.devices.settings.batterysettings import (
@@ -1635,6 +1637,77 @@ class TestStoragePowerCurves:
             min_soc_percentage=0,
             max_soc_percentage=100,
         )
+
+    @pytest.mark.parametrize(
+        ("scale", "adjustment", "expected_cold", "expected_warm"),
+        [(False, None, 0.88, 0.98), (False, 0.97, 0.97, 0.97), (True, 0.97, 0.82, 0.97)],
+    )
+    def test_map_temperature_reference_capacity_and_adjustment(
+        self, scale: bool, adjustment: float | None, expected_cold: float, expected_warm: float
+    ) -> None:
+        profile = make_profile(
+            charge_efficiency_map={
+                "temperature_degC": [5.0, 25.0],
+                "c_rate": [0.0, 0.5],
+                "values": [[0.8, 0.9], [0.9, 1.0]],
+            },
+            efficiency_reference_capacity_wh=10000,
+            scale_efficiency_curves=scale,
+        )
+        settings = make_settings(profile_adjustment={"charge_efficiency": adjustment})
+
+        for temperature, expected in ((5.0, expected_cold), (25.0, expected_warm)):
+            parameters = resolve_battery_parameters(
+                settings, profile, 8000, BatteryOperatingPoint(temperature, charge_power_w=4000.0)
+            )
+            assert parameters.charging_efficiency == pytest.approx(expected)
+            assert parameters.discharging_efficiency == pytest.approx(PROFILE_EFFICIENCY)
+
+        if adjustment is None or scale:
+            cold_curve = resolve_battery_power_curves(settings, profile, 8000, 5.0)
+            warm_curve = resolve_battery_power_curves(settings, profile, 8000)
+            assert cold_curve.charging_efficiency_curve is not None
+            assert warm_curve.charging_efficiency_curve is not None
+            assert cold_curve.charging_efficiency_curve[-1] == pytest.approx((1.0, expected_cold))
+            assert warm_curve.charging_efficiency_curve[-1] == pytest.approx((1.0, expected_warm))
+
+    def test_map_retains_power_breakpoints_below_one_percent(
+        self, make_profiled_settings: Callable[..., BatteriesCommonSettings]
+    ) -> None:
+        """A 25 W knee must survive both temperature resolution and power normalization."""
+        efficiency_map = {
+            "temperature_degC": [25.0],
+            "c_rate": [0.0, 0.0025, 0.01],
+            "values": [[0.60, 0.90, 0.95]],
+        }
+        profile = make_profile(
+            charge=1.0,
+            discharge=1.0,
+            charge_efficiency_map=efficiency_map,
+            discharge_efficiency_map=efficiency_map,
+        )
+        settings = make_profiled_settings(
+            profile, capacity_wh=10000, charge_limit_w=10000, discharge_limit_w=10000
+        )
+        params = storage_params(settings)
+        assert params.interpolate_charge_efficiency
+        assert params.interpolate_discharge_efficiency
+        for curve in (params.charging_efficiency_curve, params.discharging_efficiency_curve):
+            assert curve[1] == pytest.approx((0.0025, 0.90))
+
+    def test_stationary_losses_require_a_stationary_profile(
+        self, make_profiled_settings: Callable[..., BatteriesCommonSettings]
+    ) -> None:
+        profile = make_profile(standby_power_w=12.0, self_discharge_per_day=0.001)
+        settings = make_profiled_settings(profile, capacity_wh=10000)
+        parameters = storage_params(settings)
+        assert parameters.standby_power_w == 12.0
+        assert parameters.self_discharge_per_day == 0.001
+        vehicle = settings.to_storage_params(None, True, initial_soc_percentage=50, is_vehicle=True)
+        snapshot = storage_params(settings, self.snapshot(), use_tables=False)
+        for other in (vehicle, snapshot):
+            assert other.standby_power_w == 0.0
+            assert other.self_discharge_per_day == 0.0
 
     def test_tables_follow_soc(self, make_profiled_settings):
         profile = make_profile(charge=[list(self.TAPER) for _ in range(10)], discharge=0.4)
