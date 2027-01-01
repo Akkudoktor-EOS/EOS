@@ -1127,13 +1127,17 @@ class TestEOSdashInBrowser:
         assert_first_search(address)
         assert dash.errors == []
 
-        # Back fails to load, so the tab clicked before still shows
-        address = search_twice()
-        dash.drop_cached_page(address)
+        # Back twice fails to load, so the tab clicked before still shows
+        search_twice()
+        page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
         held = hold("**/eosdash/about?*", lambda: page.click(about))
-        page.route(searches, lambda route: route.fulfill(status=502))
-        with page.expect_response(searches):
+        backs = hold(searches, lambda: page.evaluate("() => history.back()"))
+        with page.expect_request(searches):
             page.evaluate("() => history.back()")
+        # Playwright hands over the route after the event of the request
+        page.wait_for_timeout(100)
+        with page.expect_response(searches):
+            backs[-1].fulfill(status=502)
         release("**/eosdash/about?*", held)
         assert_about()
 
@@ -1336,6 +1340,8 @@ class TestEOSdashInBrowser:
         assert dash.page.locator("#page-content summary").count() == cards
         focused = dash.page.locator(value_input)
         assert focused.evaluate("field => field === document.activeElement")
+        dash.page.keyboard.type("5")
+        assert focused.input_value() == "48.1375"
         assert dash.errors == []
 
     def test_menu_tabs_send_no_search(self, dash: DashPage) -> None:

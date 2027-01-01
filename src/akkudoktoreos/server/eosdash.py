@@ -20,6 +20,7 @@ from fasthtml.common import (
     Option,
     Script,
     Select,
+    Style,
 )
 from loguru import logger
 from monsterui.core import FastHTML, Theme
@@ -252,6 +253,8 @@ hdrs = (
     Script(RELEASE_CHARTS_JS),
     Script(MARK_OPEN_TAB_JS),
     Script(ORDER_ANSWERS_JS),
+    # The script locks the page content with `inert`. Only a longer wait shows.
+    Style("#page-content[inert] { opacity: 0.6; transition: opacity 0.2s 0.3s; }"),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight

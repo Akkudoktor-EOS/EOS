@@ -1426,12 +1426,13 @@ ORDER_ANSWERS_JS = """
     const CONTENT = ["page-content", "config-sections"];
     const orders = new WeakMap();  // event of the user -> its place in the order of all events
     const sent = new WeakMap();    // request -> what was known when it was sent
-    const locks = new Set();       // requests that lock the page content
+    const locks = new Map();       // request -> the page that it locks, null for any page
     let count = 0;
     let shown = 0;         // place of the newest page that shows, or that the address names
     let page = 0;          // changes when another page shows
     let changed = 0;       // place of the last answer to a change
     let restoring = null;  // request of htmx for a page of the history
+    let shownBefore = 0;   // `shown` before that request
 
     function orderOf(event) {
         if (!event) return ++count;
@@ -1452,15 +1453,22 @@ ORDER_ANSWERS_JS = """
         };
     }
     function isOld(request) {
-        return request.order < shown || (!request.isTab && request.page !== page);
+        if (!request.isTab && request.page !== page) return true;
+        return !request.isChange && request.order < shown;
     }
 
+    function cardsOfAddress() {
+        const isConfigPage = location.pathname.endsWith("/eosdash/configuration");
+        return isConfigPage ? document.getElementById("config-sections") : null;
+    }
+    // The Config page waits for every change, as refreshCards() follows it
     function showLock() {
         const content = document.getElementById("page-content");
-        if (content) content.toggleAttribute("inert", locks.size > 0);
+        const locksThisPage = (where) => where === null || where === page || cardsOfAddress();
+        if (content) content.toggleAttribute("inert", [...locks.values()].some(locksThisPage));
     }
-    function lock(xhr) {
-        locks.add(xhr);
+    function lock(xhr, where) {
+        locks.set(xhr, where);
         showLock();
         xhr.addEventListener("loadend", () => {
             locks.delete(xhr);
@@ -1469,20 +1477,35 @@ ORDER_ANSWERS_JS = """
     }
     function showOtherPage() {
         page++;
-        for (const xhr of locks) if (xhr !== restoring) locks.delete(xhr);
-        showLock();
+        setTimeout(showLock);  // after the swap
     }
     // Locked content loses the focus. The ids of the fields are unique only in their form.
     function keepFocus(xhr, field) {
-        const form = field && field.id && field.parentElement.closest("[id]");
-        if (!form || !form.closest("#page-content")) return;
+        const form = field && field.parentElement && field.parentElement.closest("[id]");
+        if (!form || !form.closest("#page-content") || !(field.id || field.name)) return;
+        const name = field.id ? "#" + CSS.escape(field.id) : `[name="${CSS.escape(field.name)}"]`;
+        const { selectionStart, selectionEnd } = field;
         const before = page;
         xhr.addEventListener("loadend", () => {
             if (page !== before || document.activeElement !== document.body) return;
             const newForm = document.getElementById(form.id);
-            const again = newForm && newForm.querySelector("#" + CSS.escape(field.id));
-            if (again) again.focus({ preventScroll: true });
+            const fields = newForm ? newForm.querySelectorAll(name) : [];
+            if (fields.length !== 1) return;
+            const again = fields[0];
+            again.focus({ preventScroll: true });
+            // Only text fields have a selection
+            if (typeof selectionStart === "number" && again.setSelectionRange) {
+                again.setSelectionRange(selectionStart, selectionEnd);
+            }
         });
+    }
+    // The pages that htmx saved for Back can show the value before a change
+    function forgetSavedPages() {
+        try {
+            sessionStorage.removeItem("htmx-history-cache");
+        } catch (error) {
+            // The browser refuses the storage. Then htmx saves no page.
+        }
     }
 
     function stopRestoring() {
@@ -1490,23 +1513,20 @@ ORDER_ANSWERS_JS = """
         restoring = null;
         if (xhr) xhr.abort();
     }
-    function onConfigPage() {
-        return location.pathname.endsWith("/eosdash/configuration");
-    }
     function loadCards(source, path) {
         htmx.ajax("GET", path, {
             source: source, target: "#config-sections", select: "#config-sections",
             swap: "outerHTML" });
     }
     function refreshCards() {
-        const cards = document.getElementById("config-sections");
-        if (cards && onConfigPage()) loadCards(cards, location.href);
+        const cards = cardsOfAddress();
+        if (cards && !restoring) loadCards(cards, location.href);
     }
     // A change can answer before a search that the user typed before it. Its answer has the text.
     function finishSearch() {
         const box = document.getElementById("config-search");
         const search = new URLSearchParams(location.search).get("search") || "";
-        if (box && onConfigPage() && box.value !== search) {
+        if (box && cardsOfAddress() && !restoring && box.value !== search) {
             loadCards(box, box.getAttribute("hx-get"));
         }
     }
@@ -1519,6 +1539,8 @@ ORDER_ANSWERS_JS = """
         sent.delete(detail.xhr);
         if (isOld(request)) {
             detail.shouldSwap = false;
+            // A newer page took the place of the old cards. htmx saved them for Back.
+            if (request.isRefresh) forgetSavedPages();
             if (request.isChange) setTimeout(refreshCards);
             return;
         }
@@ -1551,29 +1573,26 @@ ORDER_ANSWERS_JS = """
         sent.set(xhr, request);
         // On the target, as the event does not reach the document if the target is gone
         target.addEventListener("htmx:beforeSwap", beforeSwap);
-        if (!request.isChange) return;
+        if (!request.isChange && !request.isRefresh) return;
         const focused = document.activeElement;
-        lock(xhr);
+        lock(xhr, page);
         keepFocus(xhr, focused);
+        if (!request.isChange) return;
         xhr.addEventListener("loadend", () => {
             changed = ++count;
-            // The pages that htmx saved for Back can show the value before the change
-            try {
-                sessionStorage.removeItem("htmx-history-cache");
-            } catch (error) {
-                // The browser refuses the storage. Then htmx saves no page.
-            }
+            forgetSavedPages();
         });
     });
     // The browser changes the address before htmx has the page
     document.addEventListener("htmx:historyCacheMiss", (event) => {
         const xhr = event.detail.xhr;
-        const before = shown;
         const place = ++count;
+        // After a second Back, the page before the first one still shows
+        if (!restoring) shownBefore = shown;
         stopRestoring();
         restoring = xhr;
         shown = place;
-        lock(xhr);
+        lock(xhr, null);
         xhr.addEventListener("load", () => {
             if (xhr.status < 400 && place < changed) setTimeout(refreshCards);
         });
@@ -1581,7 +1600,7 @@ ORDER_ANSWERS_JS = """
             // It failed, as htmx:historyRestore did not come
             if (restoring !== xhr) return;
             restoring = null;
-            if (shown === place) shown = before;
+            if (shown === place) shown = shownBefore;
         });
     });
     document.addEventListener("htmx:historyRestore", (event) => {
@@ -1686,15 +1705,7 @@ def DashboardContent(content: Any) -> Card:
         Card: A styled `Card` element containing the content.
     """
     return Card(
-        ScrollArea(
-            # ORDER_ANSWERS_JS locks the content with `inert`. Only a longer wait shows.
-            Container(
-                content,
-                id="page-content",
-                cls="inert:opacity-60 inert:transition-opacity inert:delay-300",
-            ),
-            cls="h-[75vh] w-full rounded-md",
-        ),
+        ScrollArea(Container(content, id="page-content"), cls="h-[75vh] w-full rounded-md"),
     )
 
 
