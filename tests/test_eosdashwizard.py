@@ -905,9 +905,9 @@ class TestPVPlanesEditor:
         data.update(plane_index="new", shown="{}")
         data["unconfirmed"] = unconfirmed.replace("{plane}", json.dumps(plane))
         html = to_xml(pvplanes.PVPlanesEditor([plane] * (1 + appeared), "Save failed", data))
-        saved = appeared and unconfirmed == "[{plane}, 1]"
-        assert ("PV plane saved." in html) == saved
-        assert ("Save failed" in html) != saved
+        assert "PV plane saved." not in html
+        assert "Save failed" in html
+        assert "The save result is unknown." in html
 
     def test_conflict_after_deletion_keeps_unsaved_plane(self) -> None:
         original = PVForecastPlaneSetting(name="Original").model_dump(mode="json")
@@ -1051,10 +1051,10 @@ class TestWizardPVOutage:
         ("index", "stored", "name", "expected"),
         [
             ("new", True, "Roof", ["Roof", "Roof"]),
-            ("new", True, "Garage", ["Roof", "Garage"]),
-            ("new", False, "Roof", ["Roof", "Roof"]),
-            ("0", True, "Garage", ["Garage"]),
-            ("0", False, "Garage", ["Garage"]),
+            ("new", True, "Garage", ["Roof", "Roof"]),
+            ("new", False, "Roof", ["Roof"]),
+            ("0", True, "Garage", ["Roof"]),
+            ("0", False, "Garage", ["Roof"]),
         ],
     )
     def test_plane_is_stored_once_after_a_lost_answer(
@@ -1065,7 +1065,7 @@ class TestWizardPVOutage:
         name: str,
         expected: list[str],
     ) -> None:
-        """The draft knows the save without an answer, also if EOS could not be read after it."""
+        """An unanswered save cannot be repeated without checking the current planes."""
         roof = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
         # To add: an identical plane exists before. To edit: the first save changes the tilt.
         shown = roof if index == "new" else {**roof, "surface_tilt": 10.0}
@@ -1092,8 +1092,25 @@ class TestWizardPVOutage:
         data |= {str(field["name"]): field["value"] for field in draft.select("input[type=hidden]")}
         online = True
         html = to_xml(Wizard("localhost", 8503, {**data, "name": name}))
-        assert "PV plane saved." in html
+        assert "The save result is unknown." in html
         assert [plane["name"] for plane in planes] == expected
+
+    def test_identical_concurrent_plane_is_not_replaced_or_duplicated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A matching plane does not prove that the earlier unanswered write succeeded."""
+        plane = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="new", shown="{}", unconfirmed=json.dumps([plane, 0]))
+        writes: list[dict[str, Any]] = []
+        monkeypatch.setattr(pvplanes, "config_entry_change", lambda *args: writes.append(args[2]))
+        message, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert not writes
+        assert "The save result is unknown." in to_xml(message)
+        html = to_xml(pvplanes.PVPlanesEditor([plane], message, data))
+        assert "PV plane saved." not in html
+        assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
 
 
 class TestDeletePlane:

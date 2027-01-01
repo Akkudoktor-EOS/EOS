@@ -1205,6 +1205,7 @@
   "The plane has changed. Reload the page and try again.": "Die Fläche wurde geändert. Lade die Seite neu und versuche es erneut.",
   "Could not save the plane. Check the fields: {error}": "Die Fläche konnte nicht gespeichert werden. Prüfe die Eingaben: {error}",
   "PV plane saved.": "PV-Fläche gespeichert.",
+  "The save result is unknown. Reload and check the current planes before trying again.": "Das Ergebnis des Speicherns ist unbekannt. Lade die Seite neu und prüfe die vorhandenen Flächen, bevor du es erneut versuchst.",
   "Unsaved PV plane": "PV-Fläche aus dem Formular",
   "The configuration could not be read. The save may have succeeded; check the current planes after reconnecting before saving again.": "Die Konfiguration konnte nicht gelesen werden. Das Speichern könnte erfolgreich gewesen sein. Prüfe nach Wiederherstellung der Verbindung die vorhandenen Flächen, bevor du erneut speicherst.",
   "PV plane": "PV-Fläche",

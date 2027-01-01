@@ -4,7 +4,6 @@ import json
 import math
 from typing import Any, Union
 
-import requests
 from fasthtml.common import (
     Button,
     Details,
@@ -270,35 +269,17 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
     return PVForecastPlaneSetting.model_validate(values).model_dump(mode="json")
 
 
-def _stored_index(data: dict[str, Any], planes: list[dict[str, Any]]) -> int | None:
-    """Return the index of the plane of an earlier save without an answer, if EOS stored it.
-
-    The form carries this plane and the number of equal planes before the save.
-    """
-    try:
-        plane, count = json.loads(str(data.get("unconfirmed", "")))
-        if planes.count(plane) <= count:
-            return None
-        return len(planes) - 1 - planes[::-1].index(plane)
-    except (ValueError, TypeError):
-        return None
-
-
 def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -> tuple[Any, bool]:
     """Validate and atomically add or replace one plane."""
+    if data.get("unconfirmed"):
+        return Error(
+            tr(
+                "The save result is unknown. Reload and check the current planes before trying again."
+            )
+        ), False
     try:
         plane = _submitted_plane(data)
         index = str(data.get("plane_index", "new"))
-        if data.get("unconfirmed"):
-            response = requests.get(
-                f"http://{eos_host}:{eos_port}/v1/config/{PV_PLANES.replace('.', '/')}", timeout=10
-            )
-            response.raise_for_status()
-            planes = response.json() or []
-            if (stored := _stored_index(data, planes)) is not None:
-                # Saved as a new plane it would count twice, so change the stored plane
-                index = str(stored)
-                data.update(plane_index=index, shown=json.dumps(planes[stored]), unconfirmed="")
         if index == "new":
             change = {"key": PV_PLANES, "action": "add_entry", "entry": json.dumps(plane)}
         else:
@@ -312,10 +293,6 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
                 "entry": json.dumps(shown),
                 "change": json.dumps(plane),
             }
-    except requests.exceptions.RequestException as exc:
-        return Error(
-            tr("Can not read the configuration from '{eos_host}': {e}", eos_host=eos_host, e=exc)
-        ), False
     except ValidationError as exc:
         messages = []
         for detail in exc.errors(include_url=False):
@@ -343,7 +320,7 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
     previous = config_entry_change(eos_host, eos_port, change)
     if error := config_update_latest[PV_PLANES]["error"]:
         if isinstance(previous, list):
-            data["unconfirmed"] = json.dumps([plane, previous.count(plane)])
+            data["unconfirmed"] = "true"
         return Error(str(error)), False
     return Success(tr("PV plane saved.")), True
 
@@ -481,7 +458,20 @@ def _plane_form(
             **advanced_section,
         ),
         # The page keeps its scroll position, so an error above the form would not be seen
-        Div(status, ConfigButton(tr("Save plane"), type="submit"), cls="mt-4 space-y-4"),
+        Div(
+            status,
+            P(
+                tr(
+                    "The save result is unknown. Reload and check the current planes before trying again."
+                )
+            )
+            if submitted and submitted.get("unconfirmed")
+            else None,
+            ConfigButton(tr("Save plane"), type="submit", disabled=True)
+            if submitted and submitted.get("unconfirmed")
+            else ConfigButton(tr("Save plane"), type="submit"),
+            cls="mt-4 space-y-4",
+        ),
         enctype="application/x-www-form-urlencoded",
         hx_post=request_url_for("/eosdash/wizard"),
         hx_target="#page-content",
@@ -512,20 +502,14 @@ def PVPlanesEditor(
     """Render the PV plane editor and one form to add a plane."""
     cards = []
     recover = False
-    if submitted and submitted.get("plane_index") == "new":
-        stored = _stored_index(submitted, planes)
-        try:
-            if stored is not None and planes[stored] == _submitted_plane(submitted):
-                submitted, status = None, Success(tr("PV plane saved."))
-        except ValueError:
-            pass
     if submitted and submitted.get("plane_index") != "new":
         try:
             index = int(submitted["plane_index"])
             shown = json.loads(str(submitted["shown"]))
             recover = index < 0 or index >= len(planes) or planes[index] != shown
             if (
-                recover
+                not submitted.get("unconfirmed")
+                and recover
                 and 0 <= index < len(planes)
                 and planes[index] == _submitted_plane(submitted)
             ):
