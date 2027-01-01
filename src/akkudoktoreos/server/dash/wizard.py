@@ -1596,10 +1596,14 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             assignment_error = "invalid sensor assignment"
         if assignment_error:
             return Error(
-                tr("Could not confirm the sensor assignment. Search again and check the setting before retrying.")
+                tr(
+                    "Could not confirm the sensor assignment. Search again and check the setting before retrying."
+                )
             )
         return Success(
-            tr("Sensor saved. Save other edits before reopening this step to see the setting. Search again to add another sensor.")
+            tr(
+                "Sensor saved. Save other edits before reopening this step to see the setting. Search again to add another sensor."
+            )
         )
     if step.id == "pv" and action == "preview_homeassistant_forecast":
         return _homeassistant_forecast_preview(eos_host, eos_port)
