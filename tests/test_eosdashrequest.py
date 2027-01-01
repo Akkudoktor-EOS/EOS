@@ -233,6 +233,7 @@ class TestTabAddresses:
     TABS = [
         ("/eosdash/plan", "Plan"),
         ("/eosdash/prediction", "Prediction"),
+        ("/eosdash/gridload", "GridLoad"),
         ("/eosdash/configuration", "Configuration"),
         ("/eosdash/profile", "Profile"),
         ("/eosdash/wizard", "Wizard"),

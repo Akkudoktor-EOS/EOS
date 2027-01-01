@@ -381,6 +381,26 @@ class TestSaveEOSState:
         assert "The save of the predictions did not end within" in caplog.text
 
     @pytest.mark.asyncio
+    async def test_the_grid_load_does_not_make_a_stop_longer(
+        self, monkeypatch: pytest.MonkeyPatch, measurement: SimpleNamespace
+    ) -> None:
+        """Its save runs beside that of the predictions, so they share the time limit."""
+        from akkudoktoreos.server import eos
+
+        started = asyncio.Event()
+
+        async def grid_load_save() -> None:
+            started.set()
+
+        monkeypatch.setattr(eos, "GridLoad", lambda: SimpleNamespace(save=grid_load_save))
+        monkeypatch.setattr(eos, "save_predictions", started.wait)
+        monkeypatch.setattr(eos, "cache_save", Mock())
+
+        await asyncio.wait_for(eos.save_eos_state(), timeout=1)
+
+        assert started.is_set()
+
+    @pytest.mark.asyncio
     async def test_the_periodic_save_of_the_measurements_is_a_job_of_its_own(
         self,
         config_eos: ConfigEOS,

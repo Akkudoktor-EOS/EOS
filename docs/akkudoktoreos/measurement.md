@@ -234,6 +234,12 @@ determined from the device configuration by read-only configuration options:
 - `measurement_key_power_l3_w`
 - `measurement_key_power_3_phase_sym_w`
 
+## Grid Voltage and Power
+
+The [grid load index](#gridload-page) reads voltages in `V` and powers in `W` under the measurement
+keys in `gridload.connections` and `gridload.transformer`. They need no `measurement.channels` entry.
+A voltage channel has the quantity `voltage`.
+
 ## Heat Source and Thermal Zone Sensors
 
 The sensors of heat sources (`devices.heat_sources`) and thermal zones (`thermal.zones`) are stored

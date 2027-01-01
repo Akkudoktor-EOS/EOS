@@ -58,6 +58,7 @@ from akkudoktoreos.server.dash.context import (
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
+from akkudoktoreos.server.dash.gridload import GridLoad
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction, PredictionDetails
 from akkudoktoreos.server.dash.profile import Profile
@@ -515,6 +516,7 @@ def dashboard(request: Request, content: Union[Div, str]) -> DashboardPage:
             {
                 tr("Plan"): "/eosdash/plan",
                 tr("Prediction"): "/eosdash/prediction",
+                tr("Grid load"): "/eosdash/gridload",
                 tr("Config"): "/eosdash/configuration",
                 tr("Profiles"): "/eosdash/profile",
                 tr("Setup"): "/eosdash/wizard",
@@ -913,6 +915,20 @@ def get_eosdash_prediction_details(request: Request, data: dict) -> tuple[Div, D
         PredictionDetails: The charts of the weather and of the entire forecast.
     """
     return PredictionDetails(*eos_server(), display_parameters(data, "dark"))
+
+
+@app.get("/eosdash/gridload")
+def get_eosdash_gridload(request: Request, data: dict) -> Union[str, DashboardPage]:
+    """Serve the EOSdash page of the grid load index.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Optional query data; the page only gets the dark mode.
+
+    Returns:
+        The page for a swap of htmx, and the whole page for each other request.
+    """
+    return tab_page(request, GridLoad(*eos_server(), display_parameters(data, "dark")))
 
 
 @app.get("/eosdash/health")

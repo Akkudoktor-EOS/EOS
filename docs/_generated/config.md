@@ -12,6 +12,7 @@
 ../_generated/configeosdash.md
 ../_generated/configfeedintariff.md
 ../_generated/configgeneral.md
+../_generated/configgridload.md
 ../_generated/configload.md
 ../_generated/configlogging.md
 ../_generated/configmeasurement.md

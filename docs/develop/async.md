@@ -29,6 +29,7 @@ schedules and supervises all periodic and asynchronous work.
   | `cache_clear` | `cache_clear` | `cache/cleanup_interval` | Removes expired entries from the cache. |
   | `save_measurements` | `save_measurements` | `database/autosave_interval_sec` | Persists in‑memory measurement data to the database. |
   | `save_predictions` | `save_predictions` | `database/autosave_interval_sec` | Persists in‑memory prediction data to the database. Waits while a prediction update runs. |
+  | `update_grid_load` | `update_grid_load` | `gridload/interval_sec` | Evaluates new measurements for the grid load index. Does nothing while it is switched off. |
   | `compact_eos_database` | `compact_eos_database` | `database/compaction_interval_sec` | Compacts and vacuums the database to reclaim space and improve performance. |
   | `manage_energy` | `ems_manage_energy` | `ems/interval` | Core energy management loop: triggers predictions, optimisation, and device control. |
 
@@ -167,9 +168,10 @@ At a shutdown the server takes these steps, one after the other:
    longer are cancelled.
 2. The Retention Manager’s task is cancelled, and the server waits up to 10 seconds for in‑flight
    jobs to finish.
-3. `save_eos_state()` saves the configuration, the measurements, the predictions and the cache. It
-   waits up to 5 seconds each for the measurements and for the predictions, as a prediction update
-   can lock the predictions for minutes. After that EOS goes on. A measurement file that is not
+3. `save_eos_state()` saves the configuration, the measurements, the predictions, the grid load and
+   the cache. It waits up to 5 seconds for the measurements and then up to 5 seconds for the
+   predictions and the grid load together, as a prediction update can lock the predictions for
+   minutes. After that EOS goes on. A measurement file that is not
    completely written until the process ends keeps its previous content.
 4. EOSdash is stopped, which takes up to 5 seconds.
 

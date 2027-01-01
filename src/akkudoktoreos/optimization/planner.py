@@ -20,7 +20,7 @@ from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.devices.models.thermal import clip_heat_plan
 from akkudoktoreos.optimization.kernel.problem import Plan
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
-from akkudoktoreos.optimization.objective import Objective
+from akkudoktoreos.optimization.objective import Objective, ObjectiveBreakdown
 from akkudoktoreos.optimization.request.devices import (
     APPLIANCE_COUNT_INVALID,
     APPLIANCE_NOT_PLANNED,
@@ -276,6 +276,20 @@ def _protection_warnings(task: PlanningTask, result: SimulationResult) -> list[P
     return warnings
 
 
+def _at_real_prices(found: SearchResult, real: ObjectiveBreakdown) -> SearchResult:
+    """Return a result of a search with surcharges with the objective at the real prices.
+
+    The start keeps its distance to the plan as the search saw it: at the real prices alone the
+    plan can be dearer than its start, because it also avoids the loaded transformer.
+    """
+    gain = found.start_objective.total_eur - found.objective.total_eur
+    return replace(
+        found,
+        objective=real,
+        start_objective=replace(found.start_objective, total_eur=real.total_eur + gain),
+    )
+
+
 def _plan(
     task: PlanningTask,
     previous: Optional[WarmStart],
@@ -285,12 +299,16 @@ def _plan(
     """Search one task and build its representations (see ``run_planning``)."""
     problem = task.problem
     objective = Objective(problem, task.objective)
-    search = DeviceSearch(problem, objective, task.space, task.search)
+    searched, search_objective = task, objective
+    if task.surcharge is not None:
+        searched = replace(task, problem=task.surcharge.applied_to(problem))
+        search_objective = Objective(searched.problem, task.objective)
+    search = DeviceSearch(searched.problem, search_objective, task.space, task.search)
     start = shifted_start(task, previous)
     found = search.solve(start, affected=affected)
     held: dict[str, int] = {}
     if any(violation.device == "thermal" for violation in found.violations):
-        found, held = _hold_valid_heat(task, objective, search, found, start)
+        found, held = _hold_valid_heat(searched, search_objective, search, found, start)
     if found.violations:
         first = found.violations[0]
         raise ValueError(
@@ -303,6 +321,8 @@ def _plan(
             "values of vehicle energy (soc_value_steps)."
         )
     result = simulate(problem, found.plan)
+    if task.surcharge is not None:
+        found = _at_real_prices(found, objective.evaluate(found.plan, result))
     stats = found.stats
     statistics: dict[str, Any] = {
         "passes": stats.passes,

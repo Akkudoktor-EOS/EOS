@@ -592,7 +592,8 @@ def test_another_kind_of_heat_distribution_replaces_the_former_one(file: Path) -
 def test_eosdash_shows_one_card_for_the_whole_household() -> None:
     """Its fields depend on each other, so it can only be created or removed as a whole."""
     details = create_config_details(ConfigEOS, {"measurement": {"household": None}})
-    assert [key for key in details if "household" in key] == ["measurement.household"]
+    household = [key for key in details if key.startswith("measurement.household")]
+    assert household == ["measurement.household"]
 
 
 @pytest.mark.parametrize(
