@@ -72,7 +72,10 @@ from akkudoktoreos.config.config import (
     SettingsEOS,
     configuration_change,
 )
-from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configabc import (
+    is_home_assistant_addon,
+    validating_partial_update,
+)
 from akkudoktoreos.config.configencrypt import (
     PASSWORD_MIN_LENGTH,
     decrypt_config,
@@ -1347,7 +1350,8 @@ def fastapi_config_put(
                 direct_marketing=uses_direct_marketing(body, config.feedintariff),
             )
             if converted is not devices:
-                settings.devices = DevicesCommonSettings.model_validate(converted)
+                with validating_partial_update():
+                    settings.devices = DevicesCommonSettings.model_validate(converted)
         if settings.optimization and isinstance(body.get("optimization"), dict):
             settings.optimization = OptimizationCommonSettings.model_validate(
                 client_optimization_settings(body["optimization"])

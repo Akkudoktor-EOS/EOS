@@ -10,6 +10,7 @@ from typing import Optional
 
 import numpy as np
 
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.optimization.kernel.problem import PlanningProblem
 
 
@@ -32,6 +33,9 @@ class SearchSettings:
             ``pv_charge_switchable``.
         battery_pv_limitable: Per battery whether a plan may limit its PV charge power; a missing
             entry means no. Only used with a grid export limit.
+        battery_modes: Operation modes a battery supports, per battery; None or a missing entry
+            means all. They restrict the levels and switches above. Grid charging is restricted
+            by the charge rates of the battery (``StorageParams.charge_rates``).
         soc_nodes: Least number of nodes of the state of charge grid of the single device
             planning.
         soc_nodes_max: Most nodes. The grid is refined while the planning stays below
@@ -104,6 +108,7 @@ class SearchSettings:
     min_improvement_eur: float = 1e-9
     appliance_joint_limit: int = 400
     battery_pv_limitable: tuple[bool, ...] = ()
+    battery_modes: tuple[Optional[frozenset[str]], ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the levels."""
@@ -127,18 +132,29 @@ class SearchSettings:
         if unknown:
             raise ValueError(f"Unknown pair moves {sorted(unknown)}.")
 
+    def supports(self, battery: int, mode: BatteryOperationMode) -> bool:
+        """Return whether a battery supports an operation mode."""
+        own = self.battery_modes[battery] if battery < len(self.battery_modes) else None
+        return own is None or mode in own
+
     def discharge_levels_of(self, battery: int) -> tuple[float, ...]:
         """Return the discharge ceilings of a battery, ascending (its own list or the common one)."""
+        if not self.supports(battery, BatteryOperationMode.SELF_CONSUMPTION):
+            return ()
         own = self.battery_discharge_levels
         return tuple(sorted(own[battery] if battery < len(own) else self.discharge_levels))
 
     def export_levels_of(self, battery: int) -> tuple[float, ...]:
         """Return the export levels of a battery, ascending (its own list or the common one)."""
+        if not self.supports(battery, BatteryOperationMode.GRID_SUPPORT_EXPORT):
+            return ()
         own = self.battery_export_levels
         return tuple(sorted(own[battery] if battery < len(own) else self.export_levels))
 
     def pv_switchable_of(self, battery: int) -> bool:
         """Return whether PV charging of a battery may be switched off."""
+        if not self.supports(battery, BatteryOperationMode.IDLE):
+            return False
         own = self.battery_pv_switchable
         return own[battery] if battery < len(own) else self.pv_charge_switchable
 

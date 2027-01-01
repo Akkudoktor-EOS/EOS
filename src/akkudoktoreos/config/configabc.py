@@ -102,6 +102,25 @@ def validating_with(general: Any) -> Iterator[None]:
         _validated_general.reset(token)
 
 
+# Whether the validated settings are only a part, to be merged into the configuration in use.
+_partial_update: ContextVar[bool] = ContextVar("partial_update", default=False)
+
+
+@contextmanager
+def validating_partial_update() -> Iterator[None]:
+    """Validate settings that may leave out others they depend on (``is_partial_update``)."""
+    token = _partial_update.set(True)
+    try:
+        yield
+    finally:
+        _partial_update.reset(token)
+
+
+def is_partial_update() -> bool:
+    """Return whether a check across settings has to wait for the merged configuration."""
+    return _partial_update.get()
+
+
 def to_site_datetime(value: Any) -> DateTime:
     """Convert a date input of the settings; without timezone it is local time at the site.
 

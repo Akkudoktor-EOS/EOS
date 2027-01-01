@@ -173,6 +173,7 @@ and can report a target and lower limit below protection.
 | `devices.batteries.<id>.discharge_rates` | Available discharge levels with a capable adapter, default 0.1 … 1.0 |
 | `devices.batteries.<id>.pv_charge_switchable` | PV charging may be switched off per slot, default off |
 | `devices.batteries.<id>.adapter_supports_pv_charge_limit` | PV charge power limited per slot, default off |
+| `devices.batteries.<id>.supported_operation_modes` | Modes the battery can carry out, default all |
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
 | `devices.batteries.<id>.reserve_soc_time_windows` | Active windows, see [Automatic Optimization](optimauto.md) |
 | `devices.batteries.<id>.reserve_mode` | `window` (default): a state of charge to keep; `load_margin`: more load ahead |
@@ -499,6 +500,45 @@ search chooses no other combination, because no mode carries it; if
 a plan with one ever reaches the solution, building it is an error. The columns `<id>_<mode>_op_mode` and
 `<id>_<mode>_op_factor` of the solution and the instructions carry the active mode's factor, so the
 Home Assistant and Node-RED adapters need no change.
+
+#### Supported operation modes
+
+Some batteries can follow only part of the modes. `devices.batteries.<id>.supported_operation_modes`
+lists the ones a battery can carry out, and the plan uses no other. Without the list the plan uses
+all of them. For a battery that can be charged from the grid, switched off or left to its own
+control:
+
+```json
+{
+  "pv_charge_switchable": true,
+  "supported_operation_modes": ["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"]
+}
+```
+
+- The list only restricts. `IDLE` also needs `pv_charge_switchable`, and `GRID_SUPPORT_EXPORT`
+  direct marketing. A list with `IDLE` but without `pv_charge_switchable` is rejected.
+- At least one of `IDLE`, `SELF_CONSUMPTION` and `NON_EXPORT` is required. The other modes are not
+  possible with a full or an empty battery.
+- With only `SELF_CONSUMPTION` the battery runs on its own and the plan follows it.
+- With `SELF_CONSUMPTION` and `FORCED_CHARGE` alone a full battery cannot be held for later: the plan
+  does not charge a full battery from the grid only to keep it from discharging.
+- With `adapter_supports_peak_shaving` a reserve (`reserve_mode` `window`) holds the battery where
+  it limits the discharge. A battery with `SELF_CONSUMPTION` in its list then also needs
+  `NON_EXPORT`, and `IDLE` with `adapter_supports_pv_charge_limit`.
+- A periodic full charge is held with PV only if `FORCED_CHARGE` is not in the list. If
+  `NON_EXPORT` is missing as well, a full charge from the grid (`full_charge_allow_grid`) that waits
+  for its measurement (`full_charge_completion` `measurement`) is rejected. EOS only logs a warning
+  if the interval comes from the battery profile. While such a full charge is held, and also with
+  an inverter that cannot charge from the grid, runs fail with the battery, the time slot and the
+  reason.
+- If you change the list and the next run gives no new plan, EOS checks the rest of the last plan.
+  If a battery needs a mode there that is no longer in its list, its instructions are removed from
+  the plan. The instructions of the other devices stay. Without another device, you can still read
+  the plan, but its `valid_until` is set to the time of that run. EOS does not take back the last
+  command it already sent to a device.
+- The value of the energy left at the end of the control horizon assumes that every battery can be
+  held (`NON_EXPORT`) and that it saves grid import. In the mode `AUTO` it is zero if no battery has
+  `SELF_CONSUMPTION` in its list, also if the battery can sell the energy or cap import peaks.
 
 The electrical instruction plan expires at `valid_until`, the end of its control horizon.
 An adapter that schedules instructions locally must also expire them at this time. The
