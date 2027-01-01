@@ -496,10 +496,12 @@ class TestPrediction:
             assert page.select(".prediction-days label")[2].text.strip() == "Entire forecast"
             assert page.select_one("[data-forecast-day='2'][hidden] > #prediction-entire")
             assert "load[" not in details["hx-trigger"]
+            assert not details.has_attr("open")
         else:
             assert "Can not retrieve predictions" in page.text
             assert page.select_one("#prediction-entire")
             assert "load[" in details["hx-trigger"]
+            assert details.has_attr("open")
         answer = to_xml(prediction.PredictionDetails("localhost", 8503))
         entire = BeautifulSoup(answer, "html.parser").select_one(
             "#prediction-entire[hx-swap-oob='innerHTML']"

@@ -608,7 +608,7 @@ def _details_section(dark: bool, now: bool = False) -> FT:
 
     Args:
         dark: Use the colors of the dark mode.
-        now: Load without waiting for a person.
+        now: Open the section and load without waiting for a person.
     """
     show_text = "document.querySelectorAll('.prediction-details').forEach(e => e.textContent = "
     missing = "!document.querySelector('.prediction-details [data-root-id]')"
@@ -630,6 +630,7 @@ def _details_section(dark: bool, now: bool = False) -> FT:
         hx_target="#prediction-weather",
         hx_swap="innerHTML",
         hx_vals=json.dumps({"dark": str(dark).lower()}),
+        open=now,
         **{
             "hx-on::before-request": f"{show_text}this.dataset.loading)",
             "hx-on::response-error": f"{show_text}this.dataset.failed)",
