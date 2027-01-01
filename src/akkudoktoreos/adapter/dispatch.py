@@ -9,7 +9,15 @@ import pandas as pd
 from akkudoktoreos.adapter.adapterabc import instruction_payload
 from akkudoktoreos.core.ems import EnergyManagement
 from akkudoktoreos.core.emplan import EnergyManagementPlan
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, compare_datetimes, to_datetime
+
+
+def _before(first: DateTime, second: DateTime) -> bool:
+    """Compare instants, retaining subsecond precision at a dispatch boundary."""
+    comparison = compare_datetimes(first, second)
+    if comparison.time_diff == 0:
+        return first.microsecond < second.microsecond
+    return comparison.lt
 
 
 def plan_status(
@@ -46,15 +54,15 @@ def plan_status(
             else None
         ),
     )
-    if plan.generated_at.timestamp() > now.timestamp():
+    if _before(now, plan.generated_at):
         return "invalid", attributes
     if not plan.instructions:
         return "empty", attributes
     if plan.valid_until is None:
         return "unbounded", attributes
-    if now.timestamp() >= plan.valid_until.timestamp():
+    if not _before(now, plan.valid_until):
         return "expired", attributes
-    if plan.valid_from is not None and now.timestamp() < plan.valid_from.timestamp():
+    if plan.valid_from is not None and _before(now, plan.valid_from):
         return "pending", attributes
     for instruction in plan.get_active_instructions(now):
         if instruction.resource_id not in resources:
@@ -71,9 +79,12 @@ def plan_status(
             item.execution_time
             for item in plan.instructions
             if item.resource_id == instruction.resource_id
-            and item.execution_time.timestamp() > now.timestamp()
+            and _before(now, item.execution_time)
         )
-        end = min(ends, key=lambda value: value.timestamp())
+        end = ends[0]
+        for candidate in ends[1:]:
+            if _before(candidate, end):
+                end = candidate
         attributes["instructions"][instruction.resource_id] = {
             "mode": mode.lower(),
             **values,

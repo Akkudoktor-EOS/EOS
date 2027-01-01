@@ -75,6 +75,19 @@ class TestPlanStatus:
         empty = EnergyManagementPlan(id="plan1", generated_at=now, instructions=[])
         assert plan_status(empty, now, set())[0] == "empty"
 
+    def test_plan_expiry_respects_subsecond_boundary(self):
+        now = to_datetime("2026-01-01T10:00:00.500000Z", in_timezone="UTC")
+        instruction = FRBCInstruction(
+            id="battery1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
+            operation_mode_id="IDLE", operation_mode_factor=0.0,
+        )
+        plan = EnergyManagementPlan(
+            id="plan1", generated_at=now.subtract(minutes=1),
+            valid_until=now.add(microseconds=100000), instructions=[instruction],
+        )
+        assert plan_status(plan, now, {"battery1"})[0] == "active"
+        assert plan_status(plan, now.add(microseconds=100000), {"battery1"})[0] == "expired"
+
     def test_snapshot_contains_only_selected_instructions_bounded_by_next_instruction(self):
         now = to_datetime("2026-01-01T10:00:00Z", in_timezone="UTC")
 
