@@ -71,6 +71,9 @@ fields are `adapter.homeassistant.token`, `adapter.mqtt.password`,
 `pvforecast.vrm.token`, and `api_key` under `pvforecast.forecastsolar`,
 `pvforecast.pvnode` and `pvforecast.solcast`.
 
+The boolean `adapter.homeassistant.publish_plan_status` is included in the snapshot; it records
+whether the optional plan status output is enabled, without identifying any entities.
+
 The snapshot omits the following settings.
 
 - `general.latitude`, `general.longitude`, `general.timezone_override`,
