@@ -1000,32 +1000,6 @@ class HomeAssistantAdapter(AdapterProvider):
             )
 
         solution_values = active_solution_values(self.ems)
-        instruction_states = active_instruction_states(self.ems)
-        if self.config.adapter.homeassistant.publish_plan_status:
-            plan = self.ems.plan()
-            try:
-                available = await self._request(self._plan_status_entity_available)
-                if not available:
-                    logger.error(
-                        "Cannot publish plan status: '{}' belongs to another entity.",
-                        PLAN_STATUS_ENTITY_ID,
-                    )
-                else:
-                    resources = {
-                        entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
-                        for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
-                        or []
-                    } & instruction_states.keys()
-                    state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
-                    attributes[PLAN_STATUS_OWNER_KEY] = PLAN_STATUS_OWNER_VALUE
-                    await self._request(
-                        self.set_entity_state, PLAN_STATUS_ENTITY_ID, state, attributes
-                    )
-            except HomeAssistantUnreachable:
-                raise
-            except Exception as e:
-                logger.error("Cannot publish Home Assistant plan status: {}", type(e).__name__)
-
         if solution_values:  # none or outdated: keep the last values
             self._known_solution_keys |= solution_values.keys()
             for entity_id in self.config.adapter.homeassistant.solution_entity_ids or []:
@@ -1053,6 +1027,7 @@ class HomeAssistantAdapter(AdapterProvider):
                     raise
                 except Exception as e:
                     logger.error(f"{e}")
+        instruction_states = active_instruction_states(self.ems)
         for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids or []:
             resource_id = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
             if resource_id not in instruction_states or by_mqtt(resource_id, device=True):
@@ -1064,3 +1039,29 @@ class HomeAssistantAdapter(AdapterProvider):
                 raise
             except Exception as e:
                 logger.error(f"{e}")
+
+        # Last: its requests must not delay the other entities, e.g. by a timeout.
+        if self.config.adapter.homeassistant.publish_plan_status:
+            plan = self.ems.plan()
+            try:
+                available = await self._request(self._plan_status_entity_available)
+                if not available:
+                    logger.error(
+                        "Cannot publish plan status: '{}' belongs to another entity.",
+                        PLAN_STATUS_ENTITY_ID,
+                    )
+                else:
+                    resources = {
+                        entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
+                        for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
+                        or []
+                    } & instruction_states.keys()
+                    state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
+                    attributes[PLAN_STATUS_OWNER_KEY] = PLAN_STATUS_OWNER_VALUE
+                    await self._request(
+                        self.set_entity_state, PLAN_STATUS_ENTITY_ID, state, attributes
+                    )
+            except HomeAssistantUnreachable:
+                raise
+            except Exception as e:
+                logger.error("Cannot publish Home Assistant plan status: {}", type(e).__name__)

@@ -1267,17 +1267,30 @@ class TestHomeAssistantAdapterDispatch:
 
     @pytest.mark.asyncio
     async def test_publishes_plan_status_only_when_enabled(self, adapter, config_eos):
+        """The status is sent last: a slow status request must not delay the other entities."""
         ad, set_state = adapter
         config_eos.adapter.homeassistant.publish_plan_status = True
         attributes = {"last_dispatch_at": "2026-01-01T10:00:00Z"}
-        with patch(
-            "akkudoktoreos.adapter.homeassistant.plan_status",
-            return_value=("no_plan", attributes),
+
+        def active_states(_ems):
+            # As without the option: read after the solution values, right before they are sent.
+            assert [item.args[0] for item in set_state.call_args_list] == ["sensor.eos_costs_amt"]
+            return {"battery1": ("idle", {})}
+
+        with (
+            patch(
+                "akkudoktoreos.adapter.homeassistant.plan_status",
+                return_value=("no_plan", attributes),
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_instruction_states", active_states
+            ),
         ):
             await ad.update_data()
-        assert set_state.call_args_list[0] == call(
-            "sensor.akkudoktor_eos_plan_status", "no_plan", attributes
-        )
+        assert set_state.call_args_list[1:] == [
+            call("sensor.eos_battery1", "idle", {}),
+            call("sensor.akkudoktor_eos_plan_status", "no_plan", attributes),
+        ]
         assert attributes["eos_plan_status_source"] == "akkudoktoreos"
 
     @pytest.mark.asyncio
