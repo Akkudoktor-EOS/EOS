@@ -52,7 +52,7 @@ def set_value(config_details: dict[str, dict], name: str, value: Any) -> None:
 class TestHomeAssistantConnection:
     @pytest.fixture
     def eos(self, monkeypatch, config):
-        calls = {"update": [], "save": []}
+        calls: dict[str, list[tuple[Any, ...]]] = {"update": [], "save": []}
         monkeypatch.setattr(wizard, "get_config", lambda *_: config)
         monkeypatch.setattr(wizard, "get_readiness", lambda *_: None)
         monkeypatch.setattr(wizard, "config_update", lambda *args: calls["update"].append(args))
@@ -254,6 +254,7 @@ class TestHomeAssistantSensorSearch:
         preview = BeautifulSoup(to_xml(Wizard("localhost", 8503, query)), "html.parser")
         assert get.call_args.kwargs["params"]["role"] == role
         button = preview.find("button", string="Use this sensor")
+        assert button is not None
         Wizard("localhost", 8503, {"wizard_step": "devices", **json.loads(str(button["hx-vals"]))})
         assert json.loads(eos[0][2]["value"]) == {key: "sensor.battery_power"}
         eos.clear()
