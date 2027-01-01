@@ -13,7 +13,11 @@ from akkudoktoreos.adapter.dispatch import (
     clean_value,
     plan_status,
 )
-from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementPlan,
+    FRBCInstruction,
+)
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
