@@ -25,11 +25,14 @@ from akkudoktoreos.optimization.search.actions import (
     drop_cut_charge,
     end_waiting,
     feed_in_first,
+    has_to_idle,
     import_headroom,
     normalize_discharge,
     pv_limit_possible,
+    release_free_holds,
     release_pv_limit,
     release_reserve,
+    resting_plan,
 )
 from akkudoktoreos.optimization.search.checks import Violation, check_plan, repair_plan
 from akkudoktoreos.optimization.search.moves import MoveContext
@@ -44,6 +47,10 @@ from akkudoktoreos.optimization.search.warmstart import (
 STOP_CONVERGED = "converged"
 STOP_MAX_PASSES = "max_passes"
 STOP_TIME = "time"
+
+#: A further start for several batteries has to be cheaper by more than this to win [EUR]. Its plan
+#: holds batteries, and a smaller gain on a forecast does not outweigh what that can cost.
+FURTHER_MARGIN_EUR = 0.01
 
 
 @dataclass(frozen=True)
@@ -104,6 +111,20 @@ class SearchStats:
     winner: str = "cold"
     failed_heat_sources: set[int] = field(default_factory=set)
 
+    def add(self, other: "SearchStats") -> None:
+        """Add the effort of another search; ``stop``, ``starts`` and ``winner`` stay."""
+        self.passes += other.passes
+        self.failed_heat_sources.update(other.failed_heat_sources)
+        self.clipped_slots += other.clipped_slots
+        self.full_simulations += other.full_simulations
+        self.partial_simulations += other.partial_simulations
+        for name in ("accepted", "rejected", "unchanged", "pruned", "excess_eur", "seconds"):
+            target = getattr(self, name)
+            for key, value in getattr(other, name).items():
+                target[key] = target.get(key, 0) + value
+        for key, value in other.excess_max_eur.items():
+            self.excess_max_eur[key] = max(self.excess_max_eur.get(key, 0.0), value)
+
 
 @dataclass(frozen=True, eq=False)
 class SearchResult:
@@ -161,7 +182,12 @@ def _first_changed_slot(old: Plan, new: Plan) -> Optional[int]:
 
 @dataclass
 class _Outcome:
-    """The result of the search of one start."""
+    """The result of the search of one start.
+
+    ``further`` marks the additional starts for several batteries. Their plans may hold batteries,
+    which then do not cover unplanned consumption, so they have to be cheaper by more than
+    ``FURTHER_MARGIN_EUR`` to win.
+    """
 
     plan: Plan
     sim: SimulationResult
@@ -169,6 +195,7 @@ class _Outcome:
     start: ObjectiveBreakdown
     trace: list[float]
     stats: SearchStats
+    further: bool = False
 
 
 class DeviceSearch:
@@ -245,6 +272,7 @@ class DeviceSearch:
                 warm = secure_full_charge(self.problem, self.objective, warm, self.space, settings)
             starts.append((warm, orders[0], affected))
         cold: list[tuple[Plan, str, Sequence[DeviceRef]]] = []
+        resting: Optional[Plan] = None
         if warm is None or settings.warm_start_compare:
             cold_affected = affected if warm is None else ()
             plan = empty_plan(self.problem, self.space, settings)
@@ -254,6 +282,7 @@ class DeviceSearch:
             waiting = feed_in_first(self.problem, plan, settings)
             if waiting is not None:
                 cold += [(waiting, order, cold_affected) for order in orders]
+            resting = resting_plan(self.problem, plan, settings)
             if settings.rule_starts:
                 rule = vehicle_rule_plan(self.problem, self.objective, self.space, settings)
                 if rule is not None and settings.secure_targets:
@@ -277,15 +306,33 @@ class DeviceSearch:
         searches = [self] + [
             DeviceSearch(self.problem, self.objective, self.space, settings) for _ in starts[1:]
         ]
-        if len(starts) == 1:
+        if len(starts) == 1 and resting is None:
             outcomes = [self._search_from(*starts[0], deadline)]
         else:
-            with ThreadPoolExecutor(max_workers=len(starts)) as pool:
+            with ThreadPoolExecutor(max_workers=len(starts) + 2) as pool:
                 futures = [
                     pool.submit(search._search_from, begin, order, ev, deadline)
                     for search, (begin, order, ev) in zip(searches, starts)
                 ]
+                if resting is not None:
+                    # Two more starts, because several batteries block each other in the empty plan.
+                    idle, charging = (
+                        DeviceSearch(self.problem, self.objective, self.space, settings)
+                        for _ in range(2)
+                    )
+                    futures += [
+                        pool.submit(idle._search_from, resting, orders[0], cold_affected, deadline),
+                        pool.submit(
+                            charging._search_charging_first,
+                            plan,
+                            orders[0],
+                            cold_affected,
+                            deadline,
+                        ),
+                    ]
                 outcomes = [future.result() for future in futures]
+                if resting is not None:
+                    outcomes[-2:] = [replace(outcome, further=True) for outcome in outcomes[-2:]]
         limits_pv = any(
             pv_limit_possible(self.problem, settings, battery)
             for battery in range(len(self.problem.batteries))
@@ -296,7 +343,8 @@ class DeviceSearch:
         cold_outcomes = outcomes[1:] if warm is not None else outcomes
         # A candidate whose plan fails the check of the allowed values (the check the planner
         # makes at the end) never wins while another one passes it.
-        best, best_valid = self._cheapest_valid(cold_outcomes or outcomes)
+        candidates = cold_outcomes or outcomes
+        best, best_valid = self._cheapest_valid(candidates)
         if cold_outcomes and settings.refine_factor > 1:
             # A finer state of charge grid for the best plan: the coarse grid of the starts
             # misses improvements the finer one finds, so the best plan is searched again.
@@ -305,19 +353,42 @@ class DeviceSearch:
                 dp_transitions=settings.dp_transitions * settings.refine_factor,
                 refine_factor=1,
             )
+            coarse = [best]
+            usual = cold_outcomes[: len(cold)]
+            if all(best is not outcome for outcome in usual):
+                # One of the two further starts leads. The best of the usual starts can overtake it
+                # on the finer grid, so it is searched again too: they never make the plan worse.
+                coarse.append(self._cheapest_valid(usual)[0])
             refiners = [
-                DeviceSearch(self.problem, self.objective, self.space, fine) for _ in orders
+                (DeviceSearch(self.problem, self.objective, self.space, fine), outcome, order)
+                for outcome in coarse
+                for order in orders
             ]
             with ThreadPoolExecutor(max_workers=len(refiners)) as pool:
                 futures = [
-                    pool.submit(search._search_from, best.plan, order, (), deadline)
-                    for search, order in zip(refiners, orders)
+                    pool.submit(search._search_from, outcome.plan, order, (), deadline)
+                    for search, outcome, order in refiners
                 ]
-                refined = [future.result() for future in futures]
+                refined = [
+                    replace(future.result(), further=outcome.further)
+                    for future, (_, outcome, _) in zip(futures, refiners)
+                ]
             if limits_pv:
                 refined = [self._finished(outcome, deadline) for outcome in refined]
             outcomes += refined
-            best, best_valid = self._cheapest_valid(cold_outcomes + refined)
+            candidates = cold_outcomes + refined
+            best, best_valid = self._cheapest_valid(candidates)
+        finished = limits_pv or resting is not None
+        if resting is not None:
+            # Finishing can lower the objective of a plan (charging that an import limit cuts is
+            # dropped). A further start must not win by less than that, so compare the results.
+            if not limits_pv:
+                candidates = [self._finished(outcome, deadline) for outcome in candidates]
+                if warm_outcome is not None:
+                    warm_outcome = self._finished(warm_outcome, deadline)
+            best, best_valid = self._cheapest_valid(candidates, FURTHER_MARGIN_EUR)
+            if best.further:
+                best = self._without_free_holds(best, deadline)
         winner = "cold"
         if warm_outcome is not None:
             if not cold_outcomes:
@@ -335,21 +406,11 @@ class DeviceSearch:
                 # The warm start keeps the plan calm: it wins unless the best cold plan is
                 # cheaper by more than the margin (or fails the check).
                 best, winner = warm_outcome, "warm"
-        if not limits_pv:
+        if not finished:
             best = self._finished(best, deadline)
         stats = SearchStats(stop=best.stats.stop, starts=len(outcomes), winner=winner)
         for outcome in outcomes:
-            stats.passes += outcome.stats.passes
-            stats.failed_heat_sources.update(outcome.stats.failed_heat_sources)
-            stats.clipped_slots += outcome.stats.clipped_slots
-            stats.full_simulations += outcome.stats.full_simulations
-            stats.partial_simulations += outcome.stats.partial_simulations
-            for name in ("accepted", "rejected", "unchanged", "pruned", "excess_eur", "seconds"):
-                target = getattr(stats, name)
-                for key, value in getattr(outcome.stats, name).items():
-                    target[key] = target.get(key, 0) + value
-            for key, value in outcome.stats.excess_max_eur.items():
-                stats.excess_max_eur[key] = max(stats.excess_max_eur.get(key, 0.0), value)
+            stats.add(outcome.stats)
         stats.seconds["total"] = time.perf_counter() - clock
         self._plan, self._sim, self._breakdown = best.plan, best.sim, best.breakdown
         self._trace, self._stats = best.trace, stats
@@ -381,18 +442,41 @@ class DeviceSearch:
         trace = list(outcome.trace)
         if final is not kept and breakdown.total_eur < trace[-1] - ROUNDING_EUR:
             trace.append(breakdown.total_eur)  # newly curtailed PV is stored
-        return _Outcome(final, sim, breakdown, outcome.start, trace, outcome.stats)
+        return replace(outcome, plan=final, sim=sim, breakdown=breakdown, trace=trace)
 
     def _passes_check(self, outcome: "_Outcome") -> bool:
         """Return whether the plan of an outcome has no violation of the allowed values."""
         return not check_plan(self.problem, outcome.plan, self.space, self.settings)
 
-    def _cheapest_valid(self, candidates: Sequence["_Outcome"]) -> tuple["_Outcome", bool]:
+    def _without_free_holds(self, outcome: "_Outcome", deadline: Optional[float]) -> "_Outcome":
+        """Return an outcome whose batteries are released where holding them gains nothing."""
+        plan = release_free_holds(
+            self.problem, self.objective, outcome.plan, self.settings, deadline
+        )
+        if plan is outcome.plan:
+            return outcome
+        sim = simulate(self.problem, plan)
+        released = replace(
+            outcome, plan=plan, sim=sim, breakdown=self.objective.evaluate(plan, sim)
+        )
+        if not self._passes_check(released):
+            return outcome
+        if released.breakdown.total_eur < outcome.trace[-1] - ROUNDING_EUR:
+            released.trace = [*outcome.trace, released.breakdown.total_eur]
+        return released
+
+    def _cheapest_valid(
+        self, candidates: Sequence["_Outcome"], further_margin_eur: float = ROUNDING_EUR
+    ) -> tuple["_Outcome", bool]:
         """Return the cheapest candidate that passes the check, and whether one does.
 
-        If none passes, the cheapest one is returned (the caller reports its violations).
+        If none passes, the cheapest one is returned (the caller reports its violations). A
+        further start only wins if it is cheaper by more than ``further_margin_eur``.
         """
-        ordered = sorted(candidates, key=lambda outcome: outcome.breakdown.total_eur)
+        ordered = sorted(
+            candidates,
+            key=lambda outcome: outcome.breakdown.total_eur + outcome.further * further_margin_eur,
+        )
         for outcome in ordered:
             if self._passes_check(outcome):
                 return outcome, True
@@ -415,6 +499,30 @@ class DeviceSearch:
         return _Outcome(
             self._plan, self._sim, self._breakdown, start, list(self._trace), self._stats
         )
+
+    def _search_charging_first(
+        self, plan: Plan, order: str, affected: Sequence[DeviceRef], deadline: Optional[float]
+    ) -> "_Outcome":
+        """Search without idling batteries, then from that plan with all controls.
+
+        In the first search the PV charging of a battery is only off while it exports, or where its
+        PV charge limit is 0, or if the battery has to idle (``has_to_idle``).
+        Every plan of the first search is allowed in the second one, so the result is never worse
+        than the plan of the first search.
+        """
+        switchable = tuple(
+            self.settings.pv_switchable_of(battery)
+            and has_to_idle(self.problem, self.settings, battery)
+            for battery in range(len(self.problem.batteries))
+        )
+        always = replace(self.settings, battery_pv_switchable=switchable)
+        first = DeviceSearch(self.problem, self.objective, self.space, always)._search_from(
+            plan, order, affected, deadline
+        )
+        outcome = self._search_from(first.plan, order, (), deadline)
+        outcome.stats.add(first.stats)
+        # The start and the trace belong to both searches; the second begins where the first ended.
+        return replace(outcome, start=first.start, trace=first.trace + outcome.trace[1:])
 
     def _finish_timed_out_heat(self) -> None:
         """Offer a bounded heat seed for any source still off when the search ran out of time."""

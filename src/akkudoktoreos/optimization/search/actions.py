@@ -124,6 +124,30 @@ def export_possible(problem: PlanningProblem, battery: int) -> bool:
     )
 
 
+def usable_discharge_levels(
+    problem: PlanningProblem, settings: SearchSettings, battery: int
+) -> tuple[float, ...]:
+    """Return the discharge ceilings a battery can have now, ascending; empty without discharge.
+
+    The battery can be unable to although its mode allows it, e.g. because it is too cold.
+    """
+    unit = problem.batteries[battery]
+    if unit.max_discharge_power_w <= 0.0 or unit.capacity_wh <= 0.0:
+        return ()
+    return settings.discharge_levels_of(battery)
+
+
+def has_to_idle(problem: PlanningProblem, settings: SearchSettings, battery: int) -> bool:
+    """Return whether a battery that does not charge from the grid or export can only be off.
+
+    Without the mode ``NON_EXPORT`` it can not hold its energy while it charges from PV.
+    """
+    return not (
+        settings.supports(battery, BatteryOperationMode.NON_EXPORT)
+        or usable_discharge_levels(problem, settings, battery)
+    )
+
+
 def held_slots(problem: PlanningProblem, battery: int) -> int:
     """Return the number of slots from slot 0 in which a battery holds its full charge."""
     hold = int(problem.batteries[battery].full_charge_hold_slots)
@@ -472,6 +496,89 @@ def feed_in_first(problem: PlanningProblem, plan: Plan, settings: SearchSettings
     return waiting
 
 
+def resting_plan(problem: PlanningProblem, plan: Plan, settings: SearchSettings) -> Optional[Plan]:
+    """Return ``plan`` with every battery off that can switch off its PV charging, as a start plan.
+
+    In the empty plan every battery takes the PV surplus. The batteries are planned one at a time,
+    so each of them sees the surplus the others take and none moves its charging to the slots with
+    the lowest feed-in tariff. Next to batteries that are off, the first one plans freely. A
+    battery that ``plan`` charges from the grid keeps its actions: that secures its full charge.
+    A battery that holds its full charge is off after the hold.
+    None with fewer than two such batteries: a single one sees the whole surplus anyway.
+    """
+    batteries = [
+        battery
+        for battery in range(len(problem.batteries))
+        if settings.pv_switchable_of(battery) and held_slots(problem, battery) < problem.slots
+    ]
+    if len(batteries) < 2:
+        return None
+    resting = plan.copy()
+    for battery in batteries:
+        free = slice(held_slots(problem, battery), None)
+        if not plan.battery_grid_charge[battery, free].any():
+            resting.battery_discharge_limit[battery, free] = 0.0
+            resting.battery_pv_charge[battery, free] = 0.0
+    return resting
+
+
+def release_free_holds(
+    problem: PlanningProblem,
+    objective: Objective,
+    plan: Plan,
+    settings: SearchSettings,
+    deadline: Optional[float] = None,
+) -> Plan:
+    """Let the batteries charge from PV and cover the house where being held gains nothing.
+
+    A battery that is held does not cover unplanned consumption and does not store unplanned PV.
+    Each stretch of held slots is released as a whole if the objective does not rise, otherwise it
+    only charges from its PV, otherwise its halves are tried. A release can make others free, so
+    this goes on until nothing changes. The mandatory hold of a full charge stays.
+
+    After ``deadline`` (``time.perf_counter()``) the plan is returned as far as it is released.
+    """
+    best = plan
+    highest = objective.evaluate(plan, simulate(problem, plan)).total_eur + ROUNDING_EUR
+    released = True
+    while released:
+        released = False
+        for battery in range(len(problem.batteries)):
+            held = (
+                (best.battery_discharge_limit[battery] == 0.0)
+                & (best.battery_grid_charge[battery] == 0.0)
+                & (best.battery_export[battery] == 0.0)
+            )
+            held[: held_slots(problem, battery)] = False
+            levels = usable_discharge_levels(problem, settings, battery)
+            ceilings = [levels[-1]] if levels else []
+            if settings.supports(battery, BatteryOperationMode.NON_EXPORT):
+                ceilings.append(0.0)
+            edges = np.flatnonzero(np.diff(np.concatenate(([False], held, [False])).astype(int)))
+            stretches = [(int(first), int(last)) for first, last in edges.reshape(-1, 2)]
+            while stretches:
+                first, last = stretches.pop()
+                for ceiling in ceilings:
+                    if deadline is not None and time.perf_counter() > deadline:
+                        return best
+                    charging = best.battery_pv_charge[battery, first:last] == 1.0
+                    if ceiling == 0.0 and (charging | (problem.pv_wh[first:last] <= 0.0)).all():
+                        continue  # it takes all PV already
+                    trial = best.copy()
+                    trial.battery_discharge_limit[battery, first:last] = ceiling
+                    trial.battery_pv_charge[battery, first:last] = 1.0
+                    total = objective.evaluate(trial, simulate(problem, trial)).total_eur
+                    if total <= highest:
+                        best, released = trial, True
+                        highest = min(highest, total + ROUNDING_EUR)
+                        break
+                else:
+                    if last - first > 1:
+                        middle = (first + last) // 2
+                        stretches += [(first, middle), (middle, last)]
+    return best
+
+
 def release_pv_limit(
     problem: PlanningProblem,
     objective: Objective,
@@ -576,8 +683,8 @@ def release_reserve(
     floors = np.asarray(problem.kernel_arrays()["storage_floor"])
     candidate = plan
     for battery, unit in enumerate(problem.batteries):
-        levels = settings.discharge_levels_of(battery)
-        if not levels or unit.max_discharge_power_w <= 0.0 or unit.capacity_wh <= 0.0:
+        levels = usable_discharge_levels(problem, settings, battery)
+        if not levels:
             continue
         min_soc_wh = unit.min_soc_pct / 100.0 * unit.capacity_wh
         held = (
@@ -634,8 +741,7 @@ def battery_actions(
     inverter = next(i for i in problem.inverters if i.battery_index == battery)
 
     grid_levels = positive_levels(unit.charge_rates) if ac_charge_possible(problem, battery) else ()
-    can_discharge = unit.max_discharge_power_w > 0.0 and unit.capacity_wh > 0.0
-    discharge_levels = settings.discharge_levels_of(battery) if can_discharge else ()
+    discharge_levels = usable_discharge_levels(problem, settings, battery)
     export_levels = settings.export_levels_of(battery) if export_possible(problem, battery) else ()
     all_grid_levels = grid_levels
     if levels_count is not None:
