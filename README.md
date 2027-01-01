@@ -1,8 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/_static/logo_dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/_static/logo.png">
-  <img src="./docs/_static/logo.png" alt="AkkuDoktor EOS">
-</picture>
+![AkkuDoktor EOS](./docs/_static/akkudoktor-eos.svg)
 
 **EOS plans when your battery charges, your car charges and your heat pump runs: based on your
 PV forecast, your consumption and the electricity price.** EOS does not switch anything itself. Your
