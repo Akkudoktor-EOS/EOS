@@ -1112,7 +1112,9 @@ class TestWizardPVOutage:
         assert "PV plane saved." not in html
         assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
 
-    @pytest.mark.parametrize("reply", ["invalid_json", "empty_object", "null", "server_error"])
+    @pytest.mark.parametrize(
+        "reply", ["invalid_json", "empty_object", "null", "partial", "server_error"]
+    )
     def test_unreliable_response_is_treated_as_an_uncertain_save(
         self, monkeypatch: pytest.MonkeyPatch, reply: str
     ) -> None:
@@ -1125,6 +1127,8 @@ class TestWizardPVOutage:
             put.raise_for_status.side_effect = requests.exceptions.HTTPError("server error")
         elif reply == "invalid_json":
             put.json.side_effect = ValueError("invalid JSON")
+        elif reply == "partial":
+            put.json.return_value = {"pvforecast": {}}
         else:
             put.json.return_value = {} if reply == "empty_object" else None
         monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)

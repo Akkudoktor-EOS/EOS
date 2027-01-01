@@ -723,7 +723,9 @@ def config_entry_change(
             response.raise_for_status()
             try:
                 config = response.json()
-                if not isinstance(config, dict) or key.split(".", 1)[0] not in config:
+                if not isinstance(config, dict) or not isinstance(
+                    get_nested_value(config, key.split(".")), (list, dict)
+                ):
                     raise ValueError("Invalid configuration response")
             except ValueError:
                 uncertain_group = before_write
