@@ -772,7 +772,6 @@ send new instructions, e.g. because it is stopped.
             "adapter.homeassistant.grid_export_emr_entity_ids",
             "adapter.homeassistant.config_entity_ids",
             "adapter.homeassistant.device_instruction_entity_ids",
-            "adapter.homeassistant.publish_plan_status",
             "adapter.homeassistant.solution_entity_ids",
         ),
         checked=True,
