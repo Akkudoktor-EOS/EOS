@@ -1283,6 +1283,7 @@ def _assign_homeassistant_sensor(
     if not isinstance(shown, str):
         raise ValueError("Missing previously displayed configuration")
     current = json.loads(shown)
+    updated: str | dict[str, Any] | list[Any]
     if target == "forecast":
         updated = entity_id
     elif target in HA_DEVICE_KEY_SUFFIXES:
@@ -1590,10 +1591,10 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         return _homeassistant_sensor_preview(eos_host, eos_port, data)
     if action == "assign_homeassistant_sensor":
         try:
-            error = _assign_homeassistant_sensor(eos_host, eos_port, data)
+            assignment_error = _assign_homeassistant_sensor(eos_host, eos_port, data)
         except (TypeError, ValueError, KeyError):
-            error = "invalid sensor assignment"
-        if error:
+            assignment_error = "invalid sensor assignment"
+        if assignment_error:
             return Error(
                 tr("Could not confirm the sensor assignment. Search again and check the setting before retrying.")
             )
