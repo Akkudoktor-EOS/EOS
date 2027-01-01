@@ -53,8 +53,9 @@ Home Assistant instance; the credentials of the two connections are never combin
 :::{admonition} Access to Home Assistant sensor data
 :class: warning
 The EOS REST API has no authentication. Anyone who can reach it can use the configured Home
-Assistant connection to search supported sensors and read their names, units, numeric states and
-update times. Restrict access to EOS and EOSdash to trusted clients, for example with network
+Assistant connection to search supported sensors, read their names, units, numeric states and
+update times, and preview the configured PV forecast. Restrict access to EOS and EOSdash to
+trusted clients, for example with network
 filtering or an authenticated reverse proxy.
 :::
 
