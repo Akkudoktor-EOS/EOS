@@ -20,9 +20,11 @@ and at least 96% round-trip efficiency.
   between reported SOC and usable energy has not been verified.
 - The equal one-way charge and discharge efficiency curves were estimated in
   the issue contribution. The datasheet does not provide these curves. Near
-  0.2C the estimates use the round-trip specification as a reference. At other
-  rates they are assumptions, not measured BYD values. Inverter conversion
-  losses are handled separately.
+  0.2C is assumed as the reference for the round-trip specification because it
+  is the test condition stated for usable energy; the datasheet does not state
+  the C-rate for round-trip efficiency. Above about 0.25C, the estimated
+  round-trip efficiency is below 96%. The curves are assumptions, not measured
+  BYD values. Inverter conversion losses are handled separately.
 - The temperature and SOC limit maps are estimates. The datasheet does not
   provide their numerical shape. The 0 °C charging cutoff and the 0.8C charge
   limit at 100% SOC follow the [generic LFP profile](generic-lfp.json).

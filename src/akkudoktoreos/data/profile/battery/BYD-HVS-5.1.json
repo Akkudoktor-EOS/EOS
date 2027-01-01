@@ -11,7 +11,7 @@
   "full_charge_interval_days": null,
   "full_charge_detect_percentage": 99,
   "charge_efficiency": {
-    "description": "Estimated one-way DC pack charge efficiency by C-rate. The estimate near 0.2C uses BYD's round-trip efficiency specification as a reference. BYD does not publish this curve. AC/DC conversion losses belong to the inverter profile.",
+    "description": "Estimated one-way DC pack charge efficiency by C-rate. BYD's round-trip efficiency specification is assumed to apply near 0.2C; BYD does not publish this curve. Datasheet: https://bydbatterybox.com/uploads/downloads/BCU2.0_BBOX_HVS_Datasheet_EN_V1.0_250328-67ee42d4ced21.pdf#page=2. See BYD-HVS-5.1.sources.md in the EOS repository for assumptions. AC/DC conversion losses belong to the inverter profile.",
     "c_rate": [
       0.05,
       0.1,
@@ -32,7 +32,7 @@
     "out_of_range_behavior": "clamp_to_nearest"
   },
   "discharge_efficiency": {
-    "description": "Estimated one-way DC pack discharge efficiency by C-rate. The estimate near 0.2C uses BYD's round-trip efficiency specification as a reference. BYD does not publish this curve. DC/AC conversion losses belong to the inverter profile.",
+    "description": "Estimated one-way DC pack discharge efficiency by C-rate. BYD's round-trip efficiency specification is assumed to apply near 0.2C; BYD does not publish this curve. DC/AC conversion losses belong to the inverter profile.",
     "c_rate": [
       0.05,
       0.1,
@@ -131,7 +131,7 @@
     ]
   },
   "hard_cutoffs": {
-    "description": "BYD specifies a pack operating range of -10 to +50 degC. The charge cutoff at 0 degC is a conservative planning assumption. A zero charge limit at exactly 0 degC is supplied by the charge map.",
+    "description": "BYD specifies a pack operating range of -10 to +50 degC (https://bydbatterybox.com/uploads/downloads/BCU2.0_BBOX_HVS_Datasheet_EN_V1.0_250328-67ee42d4ced21.pdf#page=2). See BYD-HVS-5.1.sources.md in the EOS repository for assumptions. The charge cutoff at 0 degC is a conservative planning assumption. A zero charge limit at exactly 0 degC is supplied by the charge map.",
     "charge_allowed_below_degC": 0.0,
     "charge_allowed_above_degC": 50.0,
     "discharge_allowed_below_degC": -10.0,
