@@ -49,7 +49,7 @@ from akkudoktoreos.server.dash.bokeh import (
     RELEASE_CHARTS_JS,
     BokehJS,
 )
-from akkudoktoreos.server.dash.components import Page
+from akkudoktoreos.server.dash.components import MARK_OPEN_TAB_JS, Page, TabLoader
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
@@ -68,7 +68,7 @@ from akkudoktoreos.server.dash.translation import (
     LanguageMiddleware,
 )
 from akkudoktoreos.server.dash.translation import translate as tr
-from akkudoktoreos.server.dash.wizard import Wizard
+from akkudoktoreos.server.dash.wizard import WIZARD_PATH, Wizard, get_readiness
 from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
 from akkudoktoreos.server.server import (
     get_default_host,
@@ -245,6 +245,7 @@ if not favicon_filepath.exists():
 hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
+    Script(MARK_OPEN_TAB_JS),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
@@ -471,9 +472,30 @@ def get_eosdash_favicon(request: Request):  # type: ignore
     return FileResponse(path=favicon_filepath)
 
 
+# Path of the Plan page.
+PLAN_PATH = "/eosdash/plan"
+
+# Areas of the readiness that EOS needs for a plan. The others stay open on systems that work: the
+# weather forecast is optional, and measurements can come from the REST API without an adapter.
+SETUP_AREAS = ("location", "horizon", "pv", "prices", "load", "devices")
+
+
+def start_path() -> str:
+    """Return the path of the menu tab that the start page opens.
+
+    Returns:
+        The path of the setup assistant while EOS can not make a plan with its configuration. Else
+        the path of the Plan page, also if EOS does not answer: that page shows the error.
+    """
+    readiness = get_readiness(*eos_server())
+    if readiness is not None and any(readiness.areas.get(area) for area in SETUP_AREAS):
+        return WIZARD_PATH
+    return PLAN_PATH
+
+
 @app.get("/")
 def get_eosdash(request: Request) -> DashboardPage:
-    """Serve the main EOSdash page with navigation links.
+    """Serve the start page. It opens the setup assistant or the Plan page.
 
     Args:
         request (Request): The incoming FastHTML request.
@@ -481,7 +503,8 @@ def get_eosdash(request: Request) -> DashboardPage:
     Returns:
         DashboardPage: The whole page with navigation links and footer.
     """
-    return dashboard(request, About())
+    path = start_path()
+    return dashboard(request, TabLoader(path), path)
 
 
 def is_htmx_swap(request: Request) -> bool:
@@ -495,12 +518,15 @@ def is_htmx_swap(request: Request) -> bool:
     return "hx-request" in request.headers and not restore
 
 
-def dashboard(request: Request, content: Union[Div, str]) -> DashboardPage:
+def dashboard(
+    request: Request, content: Union[Div, str], active_path: Optional[str] = None
+) -> DashboardPage:
     """Build the whole page of EOSdash with the content in its content area.
 
     Args:
         request (Request): The incoming FastHTML request.
         content (Union[Div, str]): The content of a tab.
+        active_path (Optional[str]): The path of that tab. Defaults to the path of the request.
 
     Returns:
         DashboardPage: The whole page with navigation links and footer.
@@ -513,17 +539,18 @@ def dashboard(request: Request, content: Union[Div, str]) -> DashboardPage:
         Page(
             None,
             {
-                tr("Plan"): "/eosdash/plan",
+                tr("Plan"): PLAN_PATH,
                 tr("Prediction"): "/eosdash/prediction",
                 tr("Config"): "/eosdash/configuration",
                 tr("Profiles"): "/eosdash/profile",
-                tr("Setup"): "/eosdash/wizard",
+                tr("Setup"): WIZARD_PATH,
                 tr("Admin"): "/eosdash/admin",
                 tr("About"): "/eosdash/about",
             },
             content,
             Footer(*eos_server(), request.url.hostname or "localhost", api_link=not root_path),
             "/eosdash/footer",
+            active_path=active_path or request.scope["path"].removeprefix(root_path),
             controls=Form(
                 Label(tr("Language"), fr="dashboard-language", cls="text-sm"),
                 Select(
