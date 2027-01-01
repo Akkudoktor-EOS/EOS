@@ -1000,6 +1000,7 @@ class HomeAssistantAdapter(AdapterProvider):
             )
 
         solution_values = active_solution_values(self.ems)
+        instruction_states = active_instruction_states(self.ems)
         if self.config.adapter.homeassistant.publish_plan_status:
             plan = self.ems.plan()
             try:
@@ -1014,7 +1015,7 @@ class HomeAssistantAdapter(AdapterProvider):
                         entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
                         for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
                         or []
-                    }
+                    } & instruction_states.keys()
                     state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
                     attributes[PLAN_STATUS_OWNER_KEY] = PLAN_STATUS_OWNER_VALUE
                     await self._request(
@@ -1052,7 +1053,6 @@ class HomeAssistantAdapter(AdapterProvider):
                     raise
                 except Exception as e:
                     logger.error(f"{e}")
-        instruction_states = active_instruction_states(self.ems)
         for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids or []:
             resource_id = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
             if resource_id not in instruction_states or by_mqtt(resource_id, device=True):

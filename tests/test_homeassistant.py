@@ -15,8 +15,10 @@ from akkudoktoreos.adapter.homeassistant import (
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.config.configsecrets import SETTING_NAME
+from akkudoktoreos.core.emplan import EnergyManagementPlan, FRBCInstruction
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.measurement.measurement import MeasurementChannelSettings
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
 class TestHomeAssistantAddon:
@@ -1326,6 +1328,36 @@ class TestHomeAssistantAdapterDispatch:
             item.args[0] == "sensor.akkudoktor_eos_plan_status"
             for item in set_state.call_args_list
         )
+
+    @pytest.mark.asyncio
+    async def test_plan_status_omits_instructions_filtered_from_dispatch(self, adapter, config_eos):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        config_eos.adapter.homeassistant.device_instruction_entity_ids = [
+            "sensor.eos_battery1", "sensor.eos_appliance1"
+        ]
+        now = to_datetime(in_timezone="UTC")
+        instructions = [
+            FRBCInstruction(
+                id=f"{device}@start", actuator_id="a", execution_time=now.subtract(minutes=1),
+                operation_mode_id="IDLE", operation_mode_factor=0,
+            )
+            for device in ("battery1", "appliance1")
+        ]
+        ad.ems.plan.return_value = EnergyManagementPlan(
+            id="p", generated_at=now.subtract(minutes=1), valid_until=now.add(minutes=5),
+            instructions=instructions,
+        )
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.active_instruction_states",
+            return_value={"battery1": ("idle", {"operation_mode_factor": 0})},
+        ):
+            await ad.update_data()
+        status = next(
+            item for item in set_state.call_args_list
+            if item.args[0] == "sensor.akkudoktor_eos_plan_status"
+        )
+        assert set(status.args[2]["instructions"]) == {"battery1"}
 
     @pytest.mark.asyncio
     async def test_writes_configured_entities(self, adapter):
