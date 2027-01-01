@@ -1418,15 +1418,16 @@ MARK_OPEN_TAB_JS = """
 #   later shows already. So an older answer still shows if the newer page fails to load.
 # - The answer of a control shows only on the page that the control is from. A change is never
 #   aborted, as EOSdash may not have it yet.
-# - The page content is locked while its change or a page of the history is on the way, as the answer
-#   replaces it. Otherwise htmx would drop a second change, and the user would lose what they type.
+# - The page content is locked while its change, a tab or a page of the history is on the way, as the
+#   answer replaces it. Otherwise htmx would drop a second change, and the user would lose what they
+#   type. The menu stays free.
 # - The Config page loads its cards again if EOS may not have had a change when it built them.
 ORDER_ANSWERS_JS = """
 (function () {
     const CONTENT = ["page-content", "config-sections"];
     const orders = new WeakMap();  // event of the user -> its place in the order of all events
     const sent = new WeakMap();    // request -> what was known when it was sent
-    const locks = new Map();       // request -> the page that it locks, null for any page
+    const locks = new Map();       // request -> tells whether it locks the page that shows
     let count = 0;
     let shown = 0;         // place of the newest page that shows, or that the address names
     let page = 0;          // changes when another page shows
@@ -1446,29 +1447,30 @@ ORDER_ANSWERS_JS = """
             order: isRefresh ? shown : orderOf(event),
             sentAt: ++count,
             page: page,
+            path: location.pathname,
             isChange: verb !== "get",
             isTab: !!elt.closest("#dashboard-menu"),
             isRefresh: isRefresh,
+            // finishSearch() has no event of the user
+            isRepeat: elt.id === "config-search" && !event,
             setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
         };
     }
     function isOld(request) {
-        if (!request.isTab && request.page !== page) return true;
-        return !request.isChange && request.order < shown;
+        if (request.isChange) return request.page !== page;
+        return request.order < shown || (!request.isTab && request.path !== location.pathname);
     }
 
     function cardsOfAddress() {
         const isConfigPage = location.pathname.endsWith("/eosdash/configuration");
         return isConfigPage ? document.getElementById("config-sections") : null;
     }
-    // The Config page waits for every change, as refreshCards() follows it
     function showLock() {
         const content = document.getElementById("page-content");
-        const locksThisPage = (where) => where === null || where === page || cardsOfAddress();
-        if (content) content.toggleAttribute("inert", [...locks.values()].some(locksThisPage));
+        if (content) content.toggleAttribute("inert", [...locks.values()].some((on) => on()));
     }
-    function lock(xhr, where) {
-        locks.set(xhr, where);
+    function lock(xhr, locksThisPage) {
+        locks.set(xhr, locksThisPage);
         showLock();
         xhr.addEventListener("loadend", () => {
             locks.delete(xhr);
@@ -1481,21 +1483,24 @@ ORDER_ANSWERS_JS = """
     }
     // Locked content loses the focus. The ids of the fields are unique only in their form.
     function keepFocus(xhr, field) {
-        const form = field && field.parentElement && field.parentElement.closest("[id]");
-        if (!form || !form.closest("#page-content") || !(field.id || field.name)) return;
-        const name = field.id ? "#" + CSS.escape(field.id) : `[name="${CSS.escape(field.name)}"]`;
-        const { selectionStart, selectionEnd } = field;
+        if (!field || !field.closest("#page-content")) return;
+        const nameOf = (item) => JSON.stringify([
+            item.id, item.name, item.parentElement.closest("[id]").id,
+            item.form && item.form.elements.key && item.form.elements.key.value,
+        ]);
+        const name = field.id || field.name ? nameOf(field) : null;
+        const { tagName, selectionStart, selectionEnd } = field;
         const before = page;
         xhr.addEventListener("loadend", () => {
             if (page !== before || document.activeElement !== document.body) return;
-            const newForm = document.getElementById(form.id);
-            const fields = newForm ? newForm.querySelectorAll(name) : [];
-            if (fields.length !== 1) return;
-            const again = fields[0];
-            again.focus({ preventScroll: true });
+            const same = field.isConnected ? [field]
+                : [...document.querySelectorAll("#page-content " + tagName)]
+                    .filter((item) => nameOf(item) === name);
+            if (same.length !== 1) return;
+            same[0].focus({ preventScroll: true });
             // Only text fields have a selection
-            if (typeof selectionStart === "number" && again.setSelectionRange) {
-                again.setSelectionRange(selectionStart, selectionEnd);
+            if (typeof selectionStart === "number" && same[0].setSelectionRange) {
+                same[0].setSelectionRange(selectionStart, selectionEnd);
             }
         });
     }
@@ -1573,9 +1578,12 @@ ORDER_ANSWERS_JS = """
         sent.set(xhr, request);
         // On the target, as the event does not reach the document if the target is gone
         target.addEventListener("htmx:beforeSwap", beforeSwap);
-        if (!request.isChange && !request.isRefresh) return;
+        const isItsPage = () => request.page === page;
+        if (request.isTab) lock(xhr, isItsPage);
+        if (!request.isChange && !request.isRefresh && !request.isRepeat) return;
         const focused = document.activeElement;
-        lock(xhr, page);
+        // The Config page waits for every change, as refreshCards() follows it
+        lock(xhr, () => isItsPage() || (request.isChange && cardsOfAddress() !== null));
         keepFocus(xhr, focused);
         if (!request.isChange) return;
         xhr.addEventListener("loadend", () => {
@@ -1592,7 +1600,7 @@ ORDER_ANSWERS_JS = """
         stopRestoring();
         restoring = xhr;
         shown = place;
-        lock(xhr, null);
+        lock(xhr, () => true);
         xhr.addEventListener("load", () => {
             if (xhr.status < 400 && place < changed) setTimeout(refreshCards);
         });

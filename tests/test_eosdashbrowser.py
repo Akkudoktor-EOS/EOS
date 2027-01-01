@@ -1045,7 +1045,7 @@ class TestEOSdashInBrowser:
     def test_late_answers_do_not_replace_a_newer_page(self, dash: DashPage) -> None:
         """The page that the user opened last shows, whatever answer comes last (#2062).
 
-        The case needs about 5 seconds. It loads the Config page several times, and late answers
+        The case needs about 7 seconds. It loads the Config page several times, and late answers
         need time to show that they change nothing.
         """
         page = dash.page
@@ -1094,6 +1094,14 @@ class TestEOSdashInBrowser:
         dash.swap(lambda: page.click(about))
         release("**/eosdash/wizard*", held)
         assert_about()
+
+        # Of two steps the last one shows, also if the answers come in the order of the clicks
+        assert dash.open_tab("/eosdash/wizard") == 200
+        held = hold("**/eosdash/wizard*", lambda: page.click("#wizard-step-location"))
+        with page.expect_request("**/eosdash/wizard*"):
+            page.click("#wizard-step-load")
+        release("**/eosdash/wizard*", held)
+        assert page.locator("#wizard[hx-vals*='\"load\"']").count() == 1
 
         # A double click queues a second request
         held = hold("**/eosdash/admin?*", lambda: page.dblclick(admin))
@@ -1205,7 +1213,8 @@ class TestEOSdashInBrowser:
         with page.expect_request(tab):
             page.click("button[hx-get='/eosdash/configuration']")
         dash.swap(lambda: puts.pop().continue_())
-        assert_shown("13.33")
+        assert box.input_value() == "13.33"
+        assert page.locator("#page-content[inert]").count() == 1  # as the tab is on its way
         route, response = loads.pop()
         dash.swap(lambda: route.fulfill(response=response))
         assert_shown("13.33")
