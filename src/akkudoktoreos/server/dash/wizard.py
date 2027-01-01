@@ -67,6 +67,20 @@ from akkudoktoreos.server.location import coordinates
 
 WIZARD_PATH = "/eosdash/wizard"
 
+# The lookup remains read-only. Assignments are applied through the regular configuration
+# update path, including its concurrent-change check.
+HA_SENSOR_TARGETS = {
+    "load": ("energy", "adapter.homeassistant.load_emr_entity_ids"),
+    "grid_import": ("energy", "adapter.homeassistant.grid_import_emr_entity_ids"),
+    "grid_export": ("energy", "adapter.homeassistant.grid_export_emr_entity_ids"),
+    "pv": ("energy", "adapter.homeassistant.pv_production_emr_entity_ids"),
+    "soc": ("soc", "adapter.homeassistant.device_measurement_entity_ids"),
+    "device_power": ("power", "adapter.homeassistant.device_measurement_entity_ids"),
+    "device_temperature": ("temperature", "adapter.homeassistant.device_measurement_entity_ids"),
+    "forecast": ("forecast", "pvforecast.homeassistant.entity_id"),
+}
+HA_DEVICE_KEY_SUFFIXES = {"soc": "-soc-factor", "device_power": "-w", "device_temperature": "-degc"}
+
 
 # ---------------------------------------------------------------------------
 # Step definition
@@ -196,6 +210,18 @@ To set the time zone yourself use an IANA name such as `Europe/Vienna`.
         checked=True,
     ),
     WizardStep(
+        id="homeassistant_access",
+        title="Home Assistant connection",
+        intro=(
+            "Set up access now if you want to select sensors from Home Assistant in the "
+            "following steps. As an add-on, leave the address and token empty to use the "
+            "Supervisor. On a separate server, enter the Home Assistant address and a "
+            "long-lived access token. Save each setting before testing the connection. "
+            "You can skip this step and configure it later."
+        ),
+        config_names=("adapter.homeassistant.base_url", "adapter.homeassistant.token"),
+    ),
+    WizardStep(
         id="horizon",
         title="Horizons and energy management",
         intro="""
@@ -298,6 +324,10 @@ with the peak power of its side.
                         "pvforecast.homeassistant.entity_id",
                         "pvforecast.homeassistant.base_url",
                         "pvforecast.homeassistant.token",
+                        "pvforecast.homeassistant.attribute",
+                        "pvforecast.homeassistant.datetime_key",
+                        "pvforecast.homeassistant.value_key",
+                        "pvforecast.homeassistant.value_unit",
                     ),
                     "PVForecastImport": (
                         "pvforecast.pvforecastimport.import_file_path",
@@ -535,14 +565,15 @@ To plan a battery or an electric vehicle EOS must know its **current state of ch
 measurement is named `<device_id>-soc-factor` and is a factor from `0.0` (empty) to `1.0`
 (full) - not a percentage. It must be fresh: OHMRAKEL42 does not use a state
 of charge older than `optimization.measurement_max_age_seconds` and then assumes an
-**empty** battery (0 %).
+**empty** battery (0 %). The Home Assistant adapter converts an entity reported in percent
+to this factor.
 
 There are two ways to get measurements into EOS:
 
 - An adapter, selected with `adapter.provider`. With `HomeAssistant` EOS reads the
   measurements from Home Assistant entities before each energy management run and writes
-  its instructions back to Home Assistant - this needs EOS to run as a Home Assistant
-  add-on, the next step explains it. With `NodeRED` EOS sends its instructions to a
+  its instructions back to Home Assistant. EOS can connect as an add-on or from another
+  server; the next step explains it. With `NodeRED` EOS sends its instructions to a
   Node-RED flow; the measurements still have to come from your flow.
 - Your own system sends each value to the EOS server with `PUT /v1/measurement/value`.
 
@@ -592,8 +623,9 @@ Select `HomeAssistant` in `adapter.provider` (step **Measurements**). Before eac
 management run EOS then **reads** from Home Assistant:
 
 - `device_measurement_entity_ids` - the current state of your devices, above all the state
-  of charge: map `<device_id>-soc-factor` to an entity whose state is a factor from `0.0` to
-  `1.0`. Without it EOS plans with an empty battery.
+  of charge: map `<device_id>-soc-factor` to an entity in percent or a factor from `0.0` to
+  `1.0`. EOS converts an entity with unit `%` to a factor. Without a usable reading EOS plans
+  with an empty battery.
 - `load_emr_entity_ids`, `pv_production_emr_entity_ids`, `grid_import_emr_entity_ids`,
   `grid_export_emr_entity_ids` - optional energy meter readings in **kWh** that only count
   up (`state_class: total_increasing`), not power sensors in W. EOS uses the entity IDs as
@@ -626,7 +658,8 @@ sensors.
 """,
         example="""
 A battery `battery1` whose integration reports the state of charge in percent as
-`sensor.battery_soc`. Create a template sensor in Home Assistant that converts it:
+`sensor.battery_soc`. EOS can read it directly and convert percent to a factor. To reject readings
+outside 0% to 100% in Home Assistant, you can optionally use this template sensor:
 
 ```yaml
 template:
@@ -739,6 +772,7 @@ send new instructions, e.g. because it is stopped.
             "adapter.homeassistant.grid_export_emr_entity_ids",
             "adapter.homeassistant.config_entity_ids",
             "adapter.homeassistant.device_instruction_entity_ids",
+            "adapter.homeassistant.publish_plan_status",
             "adapter.homeassistant.solution_entity_ids",
         ),
         checked=True,
@@ -1012,6 +1046,263 @@ def _homeassistant_location_preview(eos_host: str, eos_port: Union[str, int]) ->
     )
 
 
+def _homeassistant_connection_status(eos_host: str, eos_port: Union[str, int]) -> Div:
+    """Check the saved access without replacing in-progress form values."""
+    try:
+        response = requests.get(
+            f"http://{eos_host}:{eos_port}/v1/homeassistant/connection", timeout=10
+        )
+        if response.status_code == 503:
+            return Error(tr("Save the Home Assistant address and token first."))
+        if response.status_code == 502:
+            try:
+                problem = response.json()
+            except ValueError:
+                problem = {}
+            if (
+                isinstance(problem, dict)
+                and problem.get("title") == "Home Assistant authentication failed"
+            ):
+                return Error(tr("Home Assistant rejected the access token."))
+        response.raise_for_status()
+        if response.json() != {"connected": True}:
+            raise ValueError("Invalid connection status")
+    except (ValueError, requests.RequestException):
+        return Error(tr("Could not connect to Home Assistant. Check the address and network."))
+    return Success(tr("Connected to Home Assistant."))
+
+
+def _homeassistant_forecast_preview(eos_host: str, eos_port: Union[str, int]) -> Div:
+    """Display a bounded preview of the saved Home Assistant PV forecast."""
+    try:
+        response = requests.get(
+            f"http://{eos_host}:{eos_port}/v1/homeassistant/forecast", timeout=15
+        )
+        response.raise_for_status()
+        preview = response.json()
+        if not isinstance(preview, dict) or not isinstance(preview.get("entries"), list):
+            raise ValueError("Invalid forecast preview")
+    except (ValueError, requests.RequestException):
+        return Error(
+            tr("Could not read the PV forecast. Check the entity, attribute and access settings.")
+        )
+    return Div(
+        P(tr("Usable forecast entries: {count}", count=preview.get("usable_count", 0))),
+        P(tr("Skipped entries: {count}", count=preview.get("skipped_count", 0))),
+        *[
+            P(f"{entry['datetime']} · {entry['watts']} W")
+            for entry in preview["entries"]
+            if isinstance(entry, dict) and "datetime" in entry and "watts" in entry
+        ],
+    )
+
+
+def HomeAssistantSensorSearch(config_details: dict[str, dict], step_id: str) -> Card:
+    """Offer an explicit sensor lookup and keep manual configuration available."""
+    targets = [
+        ("load", tr("Household or heat pump energy")),
+        ("grid_import", tr("Grid import energy")),
+        ("grid_export", tr("Grid export energy")),
+        ("pv", tr("PV production energy")),
+        ("soc", tr("Device state of charge")),
+        ("device_power", tr("Device power")),
+        ("device_temperature", tr("Device temperature")),
+        ("forecast", tr("PV forecast entity")),
+    ]
+    default = {"load": "load", "pv": "pv", "devices": "soc"}.get(step_id, "load")
+    measurement_keys = config_value(config_details, "devices.measurement_keys", []) or []
+    device_keys = [
+        key
+        for key in measurement_keys
+        if isinstance(key, str) and key.endswith(tuple(HA_DEVICE_KEY_SUFFIXES.values()))
+    ]
+    return Card(
+        P(
+            tr(
+                "Choose a Home Assistant sensor for an EOS setting. Search does not change settings."
+            )
+        ),
+        P(tr("Add separate consumption meters only if they do not count the same energy twice.")),
+        P(
+            tr(
+                "A grid import meter alone may not include solar power used in the house. For the load forecast, select total consumption including self-consumption."
+            )
+        ),
+        P(
+            tr(
+                "To read measurements during a run, select HomeAssistant in adapter.provider in the Measurements step."
+            )
+        ),
+        P(
+            tr(
+                "Use a measured power value, not a setpoint. Check its direction and sign; EOS does not invert it."
+            )
+        ),
+        Form(
+            Input(type="hidden", name="action", value="search_homeassistant_sensors"),
+            Label(tr("Purpose"), fr="wizard-ha-sensor-target", cls="block"),
+            Select(
+                *[
+                    Option(label, value=target, selected=target == default)
+                    for target, label in targets
+                ],
+                id="wizard-ha-sensor-target",
+                name="ha_target",
+                cls="w-full border rounded px-3 py-2",
+            ),
+            Label(tr("Device measurement"), fr="wizard-ha-device-key", cls="block"),
+            Select(
+                Option(tr("Select a device measurement"), value=""),
+                *[Option(key, value=key) for key in device_keys],
+                id="wizard-ha-device-key",
+                name="ha_device_key",
+                cls="w-full border rounded px-3 py-2",
+            ),
+            Label(tr("Name or entity ID"), fr="wizard-ha-sensor-query", cls="block"),
+            Input(
+                id="wizard-ha-sensor-query",
+                name="ha_query",
+                maxlength="100",
+                cls="w-full border rounded px-3 py-2",
+            ),
+            Button(tr("Find sensors"), type="submit", cls="px-4 py-2 rounded border"),
+            enctype="application/x-www-form-urlencoded",
+            hx_post=request_url_for(WIZARD_PATH),
+            hx_target="#wizard-ha-sensor-results",
+            hx_swap="innerHTML",
+            cls="space-y-2",
+        ),
+        Div(id="wizard-ha-sensor-results", aria_live="polite"),
+        header=H3(tr("Find Home Assistant sensors")),
+        cls="space-y-2",
+    )
+
+
+def _homeassistant_sensor_preview(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
+    """Show compatible candidates without changing the EOS configuration."""
+    target = data.get("ha_target")
+    if target not in HA_SENSOR_TARGETS:
+        return Error(tr("Select a sensor purpose."))
+    role, config_name = HA_SENSOR_TARGETS[target]
+    query = str(data.get("ha_query", "")).strip()
+    if len(query) > 100:
+        return Error(tr("The sensor search is too long."))
+    try:
+        config = get_config(eos_host, eos_port)
+        if not config:
+            raise ValueError("EOS configuration unavailable")
+        details = create_config_details(ConfigEOS, config)
+        current = config_value(details, config_name)
+        device_key = str(data.get("ha_device_key") or data.get("ha_soc_key") or "")
+        if target in HA_DEVICE_KEY_SUFFIXES:
+            keys = config_value(details, "devices.measurement_keys", []) or []
+            if device_key not in keys or not device_key.endswith(HA_DEVICE_KEY_SUFFIXES[target]):
+                return Error(tr("Select a matching device measurement first."))
+        response = requests.get(
+            f"http://{eos_host}:{eos_port}/v1/homeassistant/entities",
+            params={"role": role, "search": query},
+            timeout=10,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict) or not isinstance(result.get("entities"), list):
+            raise ValueError("Invalid sensor list")
+    except (ValueError, TypeError, requests.RequestException):
+        return Error(
+            tr("Could not read Home Assistant sensors. Check the connection and try again.")
+        )
+
+    entities = result["entities"]
+    if not entities:
+        return P(
+            tr("No compatible sensors found. Try another search or enter the entity ID manually.")
+        )
+    rows = []
+    for entity in entities:
+        if not isinstance(entity, dict) or not isinstance(entity.get("entity_id"), str):
+            continue
+        entity_id = entity["entity_id"]
+        label = f"{entity.get('name', entity_id)} · {entity_id}"
+        if entity.get("state"):
+            state = entity["state"]
+            state_text = (
+                tr("unknown")
+                if state == "unknown"
+                else (tr("unavailable") if state == "unavailable" else state)
+            )
+            label += f" · {state_text}"
+            if entity.get("unit") and state not in ("unknown", "unavailable"):
+                label += f" {entity['unit']}"
+        rows.append(
+            Div(
+                P(label),
+                P(tr("Last updated"), ": ", entity.get("last_updated") or tr("unknown")),
+                Button(
+                    tr("Use this sensor"),
+                    type="button",
+                    hx_post=request_url_for(WIZARD_PATH),
+                    hx_target="#page-content",
+                    hx_swap="innerHTML",
+                    hx_vals=json.dumps(
+                        {
+                            "action": "assign_homeassistant_sensor",
+                            "ha_target": target,
+                            "ha_device_key": device_key,
+                            "entity_id": entity_id,
+                            "shown": json.dumps(current),
+                        }
+                    ),
+                    cls="px-4 py-2 rounded border",
+                ),
+                cls="border-t py-2",
+            )
+        )
+    return Div(
+        P(tr("More sensors match. Refine the search.")) if result.get("truncated") else None,
+        *rows,
+    )
+
+
+def _assign_homeassistant_sensor(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
+    """Assign a selected sensor using the existing optimistic-concurrency update path."""
+    target = data.get("ha_target")
+    if target not in HA_SENSOR_TARGETS:
+        raise ValueError("Unknown Home Assistant sensor purpose")
+    _, config_name = HA_SENSOR_TARGETS[target]
+    entity_id = data.get("entity_id")
+    if not isinstance(entity_id, str) or not entity_id.startswith("sensor."):
+        raise ValueError("Invalid Home Assistant sensor")
+    shown = data.get("shown")
+    if not isinstance(shown, str):
+        raise ValueError("Missing previously displayed configuration")
+    current = json.loads(shown)
+    if target == "forecast":
+        updated = entity_id
+    elif target in HA_DEVICE_KEY_SUFFIXES:
+        device_key = data.get("ha_device_key") or data.get("ha_soc_key")
+        config = get_config(eos_host, eos_port)
+        if not config or (current is not None and not isinstance(current, dict)):
+            raise ValueError("Invalid device measurement configuration")
+        details = create_config_details(ConfigEOS, config)
+        keys = config_value(details, "devices.measurement_keys", []) or []
+        if (
+            not isinstance(device_key, str)
+            or device_key not in keys
+            or not device_key.endswith(HA_DEVICE_KEY_SUFFIXES[target])
+        ):
+            raise ValueError("Unknown or incompatible device measurement")
+        updated = {**(current or {}), device_key: entity_id}
+    else:
+        if current is not None and not isinstance(current, list):
+            raise ValueError("Invalid energy meter configuration")
+        updated = list(dict.fromkeys([*(current or []), entity_id]))
+    config_update(
+        eos_host,
+        eos_port,
+        {"key": config_name, "shown": shown, "value": json.dumps(updated)},
+    )
+
+
 def LocationSearch(locations: list[Location], status: Any, query: str = "") -> Card:
     """Render the explicit place search and the selectable results."""
     return Card(
@@ -1276,6 +1567,7 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
 
     save_status = None
     peakpower_status = None
+    sensor_status = None
     action = data.get("action")
     # Only replace the preview so a lookup cannot overwrite unfinished manual edits.
     if step.id == "location":
@@ -1283,6 +1575,15 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             return _homeassistant_location_preview(eos_host, eos_port)
         if action == "dismiss_homeassistant_location":
             return Div()
+    if (
+        step.id in ("homeassistant_access", "homeassistant")
+        and action == "check_homeassistant_connection"
+    ):
+        return _homeassistant_connection_status(eos_host, eos_port)
+    if action == "search_homeassistant_sensors":
+        return _homeassistant_sensor_preview(eos_host, eos_port, data)
+    if step.id == "pv" and action == "preview_homeassistant_forecast":
+        return _homeassistant_forecast_preview(eos_host, eos_port)
     try:
         if action == "update":
             config_update(eos_host, eos_port, data)
@@ -1292,6 +1593,20 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             save_status = save_config(eos_host, eos_port)
         elif action == "peakpower_from_modules":
             peakpower_status = set_peakpower_from_modules(eos_host, eos_port, data)
+        elif action == "assign_homeassistant_sensor":
+            try:
+                _assign_homeassistant_sensor(eos_host, eos_port, data)
+                target = HA_SENSOR_TARGETS[data["ha_target"]][1]
+                if config_update_latest.get(target, {}).get("error"):
+                    sensor_status = Error(
+                        tr("The sensor could not be saved. Check the setting below.")
+                    )
+                else:
+                    sensor_status = Success(
+                        tr("Sensor saved. Review the assignment in Home Assistant settings.")
+                    )
+            except (TypeError, ValueError, KeyError):
+                sensor_status = Error(tr("The sensor could not be saved. Search again and retry."))
 
         locations, location_status = (
             location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
@@ -1327,8 +1642,51 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         content.append(
             LocationSearch(locations, location_status, str(data.get("location_query", "")))
         )
+    if step.id in ("homeassistant_access", "homeassistant"):
+        content.append(
+            Card(
+                P(tr("Save the access settings before testing the connection.")),
+                Button(
+                    tr("Test Home Assistant connection"),
+                    type="button",
+                    cls="px-4 py-2 rounded border",
+                    hx_post=request_url_for(WIZARD_PATH),
+                    hx_target="#wizard-ha-connection-status",
+                    hx_disabled_elt="this",
+                    hx_vals=json.dumps({"action": "check_homeassistant_connection"}),
+                ),
+                Div(id="wizard-ha-connection-status", aria_live="polite"),
+                cls="space-y-2",
+            )
+        )
     if step.checked:
         content.append(Card(_todo_list(step, readiness), header=H3(tr("Status"))))
+
+    if step.id in ("load", "pv", "devices", "measurements", "homeassistant"):
+        if sensor_status:
+            content.append(sensor_status)
+        content.append(HomeAssistantSensorSearch(config_details, step.id))
+
+    if (
+        step.id == "pv"
+        and config_value(config_details, "pvforecast.provider") == "PVForecastHomeAssistant"
+    ):
+        content.append(
+            Card(
+                P(tr("Save the forecast entity and its attribute settings before previewing.")),
+                Button(
+                    tr("Preview Home Assistant forecast"),
+                    type="button",
+                    hx_post=request_url_for(WIZARD_PATH),
+                    hx_target="#wizard-ha-forecast-preview",
+                    hx_disabled_elt="this",
+                    hx_vals=json.dumps({"action": "preview_homeassistant_forecast"}),
+                    cls="px-4 py-2 rounded border",
+                ),
+                Div(id="wizard-ha-forecast-preview", aria_live="polite"),
+                cls="space-y-2",
+            )
+        )
 
     for name in step_config_names(step, config_details):
         card = config_card(config_details[name], config_details)

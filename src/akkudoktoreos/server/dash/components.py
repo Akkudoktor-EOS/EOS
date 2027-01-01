@@ -2,7 +2,7 @@ import json
 import re
 from typing import Any, Callable, Optional, Union
 
-from fasthtml.common import H1, Button, Div, Li, Select
+from fasthtml.common import H1, Button, Datalist, Div, Li, Select
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     H3,
@@ -443,11 +443,14 @@ def make_config_update_value_form(
     return ConfigUpdateValueForm
 
 
-def make_config_update_list_form(available_values: list[str]) -> Callable[[str, str], Grid]:
+def make_config_update_list_form(
+    available_values: list[str], allow_manual: bool = False
+) -> Callable[[str, str], Grid]:
     """Factory function that creates a ConfigUpdateListForm with pre-set available values.
 
     Args:
         available_values: List of available values to choose from
+        allow_manual: Allow a value that is not in the suggestions.
 
     Returns:
         A function that creates ConfigUpdateListForm instances with the given available_values.
@@ -497,7 +500,27 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         }}""",
                         hx_include=HTMX_INCLUDE,
                     ),
-                    Select(
+                    Div(
+                        Input(
+                            name=f"{config_id}_selected_add_value",
+                            list=f"{config_id}-available-values",
+                            placeholder=tr("Entity ID"),
+                            required=True,
+                            pattern=NOT_BLANK_PATTERN,
+                            cls="border rounded px-3 py-2 mr-2 w-full",
+                        ),
+                        Datalist(
+                            *[
+                                Option(val, value=val)
+                                for val in available_values
+                                if val not in current_values
+                            ],
+                            id=f"{config_id}-available-values",
+                        ),
+                        cls="col-span-4",
+                    )
+                    if allow_manual
+                    else Select(
                         Option(tr("Select a value..."), value="", selected=True, disabled=True),
                         *[
                             Option(val, value=val, disabled=val in current_values)
@@ -631,12 +654,14 @@ NOT_BLANK_PATTERN = r".*\S.*"
 def make_config_update_map_form(
     available_keys: list[str] | None = None,
     available_values: list[str] | None = None,
+    allow_manual: bool = False,
 ) -> Callable[[str, str], Grid]:
     """Factory function that creates a ConfigUpdateMapForm.
 
     Args:
         available_keys: Optional list of allowed keys (None = free text)
         available_values: Optional list of allowed values (None = free text)
+        allow_manual: Allow a value that is not in the suggestions.
 
     Returns:
         A function that creates ConfigUpdateMapForm instances.
@@ -702,7 +727,23 @@ def make_config_update_map_form(
                         ),
                     ),
                     (
-                        Select(
+                        Div(
+                            Input(
+                                name=f"{config_id}_set_value",
+                                list=f"{config_id}-available-values",
+                                placeholder=tr("Entity ID"),
+                                required=True,
+                                pattern=NOT_BLANK_PATTERN,
+                                cls="border rounded px-3 py-2 w-full",
+                            ),
+                            Datalist(
+                                *[Option(val, value=val) for val in sorted(available_values or [])],
+                                id=f"{config_id}-available-values",
+                            ),
+                            cls="col-span-2",
+                        )
+                        if allow_manual
+                        else Select(
                             Option(tr("Select value..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_values) or [])],
                             name=f"{config_id}_set_value",

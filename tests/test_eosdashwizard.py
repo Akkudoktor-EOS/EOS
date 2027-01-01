@@ -49,6 +49,226 @@ def set_value(config_details: dict[str, dict], name: str, value: Any) -> None:
     config_details[name]["value"] = json.dumps(value)
 
 
+class TestHomeAssistantConnection:
+    @pytest.fixture
+    def eos(self, monkeypatch, config):
+        calls = {"update": [], "save": []}
+        monkeypatch.setattr(wizard, "get_config", lambda *_: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *_: None)
+        monkeypatch.setattr(wizard, "config_update", lambda *args: calls["update"].append(args))
+        monkeypatch.setattr(wizard, "save_config", lambda *args: calls["save"].append(args))
+        return calls
+
+    def test_check_is_explicit_and_does_not_replace_the_form(self, eos, monkeypatch):
+        get = Mock()
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {"connected": True}
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = BeautifulSoup(
+            to_xml(
+                Wizard("localhost", 8503, {"wizard_step": "homeassistant", "wizard_language": "de"})
+            ),
+            "html.parser",
+        )
+        button = page.find("button", string="Verbindung zu Home Assistant prüfen")
+        assert button is not None
+        assert button["hx-target"] == "#wizard-ha-connection-status"
+        get.assert_not_called()
+        result = Wizard(
+            "localhost",
+            8503,
+            {
+                "wizard_step": "homeassistant",
+                "wizard_language": "de",
+                **json.loads(str(button["hx-vals"])),
+            },
+        )
+        assert "Mit Home Assistant verbunden." in to_xml(result)
+        get.assert_called_once_with("http://localhost:8503/v1/homeassistant/connection", timeout=10)
+        assert eos == {"update": [], "save": []}
+
+    @pytest.mark.parametrize("failure", ["missing", "unauthorized", "invalid", "timeout"])
+    def test_errors_are_actionable_and_do_not_leak_details(self, monkeypatch, failure):
+        result = Mock(status_code={"missing": 503, "unauthorized": 502}.get(failure, 200))
+        result.json.return_value = (
+            {"title": "Home Assistant authentication failed"}
+            if failure == "unauthorized"
+            else {"secret": "private"}
+        )
+        get = Mock(return_value=result)
+        if failure == "timeout":
+            get.side_effect = requests.Timeout("private")
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {"wizard_step": "homeassistant", "action": "check_homeassistant_connection"},
+            )
+        )
+        assert "private" not in page
+        if failure == "missing":
+            assert "Save the Home Assistant address and token first." in page
+        elif failure == "unauthorized":
+            assert "Home Assistant rejected the access token." in page
+        else:
+            assert "Could not connect to Home Assistant." in page
+
+
+class TestHomeAssistantSensorSearch:
+    @pytest.fixture
+    def eos(self, monkeypatch, config):
+        calls = []
+        monkeypatch.setattr(wizard, "get_config", lambda *_: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *_: None)
+        monkeypatch.setattr(wizard, "config_update", lambda *args: calls.append(args))
+        monkeypatch.delitem(
+            wizard.config_update_latest, "adapter.homeassistant.load_emr_entity_ids", raising=False
+        )
+        return calls
+
+    def test_search_and_explicit_assignment_preserve_existing_meters(
+        self, eos, monkeypatch, config
+    ):
+        config["adapter"]["homeassistant"]["load_emr_entity_ids"] = ["sensor.existing"]
+        result = Mock(status_code=200)
+        result.json.return_value = {
+            "entities": [
+                {
+                    "entity_id": "sensor.wp_energy",
+                    "name": "Heat pump",
+                    "state": "0",
+                    "unit": "kWh",
+                    "last_updated": "2026-01-01T00:00:00Z",
+                }
+            ],
+            "truncated": False,
+        }
+        get = Mock(return_value=result)
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = BeautifulSoup(
+            to_xml(Wizard("localhost", 8503, {"wizard_step": "load"})), "html.parser"
+        )
+        assert page.select_one("#wizard-ha-sensor-results[aria-live=polite]") is not None
+        assert "total consumption including self-consumption" in page.text
+        get.assert_not_called()
+        preview = BeautifulSoup(
+            to_xml(
+                Wizard(
+                    "localhost",
+                    8503,
+                    {
+                        "wizard_step": "load",
+                        "action": "search_homeassistant_sensors",
+                        "ha_target": "load",
+                        "ha_query": "pump",
+                    },
+                )
+            ),
+            "html.parser",
+        )
+        assert "Heat pump" in preview.text and "0 kWh" in preview.text
+        assert get.call_args.kwargs["params"] == {"role": "energy", "search": "pump"}
+        assert eos == []
+        button = preview.find("button", string="Use this sensor")
+        assert button is not None
+        action = json.loads(str(button["hx-vals"]))
+        Wizard("localhost", 8503, {"wizard_step": "load", **action})
+        sent = eos[0][2]
+        assert sent["key"] == "adapter.homeassistant.load_emr_entity_ids"
+        assert json.loads(sent["shown"]) == ["sensor.existing"]
+        assert json.loads(sent["value"]) == ["sensor.existing", "sensor.wp_energy"]
+
+    def test_soc_search_needs_a_configured_device(self, eos, monkeypatch):
+        get = Mock()
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "devices",
+                    "action": "search_homeassistant_sensors",
+                    "ha_target": "soc",
+                },
+            )
+        )
+        assert "Select a matching device measurement first." in page
+        get.assert_not_called()
+        assert eos == []
+
+    @pytest.mark.parametrize(
+        ("target", "key", "role", "unit"),
+        [
+            ("device_power", "battery1-charge-power-w", "power", "W"),
+            ("device_temperature", "battery1-temperature-degc", "temperature", "°C"),
+        ],
+    )
+    def test_device_assignment_requires_a_matching_key(
+        self, eos, monkeypatch, config, target, key, role, unit
+    ):
+        config["devices"]["measurement_keys"] = ["battery1-soc-factor", key]
+        result = Mock(status_code=200)
+        result.json.return_value = {
+            "entities": [
+                {
+                    "entity_id": "sensor.battery_power",
+                    "name": "Battery power",
+                    "state": "500",
+                    "unit": unit,
+                }
+            ],
+            "truncated": False,
+        }
+        get = Mock(return_value=result)
+        monkeypatch.setattr(wizard.requests, "get", get)
+        query = {
+            "wizard_step": "devices",
+            "action": "search_homeassistant_sensors",
+            "ha_target": target,
+            "ha_device_key": key,
+        }
+        preview = BeautifulSoup(to_xml(Wizard("localhost", 8503, query)), "html.parser")
+        assert get.call_args.kwargs["params"]["role"] == role
+        button = preview.find("button", string="Use this sensor")
+        Wizard("localhost", 8503, {"wizard_step": "devices", **json.loads(str(button["hx-vals"]))})
+        assert json.loads(eos[0][2]["value"]) == {key: "sensor.battery_power"}
+        eos.clear()
+        result.json.return_value["entities"][0]["state"] = "unavailable"
+        german = to_xml(Wizard("localhost", 8503, {**query, "wizard_language": "de"}))
+        assert "nicht verfügbar" in german and f"nicht verfügbar {unit}" not in german
+        query["ha_device_key"] = "battery1-soc-factor"
+        assert "Select a matching device measurement first." in to_xml(
+            Wizard("localhost", 8503, query)
+        )
+        assert eos == []
+
+    def test_forecast_preview_is_explicit_and_shows_values(self, eos, monkeypatch, config):
+        config["pvforecast"]["provider"] = "PVForecastHomeAssistant"
+        result = Mock(status_code=200)
+        result.json.return_value = {
+            "entries": [{"datetime": "2026-01-01T10:00:00+01:00", "watts": 250}],
+            "usable_count": 1,
+            "skipped_count": 2,
+        }
+        get = Mock(return_value=result)
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = BeautifulSoup(
+            to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"})), "html.parser"
+        )
+        button = page.find("button", string="Preview Home Assistant forecast")
+        assert button is not None
+        assert button["hx-target"] == "#wizard-ha-forecast-preview"
+        get.assert_not_called()
+        preview = to_xml(
+            Wizard("localhost", 8503, {"wizard_step": "pv", **json.loads(str(button["hx-vals"]))})
+        )
+        assert "250 W" in preview
+        assert "Usable forecast entries: 1" in preview
+        assert "Skipped entries: 2" in preview
+        assert eos == []
+
+
 class TestLocationSearch:
     """The external location service is explicit, bounded and validated."""
 

@@ -51,6 +51,28 @@ class TestConfigUpdateValueForm:
         assert [option["value"] for option in page.select("option[selected]")] == ["null"]
 
 
+class TestHomeAssistantManualEntry:
+    @pytest.mark.parametrize("options", [[], ["sensor.suggested"]])
+    def test_list_and_map_accept_manual_entity_ids(self, options: list[str]) -> None:
+        list_page = BeautifulSoup(
+            to_xml(make_config_update_list_form(options, allow_manual=True)("test.list", "[]")),
+            "html.parser",
+        )
+        map_page = BeautifulSoup(
+            to_xml(
+                make_config_update_map_form(["battery1-soc-factor"], options, allow_manual=True)(
+                    "test.map", "{}"
+                )
+            ),
+            "html.parser",
+        )
+        assert list_page.select_one('input[name="test-list_selected_add_value"][list]')
+        assert map_page.select_one('input[name="test-map_set_value"][list]')
+        assert map_page.select_one('select[name="test-map_set_key"]')
+        assert [option["value"] for option in list_page.select("datalist option")] == options
+        assert [option["value"] for option in map_page.select("datalist option")] == options
+
+
 class TestConfigCard:
     """The card of a configuration value whose last edit EOS rejected."""
 

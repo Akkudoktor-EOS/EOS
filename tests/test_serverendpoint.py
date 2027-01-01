@@ -80,6 +80,262 @@ def updates(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return called
 
 
+class TestHomeAssistantForecastPreview:
+    def test_preview_uses_configured_keys_and_units(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_eos.merge_settings_from_dict(
+            {
+                "adapter": {
+                    "homeassistant": {"base_url": "https://shared.example", "token": "token"}
+                },
+                "pvforecast": {
+                    "homeassistant": {
+                        "entity_id": "sensor.forecast",
+                        "attribute": "periods",
+                        "datetime_key": "when",
+                        "value_key": "power",
+                        "value_unit": "kW",
+                    }
+                },
+            }
+        )
+        result = Mock(status_code=200)
+        result.json.return_value = {
+            "attributes": {
+                "periods": [
+                    {"when": "2026-01-01T10:00:00+01:00", "power": 1.25},
+                    {"when": "2026-01-01T10:15:00+01:00", "power": 0},
+                    {"when": "invalid", "power": 10},
+                    {"when": "2026-01-01T10:30:00+01:00", "power": "NaN"},
+                ]
+            }
+        }
+        get = Mock(return_value=result)
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/forecast")
+        assert response.status_code == 200
+        preview = response.json()
+        assert preview["usable_count"] == 2
+        assert preview["skipped_count"] == 2
+        assert [row["watts"] for row in preview["entries"]] == [1250, 0]
+        assert get.call_args.args == ("https://shared.example/api/states/sensor.forecast",)
+        assert get.call_args.kwargs["allow_redirects"] is False
+        assert response.headers["cache-control"] == "no-store"
+
+    def test_invalid_forecast_is_reported_without_raw_data(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private-token")
+        result = Mock(status_code=200)
+        result.json.return_value = {"attributes": {"forecast": [{"private": "private-token"}]}}
+        monkeypatch.setattr(requests, "get", Mock(return_value=result))
+        response = client.get("/v1/homeassistant/forecast")
+        assert response.status_code == 502
+        assert "private-token" not in response.text
+
+
+class TestHomeAssistantEntities:
+    def test_forecast_suggestions_do_not_expose_unrelated_sensor_states(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+        result = Mock(status_code=200)
+        result.json.return_value = [
+            {"entity_id": "sensor.other", "state": "private message", "attributes": {}}
+        ]
+        monkeypatch.setattr(requests, "get", Mock(return_value=result))
+        response = client.get("/v1/homeassistant/entities", params={"role": "forecast"})
+        assert response.status_code == 200
+        assert response.json()["entities"][0]["state"] == ""
+        assert "private message" not in response.text
+
+    def test_forecast_selection_uses_the_forecast_connection(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_eos.merge_settings_from_dict(
+            {
+                "adapter": {
+                    "homeassistant": {"base_url": "https://shared.example", "token": "shared"}
+                },
+                "pvforecast": {
+                    "homeassistant": {"base_url": "https://forecast.example", "token": "forecast"}
+                },
+            }
+        )
+        result = Mock(status_code=200)
+        result.json.return_value = []
+        get = Mock(return_value=result)
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/entities", params={"role": "forecast"})
+        assert response.status_code == 200
+        assert get.call_args.args == ("https://forecast.example/api/states",)
+        assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer forecast"
+
+    @pytest.mark.parametrize(
+        ("role", "expected"),
+        [
+            ("energy", ["sensor.energy"]),
+            ("power", ["sensor.power"]),
+            ("soc", ["sensor.battery"]),
+            ("temperature", ["sensor.temperature"]),
+            (
+                "forecast",
+                [
+                    "sensor.energy",
+                    "sensor.battery",
+                    "sensor.battery_voltage",
+                    "sensor.power",
+                    "sensor.temperature",
+                ],
+            ),
+        ],
+    )
+    def test_selects_sensors_with_compatible_metadata(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, role: str, expected: list[str]
+    ) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private-token")
+        result = Mock(status_code=200)
+        result.json.return_value = [
+            {
+                "entity_id": "sensor.energy",
+                "state": "0",
+                "last_updated": "2026-01-01T00:00:00Z",
+                "attributes": {
+                    "friendly_name": "Energy",
+                    "unit_of_measurement": "kWh",
+                    "state_class": "total_increasing",
+                },
+            },
+            {
+                "entity_id": "sensor.power",
+                "state": "unavailable",
+                "attributes": {"unit_of_measurement": "W"},
+            },
+            {
+                "entity_id": "sensor.battery",
+                "state": "50",
+                "attributes": {"device_class": "battery", "unit_of_measurement": "%"},
+            },
+            {
+                "entity_id": "sensor.battery_voltage",
+                "state": "48",
+                "attributes": {"device_class": "battery", "unit_of_measurement": "V"},
+            },
+            {
+                "entity_id": "sensor.temperature",
+                "state": "20",
+                "attributes": {"device_class": "temperature", "unit_of_measurement": "°C"},
+            },
+            {
+                "entity_id": "sensor.eos_plan",
+                "state": "1",
+                "attributes": {"unit_of_measurement": "W"},
+            },
+            {"entity_id": "switch.test", "state": "on", "attributes": {}},
+        ]
+        get = Mock(return_value=result)
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/entities", params={"role": role})
+        assert response.status_code == 200
+        assert [entity["entity_id"] for entity in response.json()["entities"]] == expected
+        assert response.headers["cache-control"] == "no-store"
+        assert "private-token" not in response.text
+        assert get.call_args.kwargs["allow_redirects"] is False
+        if role == "energy":
+            assert response.json()["entities"][0]["state"] == "0"
+        if role == "power":
+            assert response.json()["entities"][0]["state"] == "unavailable"
+
+    def test_search_is_case_insensitive_and_bounded(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private-token")
+        result = Mock(status_code=200)
+        result.json.return_value = [
+            {"entity_id": f"sensor.pv_{index}", "state": "0", "attributes": {}}
+            for index in range(101)
+        ]
+        monkeypatch.setattr(requests, "get", Mock(return_value=result))
+        response = client.get(
+            "/v1/homeassistant/entities", params={"role": "forecast", "search": "PV"}
+        )
+        assert response.status_code == 200
+        assert len(response.json()["entities"]) == 100
+        assert response.json()["truncated"] is True
+
+    def test_failure_is_not_an_empty_sensor_list(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private-token")
+        monkeypatch.setattr(requests, "get", Mock(side_effect=requests.Timeout("private-token")))
+        response = client.get("/v1/homeassistant/entities", params={"role": "energy"})
+        assert response.status_code == 502
+        assert "private-token" not in response.text
+
+
+class TestHomeAssistantConnection:
+    """The connection check uses the saved access without changing the configuration."""
+
+    @pytest.mark.parametrize("direct", [False, True], ids=["supervisor", "direct"])
+    def test_connection(
+        self,
+        client: TestClient,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        direct: bool,
+    ) -> None:
+        if direct:
+            config_eos.merge_settings_from_dict(
+                {
+                    "adapter": {
+                        "homeassistant": {"base_url": "https://ha.example", "token": "direct"}
+                    }
+                }
+            )
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor")
+        before = config_eos.model_dump(exclude_computed_fields=True)
+        result = Mock(status_code=200)
+        result.json.return_value = {"message": "API running."}
+        get = Mock(return_value=result)
+        monkeypatch.setattr(requests, "get", get)
+
+        response = client.get("/v1/homeassistant/connection")
+
+        assert response.status_code == 200
+        assert response.json() == {"connected": True}
+        assert response.headers["cache-control"] == "no-store"
+        assert config_eos.model_dump(exclude_computed_fields=True) == before
+        base = "https://ha.example" if direct else "http://supervisor/core"
+        assert get.call_args.args == (f"{base}/api/",)
+        assert get.call_args.kwargs["allow_redirects"] is False
+
+    @pytest.mark.parametrize(
+        "failure", ["missing", "unauthorized", "redirect", "invalid", "timeout"]
+    )
+    def test_failure_does_not_expose_secrets(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: str
+    ) -> None:
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        if failure != "missing":
+            monkeypatch.setenv("SUPERVISOR_TOKEN", "private-token")
+        result = Mock(status_code={"unauthorized": 401, "redirect": 302}.get(failure, 200))
+        result.json.return_value = {"message": "private-token"}
+        get = Mock(return_value=result)
+        if failure == "timeout":
+            get.side_effect = requests.Timeout("private-token")
+        monkeypatch.setattr(requests, "get", get)
+
+        response = client.get("/v1/homeassistant/connection")
+
+        assert response.status_code == (503 if failure == "missing" else 502)
+        assert "private-token" not in response.text
+        if failure == "unauthorized":
+            assert response.json()["title"] == "Home Assistant authentication failed"
+        if failure == "missing":
+            get.assert_not_called()
+
+
 class TestHomeAssistantLocation:
     """A location lookup reads only the home coordinates and leaves both systems unchanged."""
 

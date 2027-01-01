@@ -70,6 +70,10 @@ class UiHint:
             option list (JSON-encoded ``list[str]``).  Takes precedence
             over ``options`` when both are set.
 
+        allow_manual:
+            Allow a list or map value outside its suggestions, e.g. when Home Assistant
+            is temporarily unavailable or an entity has not yet been registered.
+
         options_source:
             ``select_lazy`` only. Key into LAZY_OPTIONS_SOURCES identifying the
             callable that lazily returns the full (potentially huge) candidate
@@ -116,6 +120,7 @@ class UiHint:
     # select / select_list / map
     options: list[str] = field(default_factory=list)
     options_from: Optional[str] = None
+    allow_manual: bool = False
     options_source: Optional[str] = None
     param_from: Optional[str] = None
     append_none: bool = False
@@ -166,27 +171,33 @@ UI_HINTS: dict[str, UiHint] = {
     "adapter.homeassistant.config_entity_ids": UiHint(
         form="map",
         options_from="adapter.homeassistant.homeassistant_entity_ids",
+        allow_manual=True,
     ),
     "adapter.homeassistant.load_emr_entity_ids": UiHint(
         form="select_list",
         options_from="adapter.homeassistant.homeassistant_entity_ids",
+        allow_manual=True,
     ),
     "adapter.homeassistant.grid_export_emr_entity_ids": UiHint(
         form="select_list",
         options_from="adapter.homeassistant.homeassistant_entity_ids",
+        allow_manual=True,
     ),
     "adapter.homeassistant.grid_import_emr_entity_ids": UiHint(
         form="select_list",
         options_from="adapter.homeassistant.homeassistant_entity_ids",
+        allow_manual=True,
     ),
     "adapter.homeassistant.pv_production_emr_entity_ids": UiHint(
         form="select_list",
         options_from="adapter.homeassistant.homeassistant_entity_ids",
+        allow_manual=True,
     ),
     "adapter.homeassistant.device_measurement_entity_ids": UiHint(
         form="map",
         param_from="devices.measurement_keys",
         options_from="adapter.homeassistant.homeassistant_entity_ids",
+        allow_manual=True,
     ),
     "adapter.homeassistant.device_instruction_entity_ids": UiHint(
         form="select_list",
@@ -468,7 +479,7 @@ def resolve_form_factory(
             options = _load_list(hint.options_from)
         if not options:
             options = list(hint.options)
-        return make_config_update_list_form(options)
+        return make_config_update_list_form(options, allow_manual=hint.allow_manual)
 
     if hint.form == "select_lazy":
         return make_config_update_lazy_select_form(hint.options_source or "")
@@ -480,7 +491,7 @@ def resolve_form_factory(
             available_values = _load_list(hint.options_from) or None
         if hint.param_from:
             available_keys = _load_list(hint.param_from) or None
-        return make_config_update_map_form(available_keys, available_values)
+        return make_config_update_map_form(available_keys, available_values, hint.allow_manual)
 
     if hint.form == "time_windows":
         return make_config_update_time_windows_windows_form(
