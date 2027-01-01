@@ -10276,7 +10276,7 @@
           "direct_marketing_enabled": {
             "type": "boolean",
             "title": "Direct Marketing Enabled",
-            "description": "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
+            "description": "Allow OHMRAKEL42 to discharge batteries into the grid when the sale is worth more than keeping the energy for later, also with a fixed feed-in tariff. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
             "default": false
           },
           "provider": {
@@ -10325,7 +10325,7 @@
           "direct_marketing_enabled": {
             "type": "boolean",
             "title": "Direct Marketing Enabled",
-            "description": "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
+            "description": "Allow OHMRAKEL42 to discharge batteries into the grid when the sale is worth more than keeping the energy for later, also with a fixed feed-in tariff. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
             "default": false
           },
           "provider": {
