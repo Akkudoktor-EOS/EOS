@@ -71,7 +71,12 @@ from akkudoktoreos.server.dash.geocoding import (
     search_locations,
 )
 from akkudoktoreos.server.dash.markdown import Markdown
-from akkudoktoreos.server.dash.pvplanes import PVPlaneDraft, PVPlanesEditor, save_plane
+from akkudoktoreos.server.dash.pvplanes import (
+    PVPlaneDraft,
+    PVPlanesEditor,
+    check_planes,
+    save_plane,
+)
 from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.translation import translate_readiness
@@ -1263,8 +1268,8 @@ def Wizard(
         eos_port (Union[str, int]): The port of the EOS server.
         data (Optional[dict], optional): Request data: the step to show in ``wizard_step`` and
             optionally an ``action`` (``update`` a configuration value, ``add_entry`` or
-            ``delete_entry`` of a group, ``save_pv_plane``, ``save_to_file``,
-            ``peakpower_from_modules``).
+            ``delete_entry`` of a group, ``save_pv_plane``, ``check_pv_planes``,
+            ``save_to_file``, ``peakpower_from_modules``).
 
     Returns:
         Div: The wizard page showing one step.
@@ -1309,6 +1314,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             plane_status, saved = save_plane(eos_host, eos_port, data)
             if not saved:
                 plane_submitted = data
+        elif action == "check_pv_planes" and step.id == "pv":
+            plane_submitted = data
 
         locations, location_status = (
             location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
@@ -1357,6 +1364,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                     plane_status = Error(str(error))
                 else:
                     plane_status = Success(tr("PV plane deleted."))
+            if action == "check_pv_planes" and plane_submitted:
+                plane_status, plane_submitted = check_planes(planes, plane_submitted)
             content.append(PVPlanesEditor(planes, plane_status, plane_submitted))
             if card is not None:
                 helper = (

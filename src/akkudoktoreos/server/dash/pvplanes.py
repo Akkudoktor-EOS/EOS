@@ -273,9 +273,7 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
     """Validate and atomically add or replace one plane."""
     if data.get("unconfirmed"):
         return Error(
-            tr(
-                "The save result is unknown. Reload and check the current planes before trying again."
-            )
+            tr("The save result is unknown. Check the current planes before trying again.")
         ), False
     try:
         plane = _submitted_plane(data)
@@ -320,9 +318,71 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
     previous = config_entry_change(eos_host, eos_port, change)
     if error := config_update_latest[PV_PLANES]["error"]:
         if isinstance(previous, list):
-            data["unconfirmed"] = "true"
+            data["unconfirmed"] = json.dumps([plane, previous.count(plane)])
         return Error(str(error)), False
     return Success(tr("PV plane saved.")), True
+
+
+def check_planes(
+    planes: list[dict[str, Any]], data: dict[str, Any]
+) -> tuple[Any, dict[str, Any] | None]:
+    """Compare the draft of an uncertain save with the planes that EOS has now.
+
+    The draft stays, and the user decides whether to save it. It is left out only if the edited
+    plane already has all its values.
+
+    Args:
+        planes (list[dict[str, Any]]): The current planes.
+        data (dict[str, Any]): The submitted form. ``unconfirmed`` has the plane that was sent
+            and the number of equal planes before.
+
+    Returns:
+        tuple[Any, dict[str, Any] | None]: The message for the form, and the draft to show in it.
+    """
+    try:
+        sent, count = json.loads(str(data.get("unconfirmed")))
+        stored = planes.count(sent) > count
+        # A plane is added at the end
+        number = len(planes) - planes[::-1].index(sent) if stored else 0
+    except (ValueError, TypeError):
+        sent, stored, number = None, False, 0
+    draft = {**data, "unconfirmed": ""}
+    index = str(data.get("plane_index", "new"))
+    if index == "new":
+        if stored:
+            return P(
+                tr(
+                    "Plane {number} has the values you sent. If it is the one you wanted to add, you are done. Saving again adds another plane.",
+                    number=number,
+                )
+            ), draft
+        return P(
+            tr(
+                "No plane was added with the values you sent. Your entries are kept, you can save them again."
+            )
+        ), draft
+    current = planes[int(index)] if index.isdecimal() and int(index) < len(planes) else None
+    try:
+        if current is not None and current == _submitted_plane(data):
+            return Success(tr("The plane already has these values.")), None
+    except ValueError:
+        pass  # Saving the draft tells what is wrong in it
+    try:
+        unchanged = current == json.loads(str(data.get("shown")))
+    except ValueError:
+        unchanged = False
+    if current is not None and current == sent:
+        draft["shown"] = json.dumps(current)
+    elif not unchanged and stored:
+        return P(
+            tr(
+                "Plane {number} has the values you sent. If it is the one you wanted to change, you are done. Saving again adds another plane.",
+                number=number,
+            )
+        ), draft
+    elif not unchanged:
+        return None, draft  # The form tells that the plane was changed or removed
+    return P(tr("Your entries are kept, you can save them again.")), draft
 
 
 def _section_state(name: str, submitted: dict[str, Any] | None) -> tuple[Input, dict[str, Any]]:
@@ -376,7 +436,14 @@ def _plane_form(
     calculate_on_enter = f"if (event.key === 'Enter') {{ event.preventDefault(); {calculate} }}"
     return Form(
         Input(type="hidden", name="action", value="save_pv_plane"),
-        Input(type="hidden", name="plane_index", value=index),
+        Input(
+            type="hidden",
+            name="plane_index",
+            # An uncertain change shows in the form for a new plane, but is still one of its plane
+            value=str(submitted.get("plane_index", "new"))
+            if submitted and submitted.get("unconfirmed")
+            else index,
+        ),
         Input(
             type="hidden",
             name="shown",
@@ -460,16 +527,23 @@ def _plane_form(
         # The page keeps its scroll position, so an error above the form would not be seen
         Div(
             status,
-            P(
-                tr(
-                    "The save result is unknown. Reload and check the current planes before trying again."
-                )
-            )
+            P(tr("The save result is unknown. Check the current planes before trying again."))
             if submitted and submitted.get("unconfirmed")
             else None,
             ConfigButton(tr("Save plane"), type="submit", disabled=True)
             if submitted and submitted.get("unconfirmed")
             else ConfigButton(tr("Save plane"), type="submit"),
+            # A reload of the browser would lose the entries and open the first step of the wizard
+            ConfigButton(
+                tr("Check the current planes"),
+                type="button",
+                hx_post=request_url_for("/eosdash/wizard"),
+                hx_target="#page-content",
+                hx_swap="innerHTML",
+                hx_vals='{"action": "check_pv_planes"}',
+            )
+            if submitted and submitted.get("unconfirmed")
+            else None,
             cls="mt-4 space-y-4",
         ),
         enctype="application/x-www-form-urlencoded",
