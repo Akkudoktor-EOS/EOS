@@ -62,7 +62,7 @@ Keep the token out of the configuration file by passing it in the environment
 variable `EOS_ADAPTER__HOMEASSISTANT__TOKEN`. EOS can only write the entities the
 token's user may write: a user without administrator rights can read states but
 not write them, which is enough when no `solution_entity_ids` and
-`device_instruction_entity_ids` are set.
+`device_instruction_entity_ids` are set and `publish_plan_status` is off.
 
 If another integration also feeds EOS or controls the same devices, decide which system owns
 each measurement, plan and control action. Avoid sending the same measurement twice or allowing
@@ -192,6 +192,49 @@ EOS can publish solution-level details to dedicated Home Assistant entities for:
 EOS updates these entities **after each energy management run**. An entity becomes `unknown` if the
 solution has no value for it, e.g. a PV charge limit that does not apply. If no solution since the
 start of EOS contained the value, EOS also logs one warning: check the name of the entity.
+
+### 2.3 Plan status
+
+With `adapter.homeassistant.publish_plan_status`, EOS writes `sensor.akkudoktor_eos_plan_status`
+after each energy optimisation run. Its state was true at `last_dispatch_at`:
+
+| State | Meaning |
+|---|---|
+| `active` | The plan is valid. `instructions` has the active instruction of each selected device. |
+| `no_plan` | There is no plan. |
+| `empty` | The plan has no instructions. |
+| `pending` | The plan starts later. |
+| `expired` | The plan has ended. |
+| `unbounded` | The plan has no end. |
+| `invalid` | The plan is newer than the clock of EOS, e.g. after the clock was set back. |
+
+The state does not change by itself. It stays `active` if EOS stops, a run fails or the option is
+switched off. After a restart of Home Assistant the entity is missing until the next run.
+
+An instruction can end before the next run, e.g. with a long `ems.interval`. Until that run there
+is no valid instruction in the snapshot.
+
+This template sensor shows the mode of `battery1` only while it is valid, otherwise `expired`. Home
+Assistant updates it every minute. Set the 90 minutes to more than the time between two runs:
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - sensor:
+      - name: "Battery1 Plan Mode"
+        unique_id: "battery1_plan_mode"
+        state: >
+          {% set status = 'sensor.akkudoktor_eos_plan_status' -%}
+          {% set item = (state_attr(status, 'instructions') or {}).get('battery1') -%}
+          {% set sent = state_attr(status, 'last_dispatch_at') | as_datetime(none) -%}
+          {% if item and sent and sent > now() - timedelta(minutes=90)
+                and as_datetime(item.valid_from) <= now() < as_datetime(item.valid_until) -%}
+            {{ item.mode }}
+          {%- else -%}
+            expired
+          {%- endif %}
+```
+<!-- pyml enable line-length -->
 
 ## 3. Data read by EOS from Home Assistant
 
