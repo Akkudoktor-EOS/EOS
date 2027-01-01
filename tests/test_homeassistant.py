@@ -1234,6 +1234,53 @@ class TestHomeAssistantAdapterDispatch:
             yield ad, set_state
 
     @pytest.mark.asyncio
+    async def test_publishes_plan_status_only_when_enabled(self, adapter, config_eos):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        attributes = {"last_dispatch_at": "2026-01-01T10:00:00Z"}
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.plan_status",
+            return_value=("no_plan", attributes),
+        ):
+            await ad.update_data()
+        assert set_state.call_args_list[0] == call("sensor.eos_plan_status", "no_plan", attributes)
+
+    @pytest.mark.asyncio
+    async def test_plan_status_does_not_override_a_configured_output(self, adapter, config_eos):
+        ad, _ = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_plan_status"]
+        with patch("akkudoktoreos.adapter.homeassistant.plan_status") as snapshot:
+            await ad.update_data()
+        snapshot.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("collision", ["solution", "device"])
+    async def test_plan_status_does_not_collide_with_mqtt(self, adapter, config_eos, collision):
+        ad, _ = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        ad.ems.plan.return_value.get_resources.return_value = (
+            ["plan_status"] if collision == "device" else []
+        )
+        with (
+            patch.object(
+                MQTTAdapter,
+                "publishes_to_homeassistant",
+                side_effect=lambda key, device=False: key == "plan_status"
+                and device == (collision == "device"),
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_solution_values",
+                return_value={"plan_status": 1} if collision == "solution" else {},
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.plan_status", return_value=("active", {})
+            ) as snapshot,
+        ):
+            await ad.update_data()
+        snapshot.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_writes_configured_entities(self, adapter):
         ad, set_state = adapter
         await ad.update_data()

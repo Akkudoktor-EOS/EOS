@@ -8,6 +8,81 @@ import pandas as pd
 
 from akkudoktoreos.adapter.adapterabc import instruction_payload
 from akkudoktoreos.core.ems import EnergyManagement
+from akkudoktoreos.core.emplan import EnergyManagementPlan
+from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+
+
+def plan_status(
+    plan: EnergyManagementPlan | None, now: DateTime, resources: set[str]
+) -> tuple[str, dict[str, Any]]:
+    """Return a bounded plan and its selected active instructions as one snapshot.
+
+    Args:
+        plan: Plan to publish, if available.
+        now: Time at which the snapshot was taken.
+        resources: Resource IDs explicitly selected for publication.
+
+    Returns:
+        Plan status and attributes. Consumers must enforce a maximum snapshot age and
+        the plan and instruction validity bounds, including when updates stop.
+    """
+    attributes: dict[str, Any] = {
+        "last_dispatch_at": to_datetime(now, as_string=True, in_timezone="UTC"),
+        "instructions": {},
+    }
+    if plan is None:
+        return "no_plan", attributes
+    attributes.update(
+        plan_id=plan.id,
+        generated_at=to_datetime(plan.generated_at, as_string=True, in_timezone="UTC"),
+        valid_from=(
+            to_datetime(plan.valid_from, as_string=True, in_timezone="UTC")
+            if plan.valid_from is not None
+            else None
+        ),
+        valid_until=(
+            to_datetime(plan.valid_until, as_string=True, in_timezone="UTC")
+            if plan.valid_until is not None
+            else None
+        ),
+    )
+    if plan.generated_at.timestamp() > now.timestamp():
+        return "invalid", attributes
+    if not plan.instructions:
+        return "empty", attributes
+    if plan.valid_until is None:
+        return "unbounded", attributes
+    if now.timestamp() >= plan.valid_until.timestamp():
+        return "expired", attributes
+    if plan.valid_from is not None and now.timestamp() < plan.valid_from.timestamp():
+        return "pending", attributes
+    for instruction in plan.get_active_instructions(now):
+        if instruction.resource_id not in resources:
+            continue
+        payload = instruction_payload(instruction)
+        if payload is None:
+            continue
+        mode, values = payload
+        ends = [plan.valid_until]
+        duration = instruction.duration()
+        if duration is not None:
+            ends.append(instruction.execution_time + duration)
+        ends.extend(
+            item.execution_time
+            for item in plan.instructions
+            if item.resource_id == instruction.resource_id
+            and item.execution_time.timestamp() > now.timestamp()
+        )
+        end = min(ends, key=lambda value: value.timestamp())
+        attributes["instructions"][instruction.resource_id] = {
+            "mode": mode.lower(),
+            **values,
+            "valid_from": to_datetime(
+                instruction.execution_time, as_string=True, in_timezone="UTC"
+            ),
+            "valid_until": to_datetime(end, as_string=True, in_timezone="UTC"),
+        }
+    return "active", attributes
 
 
 def clean_value(value: Any) -> Any:

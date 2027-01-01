@@ -11,8 +11,9 @@ from akkudoktoreos.adapter.dispatch import (
     active_instruction_states,
     active_solution_values,
     clean_value,
+    plan_status,
 )
-from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction
+from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementPlan, FRBCInstruction
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
@@ -29,6 +30,81 @@ def _ems(valid_until=None):
     ems.optimization_solution.return_value.solution = PydanticDateTimeDataFrame.from_dataframe(df)
     ems.optimization_solution.return_value.valid_until = valid_until
     return ems
+
+
+class TestPlanStatus:
+    @pytest.mark.parametrize(
+        ("start_offset", "end_offset", "generated_offset", "expected"),
+        [
+            (-1, 1, -2, "active"),
+            (1, 2, -1, "pending"),
+            (-2, 0, -3, "expired"),
+            (-1, None, -2, "unbounded"),
+            (-1, 1, 1, "invalid"),
+        ],
+    )
+    def test_plan_bounds_and_dispatch_time(
+        self, start_offset, end_offset, generated_offset, expected
+    ):
+        now = to_datetime("2026-01-01T10:00:00Z", in_timezone="UTC")
+        instruction = FRBCInstruction(
+            id="battery1@x",
+            actuator_id="a",
+            execution_time=now.subtract(minutes=1),
+            operation_mode_id="IDLE",
+            operation_mode_factor=0,
+        )
+        plan = EnergyManagementPlan(
+            id="plan1",
+            generated_at=now.add(minutes=generated_offset),
+            valid_from=now.add(minutes=start_offset),
+            valid_until=now.add(minutes=end_offset) if end_offset is not None else None,
+            instructions=[instruction],
+        )
+        state, attrs = plan_status(plan, now, {"battery1"})
+        assert state == expected
+        assert attrs["plan_id"] == "plan1"
+        assert to_datetime(attrs["last_dispatch_at"], in_timezone="UTC") == now
+        assert (attrs["valid_until"] is None) == (end_offset is None)
+        if expected != "active":
+            assert attrs["instructions"] == {}
+
+    def test_no_plan_and_empty_plan_are_distinct(self):
+        now = to_datetime("2026-01-01T10:00:00Z", in_timezone="UTC")
+        assert plan_status(None, now, set())[0] == "no_plan"
+        empty = EnergyManagementPlan(id="plan1", generated_at=now, instructions=[])
+        assert plan_status(empty, now, set())[0] == "empty"
+
+    def test_snapshot_contains_only_selected_instructions_bounded_by_next_instruction(self):
+        now = to_datetime("2026-01-01T10:00:00Z", in_timezone="UTC")
+
+        def instruction(resource, offset, mode):
+            return FRBCInstruction(
+                id=f"{resource}@{offset}",
+                actuator_id="a",
+                execution_time=now.add(minutes=offset),
+                operation_mode_id=mode,
+                operation_mode_factor=0.5,
+            )
+
+        plan = EnergyManagementPlan(
+            id="plan1",
+            generated_at=now.subtract(minutes=5),
+            valid_from=now.subtract(minutes=5),
+            valid_until=now.add(hours=1),
+            instructions=[
+                instruction("battery1", -5, "CHARGE"),
+                instruction("battery1", 10, "IDLE"),
+                instruction("other", -5, "IDLE"),
+            ],
+        )
+        state, attrs = plan_status(plan, now, {"battery1"})
+        assert state == "active"
+        assert list(attrs["instructions"]) == ["battery1"]
+        published = attrs["instructions"]["battery1"]
+        assert published["mode"] == "charge"
+        assert published["operation_mode_factor"] == 0.5
+        assert to_datetime(published["valid_until"], in_timezone="UTC") == now.add(minutes=10)
 
 
 class TestActiveSolutionValues:

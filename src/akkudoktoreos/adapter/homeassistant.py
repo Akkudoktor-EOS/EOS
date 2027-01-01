@@ -14,6 +14,7 @@ from akkudoktoreos.adapter.adapterabc import AdapterProvider
 from akkudoktoreos.adapter.dispatch import (
     active_instruction_states,
     active_solution_values,
+    plan_status,
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.config.homeassistantaccess import (
@@ -278,6 +279,16 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
                     f"{HOMEASSISTANT_ENTITY_ID_PREFIX}battery1",
                 ]
             ],
+        },
+    )
+
+    publish_plan_status: bool = Field(
+        default=False,
+        json_schema_extra={
+            "description": (
+                "Publish sensor.eos_plan_status with plan validity, dispatch time and selected "
+                "instructions in one snapshot. Automations must check its age and validity."
+            )
         },
     )
 
@@ -967,6 +978,38 @@ class HomeAssistantAdapter(AdapterProvider):
             )
 
         solution_values = active_solution_values(self.ems)
+        status_id = "sensor.eos_plan_status"
+        configured_outputs = (self.config.adapter.homeassistant.solution_entity_ids or []) + (
+            self.config.adapter.homeassistant.device_instruction_entity_ids or []
+        )
+        if self.config.adapter.homeassistant.publish_plan_status:
+            plan = self.ems.plan()
+            mqtt_solution = by_mqtt("plan_status") and (
+                "plan_status" in solution_values or status_id in self.get_eos_solution_entity_ids()
+            )
+            mqtt_device = (
+                by_mqtt("plan_status", device=True)
+                and plan is not None
+                and "plan_status" in plan.get_resources()
+            )
+            if status_id in configured_outputs or mqtt_solution or mqtt_device:
+                logger.error(
+                    "Cannot publish plan status: '{}' is also configured as an output.", status_id
+                )
+            else:
+                resources = {
+                    entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
+                    for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
+                    or []
+                }
+                state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
+                try:
+                    await self._request(self.set_entity_state, status_id, state, attributes)
+                except HomeAssistantUnreachable:
+                    raise
+                except Exception as e:
+                    logger.error(f"Cannot publish Home Assistant plan status: {e}")
+
         if solution_values:  # none or outdated: keep the last values
             self._known_solution_keys |= solution_values.keys()
             for entity_id in self.config.adapter.homeassistant.solution_entity_ids or []:

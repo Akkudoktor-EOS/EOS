@@ -64,6 +64,39 @@ token's user may write: a user without administrator rights can read states but
 not write them, which is enough when no `solution_entity_ids` and
 `device_instruction_entity_ids` are set.
 
+The Home Assistant PV forecast provider can use the same connection. Leave
+`pvforecast.homeassistant.base_url` and `pvforecast.homeassistant.token` empty to
+reuse the adapter's configured address and token. To use a different Home Assistant
+instance for the forecast, configure both forecast access fields explicitly.
+The two connections' credentials are never combined.
+
+In the setup wizard, the connection can be checked before enabling the adapter. Sensor search
+can then suggest cumulative energy meters, device state-of-charge, power and temperature readings, or a PV
+forecast entity. Selecting a sensor changes only the chosen setting; to read measurements during
+a run, enable `HomeAssistant` in `adapter.provider`. For the load forecast use a total consumption
+meter, including any locally consumed solar energy. A grid-import meter alone can miss that energy,
+and adding overlapping meters counts it twice. Check the direction and sign of power readings;
+EOS converts supported units but does not reverse the sign.
+
+If another integration also feeds EOS or controls the same devices, decide which system owns
+each measurement, plan and control action. Avoid sending the same measurement twice or allowing
+two controllers to command the same device. The optional EOS Energiezentrale integration can
+read an independently supplied plan in its external-planning mode; availability of that option
+depends on the installed integration version.
+
+For automations, `adapter.homeassistant.publish_plan_status` optionally publishes
+`sensor.eos_plan_status`. Its attributes include the plan ID, generation and dispatch
+times, plan bounds and the active instructions of the explicitly selected device
+instruction entities. Each instruction carries its own exclusive end time, capped by
+the next instruction and by the plan end. Only a bounded, currently valid plan has
+instructions in this snapshot. This single entity lets an automation evaluate the
+instruction and its plan together; do not combine its status with a separately updated
+instruction entity. A consumer must check `last_dispatch_at`, both validity intervals,
+and the expected resource before acting. It must also check these periodically when
+updates stop and put devices into their appropriate safe state. The snapshot is disabled
+by default and is not published if its entity ID conflicts with another EOS output, including
+one delivered through MQTT discovery.
+
 #### 2. Define source entity IDs
 
 Configure EOS to read configuration and measurement entities from Home Assistant.
