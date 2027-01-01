@@ -1,4 +1,5 @@
 {
+  "Publish sensor.akkudoktor_eos_plan_status with plan validity, dispatch time and selected instructions in one snapshot. Automations must check its age and validity.": "Veröffentlicht sensor.akkudoktor_eos_plan_status mit Plangültigkeit, Versandzeitpunkt und ausgewählten Anweisungen. Automationen müssen Alter und Gültigkeit prüfen.",
   "GitHub": "GitHub",
   "Plan": "Plan",
   "Next scheduled actions": "Nächste geplante Aktionen",
