@@ -1240,6 +1240,87 @@ Health check endpoint to verify that the EOS server is alive.
 
 ---
 
+## GET /v1/homeassistant/connection
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/check_the_home_assistant_connection_v1_homeassistant_connection_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/check_the_home_assistant_connection_v1_homeassistant_connection_get)
+<!-- pyml enable line-length -->
+
+Check the Home Assistant connection
+
+<!-- pyml disable line-length -->
+```python
+"""
+Check the configured access without enabling the adapter or changing either system.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **502**: Home Assistant could not be reached
+
+- **503**: Home Assistant access is not configured
+
+---
+
+## GET /v1/homeassistant/entities
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/find_home_assistant_sensors_for_setup_v1_homeassistant_entities_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/find_home_assistant_sensors_for_setup_v1_homeassistant_entities_get)
+<!-- pyml enable line-length -->
+
+Find Home Assistant sensors for setup
+
+<!-- pyml disable line-length -->
+```python
+"""
+Find sensor candidates without changing settings or enabling an adapter.
+
+Unit and state class are hints about compatibility, not evidence that a sensor measures
+the intended circuit. A user must select the correct meter for their installation.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `role` (query, required): No description provided.
+
+- `search` (query, optional): No description provided.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
+## GET /v1/homeassistant/forecast
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/preview_the_configured_home_assistant_pv_forecast_v1_homeassistant_forecast_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/preview_the_configured_home_assistant_pv_forecast_v1_homeassistant_forecast_get)
+<!-- pyml enable line-length -->
+
+Preview the configured Home Assistant PV forecast
+
+<!-- pyml disable line-length -->
+```python
+"""
+Read and validate a few configured forecast entries without changing EOS.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
 ## GET /v1/homeassistant/location
 
 <!-- pyml disable line-length -->

@@ -11,6 +11,121 @@
     "version": "v0.5.2.dev2612302124421405"
   },
   "paths": {
+    "/v1/homeassistant/forecast": {
+      "get": {
+        "tags": [
+          "homeassistant"
+        ],
+        "summary": "Preview the configured Home Assistant PV forecast",
+        "description": "Read and validate a few configured forecast entries without changing EOS.",
+        "operationId": "get_homeassistant_forecast_v1_homeassistant_forecast_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeAssistantForecastPreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/homeassistant/entities": {
+      "get": {
+        "tags": [
+          "homeassistant"
+        ],
+        "summary": "Find Home Assistant sensors for setup",
+        "description": "Find sensor candidates without changing settings or enabling an adapter.\n\nUnit and state class are hints about compatibility, not evidence that a sensor measures\nthe intended circuit. A user must select the correct meter for their installation.",
+        "operationId": "get_homeassistant_entities_v1_homeassistant_entities_get",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "energy",
+                "power",
+                "soc",
+                "temperature",
+                "forecast"
+              ],
+              "type": "string",
+              "title": "Role"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": "",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeAssistantEntitySuggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/homeassistant/connection": {
+      "get": {
+        "tags": [
+          "homeassistant"
+        ],
+        "summary": "Check the Home Assistant connection",
+        "description": "Check the configured access without enabling the adapter or changing either system.",
+        "operationId": "get_homeassistant_connection_v1_homeassistant_connection_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Get Homeassistant Connection V1 Homeassistant Connection Get"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Home Assistant could not be reached"
+          },
+          "503": {
+            "description": "Home Assistant access is not configured"
+          }
+        }
+      }
+    },
     "/v1/homeassistant/location": {
       "get": {
         "tags": [
@@ -12893,6 +13008,146 @@
         ],
         "title": "HomeAssistantAdapterCommonSettings",
         "description": "Common settings for the home assistant adapter."
+      },
+      "HomeAssistantEntitySuggestion": {
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "title": "Entity Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "device_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Class"
+          },
+          "state_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Class"
+          },
+          "last_updated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Updated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entity_id",
+          "name",
+          "state",
+          "unit",
+          "device_class",
+          "state_class",
+          "last_updated"
+        ],
+        "title": "HomeAssistantEntitySuggestion",
+        "description": "The information needed to identify and assess a Home Assistant sensor."
+      },
+      "HomeAssistantEntitySuggestions": {
+        "properties": {
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/HomeAssistantEntitySuggestion"
+            },
+            "type": "array",
+            "title": "Entities"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entities",
+          "truncated"
+        ],
+        "title": "HomeAssistantEntitySuggestions",
+        "description": "A bounded page of sensor candidates and an indication of further matches."
+      },
+      "HomeAssistantForecastEntry": {
+        "properties": {
+          "datetime": {
+            "type": "string",
+            "title": "Datetime"
+          },
+          "watts": {
+            "type": "number",
+            "title": "Watts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datetime",
+          "watts"
+        ],
+        "title": "HomeAssistantForecastEntry",
+        "description": "One usable forecast value, converted to watts."
+      },
+      "HomeAssistantForecastPreview": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/HomeAssistantForecastEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "usable_count": {
+            "type": "integer",
+            "title": "Usable Count"
+          },
+          "skipped_count": {
+            "type": "integer",
+            "title": "Skipped Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries",
+          "usable_count",
+          "skipped_count"
+        ],
+        "title": "HomeAssistantForecastPreview",
+        "description": "A small preview of the saved Home Assistant forecast configuration."
       },
       "HourlyAppliance-Input": {
         "properties": {
