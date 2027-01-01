@@ -356,7 +356,7 @@ def ElectricityPriceForecast(
     currencies = get_territory_currencies(territory) if territory else []
     price_label = tr("Price [Amt./kWh]")
     if currencies:
-        price_label = f"{tr('Market Price')} [{currencies[0]}/kWh]"
+        price_label = f"{tr('Grid purchase price')} [{currencies[0]}/kWh]"
 
     plot = create_figure(
         x_axis_type="datetime",
@@ -376,7 +376,7 @@ def ElectricityPriceForecast(
         top="elecprice_marketprice_kwh",
         source=source,
         width=BAR_WIDTH_15MIN * 0.8,
-        legend_label=tr("Market Price"),
+        legend_label=tr("Grid purchase price"),
         color="lightblue",
     )
     return _finish(plot, dark)

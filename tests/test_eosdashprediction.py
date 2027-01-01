@@ -233,8 +233,8 @@ class TestAvailablePredictionSeries:
     @pytest.mark.parametrize(
         ("zone", "label"),
         [
-            ("Europe/Berlin", "Market Price [EUR/kWh]"),
-            ("Europe/Zurich", "Market Price [CHF/kWh]"),
+            ("Europe/Berlin", "Grid purchase price [EUR/kWh]"),
+            ("Europe/Zurich", "Grid purchase price [CHF/kWh]"),
             ("UTC", "Price [Amt./kWh]"),
         ],
     )
