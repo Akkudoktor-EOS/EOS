@@ -96,6 +96,8 @@ def get_homeassistant_forecast(response: Response) -> HomeAssistantForecastPrevi
         try:
             if not isinstance(row, dict) or isinstance(row[settings.value_key], bool):
                 raise ValueError("Invalid forecast value")
+            if row[settings.datetime_key] is None:
+                raise ValueError("Missing forecast timestamp")
             instant = to_datetime(row[settings.datetime_key], in_timezone=config.general.timezone)
             watts = float(row[settings.value_key]) * (
                 1000.0 if settings.value_unit == "kW" else 1.0

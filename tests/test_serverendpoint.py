@@ -108,6 +108,7 @@ class TestHomeAssistantForecastPreview:
                     {"when": "2026-01-01T10:15:00+01:00", "power": 0},
                     {"when": "invalid", "power": 10},
                     {"when": "2026-01-01T10:30:00+01:00", "power": "NaN"},
+                    {"when": None, "power": 20},
                 ]
             }
         }
@@ -117,7 +118,7 @@ class TestHomeAssistantForecastPreview:
         assert response.status_code == 200
         preview = response.json()
         assert preview["usable_count"] == 2
-        assert preview["skipped_count"] == 2
+        assert preview["skipped_count"] == 3
         assert [row["watts"] for row in preview["entries"]] == [1250, 0]
         assert get.call_args.args == ("https://shared.example/api/states/sensor.forecast",)
         assert get.call_args.kwargs["allow_redirects"] is False
