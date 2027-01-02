@@ -442,7 +442,10 @@ class TestPrediction:
     def test_the_entire_forecast_can_be_shown(
         self, monkeypatch: pytest.MonkeyPatch, overview_status: int | None
     ) -> None:
-        """People choose the prediction hours on purpose, so no day of them may be missing."""
+        """People choose the prediction hours on purpose, so no day of them may be missing.
+
+        The page only has the place of the charts. The details bring them when they are needed.
+        """
         start = to_datetime("2026-05-01", in_timezone="Europe/Berlin")
         times = [start.add(hours=hour) for hour in range(10 * 24)]
         answers: dict[str, Any] = {
@@ -465,6 +468,7 @@ class TestPrediction:
         }
 
         def get(url: str, **kwargs: object) -> Mock | requests.Response:
+            asked.append(url.split("/")[-1])
             if url.endswith("/overview") and overview_status != 200:
                 if overview_status is None:
                     raise requests.ConnectionError("Connection reset by peer")
@@ -473,18 +477,36 @@ class TestPrediction:
                 return failed
             return Mock(status_code=200, json=lambda: answers[url.split("/")[-1]])
 
+        asked: list[str] = []
         monkeypatch.setattr(prediction.requests, "get", get)
         draw = Mock(side_effect=lambda plot: plot.title.text)
         monkeypatch.setattr(prediction, "Bokeh", draw)
         page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")
 
-        entire = page.select_one("[data-forecast-day='2']")
+        if overview_status is None:
+            # EOS may be offline: the page asks right away instead of repeating the error.
+            assert "Can not retrieve predictions" in page.text
+            assert draw.call_count == 3
+            assert all(call.args[0].title.text in page.text for call in draw.call_args_list)
+            return
+        assert asked == ["overview"]
+        details = page.select_one("details[hx-get='/eosdash/prediction/details']")
+        assert details is not None
         if overview_status == 200:
             assert page.select(".prediction-days label")[2].text.strip() == "Entire forecast"
-            assert entire is not None and entire.has_attr("hidden")
+            assert page.select_one("[data-forecast-day='2'][hidden] > #prediction-entire")
+            assert "load[" not in details["hx-trigger"]
+            assert not details.has_attr("open")
         else:
-            assert entire is None and "Can not retrieve predictions" in page.text
-            entire = page
+            assert "Can not retrieve predictions" in page.text
+            assert page.select_one("#prediction-entire")
+            assert "load[" in details["hx-trigger"]
+            assert details.has_attr("open")
+        answer = to_xml(prediction.PredictionDetails("localhost", 8503))
+        entire = BeautifulSoup(answer, "html.parser").select_one(
+            "#prediction-entire[hx-swap-oob='innerHTML']"
+        )
+        assert entire is not None
         assert draw.call_count == 3
         for chart in (drawn.args[0] for drawn in draw.call_args_list):
             assert chart.title.text in entire.text
@@ -550,15 +572,18 @@ class TestPrediction:
         }
 
         def get(url: str, **kwargs: object) -> Mock:
-            if url.endswith("/overview"):
-                return Mock(json=lambda: overview)
-            return Mock(json=lambda: {} if url.endswith("/config") else [])
+            # The page must not wait for the details, which it loads when they are opened
+            assert url.endswith("/overview")
+            return Mock(json=lambda: overview)
 
         monkeypatch.setattr(prediction.requests, "get", get)
         render = Mock(wraps=prediction.components)
         monkeypatch.setattr(prediction, "components", render)
         page = to_xml(prediction.Prediction("localhost", 8503))
-        assert "Today" in page and "Tomorrow" in page and "<details" in page
+        assert "Today" in page and "Tomorrow" in page
+        details = BeautifulSoup(page, "html.parser").select_one("details[hx-get]")
+        assert details is not None
+        assert details["hx-get"] == "/eosdash/prediction/details"
         assert "23.45 kWh" in page and "0.00 kWh (partial)" in page
         today = render.call_args_list[0].args[0]
         assert today[0].x_range.start == start and today[0].x_range.end == tomorrow

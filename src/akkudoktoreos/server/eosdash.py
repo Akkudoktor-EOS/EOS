@@ -60,7 +60,7 @@ from akkudoktoreos.server.dash.context import (
 )
 from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
-from akkudoktoreos.server.dash.prediction import Prediction
+from akkudoktoreos.server.dash.prediction import Prediction, PredictionDetails
 from akkudoktoreos.server.dash.profile import Profile
 from akkudoktoreos.server.dash.translation import (
     COOKIE_NAME,
@@ -949,6 +949,20 @@ def get_eosdash_prediction(request: Request, data: dict) -> Union[str, Dashboard
         The Prediction page for a swap of htmx, and the whole page for each other request.
     """
     return tab_page(request, Prediction(*eos_server(), display_parameters(data, "dark")))
+
+
+@app.get("/eosdash/prediction/details")
+def get_eosdash_prediction_details(request: Request, data: dict) -> tuple[Div, Div]:
+    """Serve the details of the Prediction page, which it loads when a person needs them.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Optional query data. The route gives the page only the dark mode.
+
+    Returns:
+        PredictionDetails: The charts of the weather and of the entire forecast.
+    """
+    return PredictionDetails(*eos_server(), display_parameters(data, "dark"))
 
 
 @app.get("/eosdash/health")

@@ -26,7 +26,7 @@ from fasthtml.core import htmxsrc
 from starlette.testclient import TestClient
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.server.dash import components
+from akkudoktoreos.server.dash import components, prediction
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, ConsoleMessage, Page, Request, Route
@@ -1371,5 +1371,91 @@ class TestFrameAncestorsInBrowser:
                 page.goto(f"{outer}/?{frame}")
                 assert (page.frames[1].url == frame) is shown, (outer, page.frames[1].url)
                 assert ("alive" in page.frames[1].content()) is shown
+        finally:
+            context.close()
+
+
+class TestPredictionDetailsInBrowser:
+    """The details of the Prediction page with htmx, without servers."""
+
+    URL = "http://eosdash.test/"
+
+    @pytest.mark.parametrize("opened_by", ["section", "entire forecast", "failed overview"])
+    def test_details_load_again_until_there_is_a_chart(
+        self, chromium: Browser, monkeypatch: pytest.MonkeyPatch, opened_by: str
+    ) -> None:
+        """A failed request shows a message, and the next opening or choice tries again.
+
+        One request fills the section and the entire forecast.
+        """
+        monkeypatch.setattr(prediction, "request_url_for", lambda path: self.URL + path[1:])
+        overview = requests.Response()
+        overview.status_code = 500 if opened_by == "failed overview" else 200
+        overview._content = b'{"timezone": "Europe/Berlin", "today": 0, "generated_at": 0}'
+        monkeypatch.setattr(prediction.requests, "get", lambda url, **kwargs: overview)
+        page_content = to_xml(prediction.Prediction("localhost", 8503, {"dark": "true"}))
+        html = f"<html><head>{to_xml(htmxsrc)}</head><body>{page_content}</body></html>"
+        failed = "Could not load the forecast"
+        entire = "<div id='prediction-entire' hx-swap-oob='innerHTML'>{}</div>"
+        no_answer = "<p>EOS does not answer</p>"
+        # HTTP status (None: no connection), body and the text that both places show then
+        answers = [
+            (502, "", failed),
+            (None, "", failed),
+            (200, no_answer + entire.format(no_answer), "EOS does not answer"),
+            (200, "Chart" + entire.format("<div data-root-id='p1'>Chart</div>"), "Chart"),
+        ]
+        sent: list[Route] = []
+
+        def answer(route: Route) -> None:
+            if route.request.url.startswith(f"{self.URL}eosdash/"):
+                sent.append(route)
+            else:
+                route.fulfill(body=html, content_type="text/html; charset=utf-8")
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route(f"{self.URL}**", answer)
+            section = page.locator("summary")
+            choice = page.locator(".prediction-days label", has_text="Entire forecast")
+
+            def load(count: int) -> None:
+                """Open the section or choose the entire forecast, the first time or again."""
+                if count == 1:
+                    page.goto(self.URL)
+                    if opened_by == "failed overview":
+                        return
+                    page.wait_for_timeout(300)
+                    assert sent == []
+                elif opened_by != "entire forecast" and page.locator("details[open]").count():
+                    section.click()
+                (choice if opened_by == "entire forecast" else section).click()
+
+            def wait_for_text(text: str) -> None:
+                """Wait until both places show the text."""
+                for place in ("#prediction-weather", "#prediction-entire"):
+                    page.locator(place, has_text=text).wait_for(state="attached")
+
+            for count, (status, body, text) in enumerate(answers, start=1):
+                with page.expect_request("**/eosdash/prediction/details?dark=true"):
+                    load(count)
+                wait_for_text("Loading …")
+                if opened_by != "failed overview":
+                    # The request under way also answers this choice
+                    choice.click()
+                if status is None:
+                    sent[-1].abort()
+                else:
+                    sent[-1].fulfill(status=status, body=body, content_type="text/html")
+                wait_for_text(text)
+                assert len(sent) == count
+            # Both are there now, so neither the one nor the other loads them again
+            for _ in range(2):
+                section.click()
+                if opened_by != "failed overview":
+                    choice.click()
+            page.wait_for_timeout(300)
+            assert len(sent) == len(answers)
         finally:
             context.close()

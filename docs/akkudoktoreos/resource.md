@@ -260,8 +260,15 @@ A battery profile is a JSON document with:
 All of these are required, except the optional ones. Unknown keys are rejected, so a misspelled
 key fails validation instead of being ignored.
 
-EOS ships the profile `generic-lfp` for a generic LFP home battery. Profiles are looked up by name
-first in the user data directory `<general/data_folder_path>/profile/battery/` and then in the
+EOS ships the profile `generic-lfp` for a generic LFP home battery and `BYD-HVS-5.1` for the
+BYD Battery-Box Premium HVS 5.1. The BYD profile uses the published usable energy of 5.12 kWh
+and nominal voltage of 204.8 V. Its 5.12 kW planning caps use the 25 A output rating at
+nominal voltage as a reference. The efficiency curves, temperature derating and charge
+taper are estimates from the contribution. The installed inverter and battery management
+system determine the available operating limits. [BYD data sheet](https://bydbatterybox.com/uploads/downloads/BCU2.0_BBOX_HVS_Datasheet_EN_V1.0_250328-67ee42d4ced21.pdf#page=2)
+
+Profiles are looked up by name first in the user data directory
+`<general/data_folder_path>/profile/battery/` and then in the
 packaged profiles. Saving a profile always writes to the user data directory; a user profile with
 the name of a packaged profile replaces it until the user profile is deleted. Changed profiles are
 used on their next access, without a restart of EOS. A profile name is the file name without
