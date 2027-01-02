@@ -14752,6 +14752,13 @@
       },
       "LoadAkkudoktorCommonSettings": {
         "properties": {
+          "loadakkudoktor_adjustment_days": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Loadakkudoktor Adjustment Days",
+            "description": "Maximum measurement history in days used by LoadAkkudoktorAdjusted.",
+            "default": 28
+          },
           "loadakkudoktor_year_energy_kwh": {
             "anyOf": [
               {

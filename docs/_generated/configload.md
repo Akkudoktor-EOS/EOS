@@ -25,6 +25,7 @@
        "load": {
            "provider": "LoadAkkudoktor",
            "loadakkudoktor": {
+               "loadakkudoktor_adjustment_days": 28,
                "loadakkudoktor_year_energy_kwh": null
            },
            "loadimport": {
@@ -50,6 +51,7 @@
        "load": {
            "provider": "LoadAkkudoktor",
            "loadakkudoktor": {
+               "loadakkudoktor_adjustment_days": 28,
                "loadakkudoktor_year_energy_kwh": null
            },
            "loadimport": {
@@ -142,6 +144,7 @@
 
 | Name | Type | Read-Only | Default | Description |
 | ---- | ---- | --------- | ------- | ----------- |
+| loadakkudoktor_adjustment_days | `int` | `rw` | `28` | Maximum measurement history in days used by LoadAkkudoktorAdjusted. |
 | loadakkudoktor_year_energy_kwh | `Optional[float]` | `rw` | `None` | Yearly energy consumption (kWh). |
 :::
 <!-- pyml enable line-length -->
@@ -155,6 +158,7 @@
    {
        "load": {
            "loadakkudoktor": {
+               "loadakkudoktor_adjustment_days": 28,
                "loadakkudoktor_year_energy_kwh": 40421.0
            }
        }

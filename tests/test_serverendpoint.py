@@ -642,7 +642,7 @@ class TestDeprecatedForecasts:
         now = to_datetime(in_timezone=BERLIN).start_of("hour")
         measured = [
             {"time": now.subtract(hours=hour).to_iso8601_string(), "Last": 0.2 + hour % 7 / 10}
-            for hour in range(24 * 9, 0, -1)
+            for hour in range(24 * 30, 0, -1)
         ]
         body = {"year_energy": 4000.0, "measured_data": measured, "hours": 48}
         response = client.post("/gesamtlast", json=body)

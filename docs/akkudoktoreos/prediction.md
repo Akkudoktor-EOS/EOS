@@ -686,6 +686,8 @@ Configuration options:
     - `LoadImport`: Imports from a file or JSON string or by endpoint data provision.
 
   - `loadakkudoktor.loadakkudoktor_year_energy_kwh`: Yearly energy consumption (kWh).
+  - `loadakkudoktor.loadakkudoktor_adjustment_days`: Maximum measurement history in days that
+    `LoadAkkudoktorAdjusted` uses (default 28).
   - `vrm.token`: API token.
   - `vrm.site_id`: VRM installation ID.
   - `loadimport.import_file_path`: Path to the file to import load forecast data from.
@@ -709,9 +711,15 @@ The `LoadAkkudoktorAdjusted` provider retrieves generic load data from the local
 it to match the annual energy consumption specified in the
 `loadakkudoktor.loadakkudoktor_year_energy_kwh` configuration option. In addition, the provider refines
 the forecast by incorporating available measured load data, ensuring a more realistic and
-site-specific consumption profile. It compares the last 7 days that every configured load meter
-reports; if a load meter has no readings or stopped reporting more than 7 days ago, the forecast
-stays unadjusted and a warning names the meter.
+site-specific consumption profile. It compares the last days that every configured load meter
+reports, up to `loadakkudoktor.loadakkudoktor_adjustment_days` (default 28). If a load meter has no
+readings or stopped reporting more than 7 days ago, the forecast stays unadjusted and a warning names
+the meter.
+
+Working days and weekends are adjusted separately for every hour of the day, recent days with a
+higher weight. From five readings of an hour on, the lowest and the highest difference from the
+profile are dropped, so a single unusual day has only a limited effect on the forecast. With fewer
+readings all of them count.
 
 Prediction keys:
 

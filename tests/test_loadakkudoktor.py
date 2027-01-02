@@ -5,13 +5,15 @@ import numpy as np
 import pendulum
 import pytest
 import pytest_asyncio
+from pydantic import ValidationError
 
 from akkudoktoreos.core.coreabc import get_ems, get_measurement
-from akkudoktoreos.measurement.measurement import MeasurementDataRecord
+from akkudoktoreos.measurement.measurement import Measurement, MeasurementDataRecord
 from akkudoktoreos.prediction.loadakkudoktor import (
     LoadAkkudoktor,
     LoadAkkudoktorAdjusted,
     LoadAkkudoktorCommonSettings,
+    robust_mean_difference,
 )
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
@@ -113,6 +115,9 @@ class TestLoadAkkudoktor:
         assert isinstance(settings.loadakkudoktor_year_energy_kwh, float)
         assert settings.loadakkudoktor_year_energy_kwh == 1234.56
 
+        with pytest.raises(ValidationError, match="loadakkudoktor_adjustment_days"):
+            LoadAkkudoktorCommonSettings(loadakkudoktor_adjustment_days=0)
+
     async def test_loadakkudoktor_provider_id(self, loadakkudoktor):
         """Test the `provider_id` class method."""
         assert loadakkudoktor.provider_id() == "LoadAkkudoktor"
@@ -158,6 +163,51 @@ class TestLoadAkkudoktor:
 
 @pytest.mark.asyncio
 class TestLoadAkkudoktorAdjusted:
+
+    async def test_isolated_weekend_outlier(
+        self, loadakkudoktoradjusted: LoadAkkudoktorAdjusted, empty_measurement: Measurement
+    ) -> None:
+        """The latest Sunday spike does not raise the usual weekend load."""
+        config = loadakkudoktoradjusted.config
+        config.measurement.load_emr_keys = ["load0_mr"]
+        start = to_datetime("2024-01-01T00:00:00", in_timezone=config.general.timezone)
+        total_wh = 0
+        for hour in range(28 * 24 + 1):
+            await empty_measurement.update_value(start.add(hours=hour), "load0_mr", total_wh / 1000)
+            total_wh += 2500 if hour == 27 * 24 + 1 else 400
+
+        _, weekend = await loadakkudoktoradjusted._calculate_adjustment(np.full((366, 2, 24), 400))
+        assert weekend[1] == pytest.approx(0, abs=1e-9)
+
+    async def test_trim_threshold(
+        self, loadakkudoktoradjusted: LoadAkkudoktorAdjusted, empty_measurement: Measurement
+    ) -> None:
+        """Only hours with five valid residuals lose their extremes."""
+        config = loadakkudoktoradjusted.config
+        config.measurement.load_emr_keys = ["load0_mr"]
+        start = to_datetime("2024-01-01T00:00:00", in_timezone=config.general.timezone)
+        for day in (0, 5):
+            await empty_measurement.update_value(start.add(days=day), "load0_mr", float(day))
+        hourly_kwh = np.full(5 * 24, np.nan)
+        for day, residual in enumerate([500, 100, 400, 200, 300]):
+            hourly_kwh[day * 24 + 1] = residual / 1000
+            if day != 2:
+                hourly_kwh[day * 24 + 2] = residual / 1000
+        with patch.object(type(empty_measurement), "load_total_kwh", return_value=hourly_kwh):
+            weekday, _ = await loadakkudoktoradjusted._calculate_adjustment(np.zeros((366, 2, 24)))
+
+        assert weekday[1] == pytest.approx((400 / 3 + 200 / 2 + 300) / (1 / 3 + 1 / 2 + 1))
+        assert weekday[2] == pytest.approx((500 / 5 + 100 / 4 + 200 / 2 + 300) / (1 / 5 + 1 / 4 + 1 / 2 + 1))
+
+    async def test_trim_is_independent_of_input_order(self) -> None:
+        """Equal differences are trimmed the same way in chronological and reversed order."""
+        differences = list(
+            zip([0.0, 1000.0, 1000.0, 2000.0, 0.0], [1 / 5, 1 / 4, 1 / 3, 1 / 2, 1.0], strict=True)
+        )
+        expected = (1000 / 4 + 1000 / 3) / (1 / 4 + 1 / 3 + 1)
+
+        assert robust_mean_difference(differences) == pytest.approx(expected)
+        assert robust_mean_difference(differences[::-1]) == pytest.approx(expected)
 
     async def test_calculate_adjustment(self, loadakkudoktoradjusted, measurement_eos):
         """Test `_calculate_adjustment` for various scenarios."""
@@ -299,6 +349,7 @@ async def _adjustment_window(adjusted, measurement):
 @pytest.mark.asyncio
 async def test_adjustment_buckets_stay_on_full_hours(loadakkudoktoradjusted, empty_measurement):
     """A newer off-hour record (e.g. a device SoC) must not shift the hourly buckets (#1447)."""
+    loadakkudoktoradjusted.config.load.loadakkudoktor.loadakkudoktor_adjustment_days = 1_000_000
     loadakkudoktoradjusted.config.measurement.load_emr_keys = ["load0_mr"]
     start_dt = to_datetime("2024-01-01T00:00:00", in_timezone=loadakkudoktoradjusted.config.general.timezone)
     end_dt = to_datetime("2024-01-02T00:00:00", in_timezone=loadakkudoktoradjusted.config.general.timezone)
@@ -419,6 +470,7 @@ async def test_adjustment_window_follows_the_load_meters(
     loadakkudoktoradjusted, empty_measurement
 ):
     """A load meter lagging behind other channels still gives its last 7 days."""
+    loadakkudoktoradjusted.config.load.loadakkudoktor.loadakkudoktor_adjustment_days = 7
     loadakkudoktoradjusted.config.measurement.load_emr_keys = ["load0_mr"]
     dt = to_datetime("2024-01-01T00:00:00", in_timezone=loadakkudoktoradjusted.config.general.timezone)
     for hour in range(10 * 24 + 1):

@@ -18,9 +18,40 @@ from akkudoktoreos.utils.datetimeutil import (
 # The load adjustment ignores meters whose common period ended longer ago than this.
 LOAD_ADJUSTMENT_STALE_DAYS = 7
 
+# Measurement history the load adjustment uses by default.
+LOAD_ADJUSTMENT_DEFAULT_DAYS = 28
+
+# The load adjustment drops the lowest and the highest difference from this many on.
+LOAD_ADJUSTMENT_TRIM_MIN_COUNT = 5
+
+
+def robust_mean_difference(differences: list[tuple[float, float]]) -> float:
+    """Return the weighted mean difference, without the extremes if there are enough values.
+
+    Args:
+        differences (list[tuple[float, float]]): Difference and weight of every measured hour.
+
+    Returns:
+        float: The weighted mean, 0 without values.
+    """
+    if len(differences) >= LOAD_ADJUSTMENT_TRIM_MIN_COUNT:
+        # Equal differences are ordered by weight, so the order of the input does not matter.
+        differences = sorted(differences)[1:-1]
+    if not differences:
+        return 0.0
+    return sum(value * weight for value, weight in differences) / sum(
+        weight for _, weight in differences
+    )
+
 
 class LoadAkkudoktorCommonSettings(SettingsBaseModel):
     """Common settings for load data import from file."""
+
+    loadakkudoktor_adjustment_days: int = Field(
+        default=LOAD_ADJUSTMENT_DEFAULT_DAYS,
+        gt=0,
+        description="Maximum measurement history in days used by LoadAkkudoktorAdjusted.",
+    )
 
     loadakkudoktor_year_energy_kwh: Optional[float] = Field(
         default=None,
@@ -119,9 +150,7 @@ class LoadAkkudoktorAdjusted(LoadAkkudoktor):
             weekend_adjust (np.ndarray): hourly adjustment for Saturday and Sunday.
         """
         weekday_adjust = np.zeros(24)
-        weekday_adjust_weight = np.zeros(24)
         weekend_adjust = np.zeros(24)
-        weekend_adjust_weight = np.zeros(24)
 
         if not self.config.measurement.load_emr_keys:
             logger.info(
@@ -157,15 +186,16 @@ class LoadAkkudoktorAdjusted(LoadAkkudoktor):
                 logger.warning(message)
             return (weekday_adjust, weekend_adjust)
 
-        # compare predictions with real measurement - try to use last 7 days
         # Keep the hourly buckets on full hours (#1447).
         compare_end = max_dt.start_of("hour")
-        compare_start = compare_end - to_duration("7 days")
+        compare_start = min_dt.start_of("hour")
         if compare_datetimes(compare_start, min_dt).lt:
-            # Not enough measurements for 7 days - use what is available
-            compare_start = min_dt.start_of("hour")
-            if compare_datetimes(compare_start, min_dt).lt:
-                compare_start = compare_start.add(hours=1)
+            compare_start = compare_start.add(hours=1)
+        history_days = self.config.load.loadakkudoktor.loadakkudoktor_adjustment_days
+        if history_days <= compare_end.toordinal() - compare_start.toordinal():
+            window_start = compare_end.subtract(days=history_days)
+            if compare_datetimes(compare_start, window_start).lt:
+                compare_start = window_start
         if not compare_datetimes(compare_start, compare_end).lt:
             # Less than one full hour of measurements - no adjustment yet
             return (weekday_adjust, weekend_adjust)
@@ -190,6 +220,8 @@ class LoadAkkudoktorAdjusted(LoadAkkudoktor):
                 f"Load adjustment: {missing_hours} of {len(load_total_kwh_array)} hours lack "
                 "full load meter coverage and are skipped."
             )
+        weekday_samples: list[list[tuple[float, float]]] = [[] for _ in range(24)]
+        weekend_samples: list[list[tuple[float, float]]] = [[] for _ in range(24)]
         compare_dt = compare_start
         for i in range(len(load_total_kwh_array)):
             if np.isnan(load_total_kwh_array[i]):
@@ -207,22 +239,16 @@ class LoadAkkudoktorAdjusted(LoadAkkudoktor):
             day_idx = compare_dt.day_of_year - 1
             hourly_stats = data_year_energy[day_idx, :, hour]
 
-            # Calculate adjustments (working days and weekend)
-            if compare_dt.day_of_week < 5:
-                weekday_adjust[hour] += (load_total_wh - hourly_stats[0]) * weight
-                weekday_adjust_weight[hour] += weight
-            else:
-                weekend_adjust[hour] += (load_total_wh - hourly_stats[0]) * weight
-                weekend_adjust_weight[hour] += weight
-
+            samples = weekday_samples if compare_dt.day_of_week < 5 else weekend_samples
+            samples[hour].append((load_total_wh - hourly_stats[0], weight))
             compare_dt += compare_interval
 
-        # Calculate mean
-        for hour in range(24):
-            if weekday_adjust_weight[hour] > 0:
-                weekday_adjust[hour] = weekday_adjust[hour] / weekday_adjust_weight[hour]
-            if weekend_adjust_weight[hour] > 0:
-                weekend_adjust[hour] = weekend_adjust[hour] / weekend_adjust_weight[hour]
+        for samples, adjustment in (
+            (weekday_samples, weekday_adjust),
+            (weekend_samples, weekend_adjust),
+        ):
+            for hour, observations in enumerate(samples):
+                adjustment[hour] = robust_mean_difference(observations)
 
         return (weekday_adjust, weekend_adjust)
 

@@ -322,6 +322,7 @@
        "load": {
            "provider": "LoadAkkudoktor",
            "loadakkudoktor": {
+               "loadakkudoktor_adjustment_days": 28,
                "loadakkudoktor_year_energy_kwh": null
            },
            "loadimport": {
