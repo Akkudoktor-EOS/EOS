@@ -625,7 +625,6 @@ class TestStartsForSeveralBatteries:
 
         assert self.best(problem) - found == pytest.approx(gain_eur, abs=TOLERANCE_EUR)
 
-    @pytest.mark.parametrize("further_first", [True, False])
     @pytest.mark.parametrize(
         ("further_eur", "valid", "winner"),
         [
@@ -642,7 +641,6 @@ class TestStartsForSeveralBatteries:
         further_eur: float,
         valid: set[str],
         winner: str,
-        further_first: bool,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The usual start costs -2 ct. Exactly 1 ct less is not enough for the further one."""
@@ -652,12 +650,12 @@ class TestStartsForSeveralBatteries:
         further = Mock(further=True, breakdown=Mock(total_eur=further_eur))
         names = {id(usual): "usual", id(further): "further"}
         monkeypatch.setattr(search, "_passes_check", lambda outcome: names[id(outcome)] in valid)
-        candidates = [further, usual] if further_first else [usual, further]
 
-        best, passes = search._cheapest_valid(candidates, search_module.FURTHER_MARGIN_EUR)
+        for candidates in ([usual, further], [further, usual]):
+            best, passes = search._cheapest_valid(candidates, search_module.FURTHER_MARGIN_EUR)
 
-        assert names[id(best)] == winner
-        assert passes is bool(valid)
+            assert names[id(best)] == winner
+            assert passes is bool(valid)
 
     def test_batteries_are_only_held_where_that_gains_something(self) -> None:
         """Battery 1 keeps its energy for the high price, nothing is gained by the other holds."""
