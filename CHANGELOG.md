@@ -6,6 +6,63 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.5.2
+
+### Breaking changes
+
+- **EOSdash start page.** EOSdash opens the Plan page instead of About. As long as EOS has no plan and
+  lacks settings it needs for one, it opens Setup. About is still in the menu.
+
+### Features
+
+- EOS includes the `BYD-HVS-5.1` battery profile for the BYD Battery-Box Premium HVS 5.1.
+  Select it as the battery profile in EOSdash or set `battery_profile` to `BYD-HVS-5.1`.
+  The efficiency and derating curves are planning estimates.
+  ([#1888](https://github.com/Akkudoktor-EOS/EOS/issues/1888))
+- **Operation modes a battery supports.** With `devices.batteries.<id>.supported_operation_modes` you
+  list the modes your battery can carry out, for example `IDLE`, `SELF_CONSUMPTION` and
+  `FORCED_CHARGE`. The plan then uses only these. If a run fails and the last plan needs a mode that
+  is no longer in the list, that plan no longer controls this battery. Without the list nothing
+  changes, see [Supported operation modes](docs/akkudoktoreos/optimohmrakel42.md#supported-operation-modes)
+  ([#1740](https://github.com/Akkudoktor-EOS/EOS/issues/1740)).
+
+### Forecasts and measurements
+
+- **Warning for volatile adaptive PV learning.** When `PVForecastAdaptiveAkkudoktor` is selected
+  without a persistent database (`database.provider` unset or `NoDB`), EOS now logs a warning,
+  reports a hint in `/v1/config/readiness` and the setup wizard, and shows the notice on the
+  `pvforecast.provider` card in EOSdash. Set `database.provider` to `SQLite` or `LMDB` to keep
+  future learned data across restarts; current in-memory learning is lost when switching
+  ([#2006](https://github.com/Akkudoktor-EOS/EOS/issues/2006)).
+
+### REST API and EOSdash
+
+- EOSdash shows when the plan was generated and all device actions at the next three scheduled times in local time. The device timeline adapts its labels to the available width.
+- EOSdash Prediction compares PV yield, household consumption and grid purchase prices for today or tomorrow. Select a time in any chart or use the keyboard-accessible slider to read all three forecasts together. Shading marks missing intervals. **Entire forecast** shows them for the whole configured prediction period, in the time zone of the location; hours without a forecast stay empty.
+- **Plan page without a plan.** EOSdash now says why there is no plan: automatic planning is off, EOS
+  only updates the predictions, the first plan is not finished yet, or a run failed since the start of
+  EOS. For a failed run it shows the time, the missing forecasts and a link to the diagnostic report.
+- The EOSdash menu marks the page that is open and stays in one row on a phone.
+- The setup wizard now lets you add and edit PV planes with labelled fields and explanations.
+  Advanced settings are available for horizon, module models and adaptive forecast measurements.
+  If a save cannot be confirmed, the wizard asks users to check existing planes before trying again.
+  Unconfirmed PV plane drafts are kept in the same browser tab across reloads until saved or discarded.
+
+### Fixes
+
+- EOSdash releases the charts of a page when you leave it. Before, each page with charts took more
+  memory in the browser, until you loaded EOSdash again.
+- **Prediction page opens faster.** EOSdash loads the entire forecast and the weather details only
+  when they are selected or opened, so today's and tomorrow's forecasts show without waiting for them.
+- If another program locks the SQLite database, saving the predictions takes at most about 5 seconds
+  again, not 5 seconds for each provider with new data. The predictions could not be updated in that
+  time. No data is lost: the next save writes the changes.
+- `PVForecastPVLib` uses `pvforecast.planes[].userhorizon`. While the sun is below this horizon, the plane gets the
+  diffuse light only. Until now this provider ignored the setting with a warning. If you have set it, the forecast can
+  change, and the yield of a day is usually lower. Check the values, or remove them to get the former forecast.
+- **CPU compatibility at startup.** When NumPy reports missing baseline CPU instructions, EOS now
+  explains the problem and suggests how to configure a compatible virtual CPU.
+
 ## 0.5.1
 
 ### Fixes
