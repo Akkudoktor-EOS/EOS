@@ -13,6 +13,7 @@ from akkudoktoreos.prediction.loadakkudoktor import (
     LoadAkkudoktor,
     LoadAkkudoktorAdjusted,
     LoadAkkudoktorCommonSettings,
+    robust_mean_difference,
 )
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
@@ -197,6 +198,16 @@ class TestLoadAkkudoktorAdjusted:
 
         assert weekday[1] == pytest.approx((400 / 3 + 200 / 2 + 300) / (1 / 3 + 1 / 2 + 1))
         assert weekday[2] == pytest.approx((500 / 5 + 100 / 4 + 200 / 2 + 300) / (1 / 5 + 1 / 4 + 1 / 2 + 1))
+
+    async def test_trim_is_independent_of_input_order(self) -> None:
+        """Equal differences are trimmed the same way in chronological and reversed order."""
+        differences = list(
+            zip([0.0, 1000.0, 1000.0, 2000.0, 0.0], [1 / 5, 1 / 4, 1 / 3, 1 / 2, 1.0], strict=True)
+        )
+        expected = (1000 / 4 + 1000 / 3) / (1 / 4 + 1 / 3 + 1)
+
+        assert robust_mean_difference(differences) == pytest.approx(expected)
+        assert robust_mean_difference(differences[::-1]) == pytest.approx(expected)
 
     async def test_calculate_adjustment(self, loadakkudoktoradjusted, measurement_eos):
         """Test `_calculate_adjustment` for various scenarios."""

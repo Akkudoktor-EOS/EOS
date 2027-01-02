@@ -35,7 +35,8 @@ def robust_mean_difference(differences: list[tuple[float, float]]) -> float:
         float: The weighted mean, 0 without values.
     """
     if len(differences) >= LOAD_ADJUSTMENT_TRIM_MIN_COUNT:
-        differences = sorted(differences, key=lambda sample: sample[0])[1:-1]
+        # Equal differences are ordered by weight, so the order of the input does not matter.
+        differences = sorted(differences)[1:-1]
     if not differences:
         return 0.0
     return sum(value * weight for value, weight in differences) / sum(
