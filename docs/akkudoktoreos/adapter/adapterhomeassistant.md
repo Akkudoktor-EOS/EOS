@@ -215,6 +215,9 @@ The `selected_resources` attribute lists the configured device instructions. An 
 devices were selected. If devices are listed but `instructions` is empty, the plan has no active
 instruction for those devices at the time of the snapshot.
 
+An instruction can end before the next run, e.g. with a long `ems.interval`. Until that run there
+is no valid instruction in the snapshot.
+
 The snapshot describes the active plan. The `next_instruction_at` attribute shows the next start of a selected instruction
 within the plan, if any. It is informational. Use only currently valid instructions to control
 devices, and check the age and expiry as shown below.
