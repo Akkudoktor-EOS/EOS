@@ -31,6 +31,7 @@ from akkudoktoreos.devices.profile.batteryprofileruntime import (
     reference_max_charge_crate,
 )
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
+from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 
 # --- helpers -------------------------------------------------------------
 
@@ -1159,6 +1160,54 @@ class TestFromBatteryModel:
         discharge = profile.discharge_efficiency_at(0.2)
         assert charge is not None and discharge is not None
         assert charge * discharge >= 0.96
+
+    def test_loads_alphaess_smile_bat_8_2ph(self) -> None:
+        """The indoor AlphaESS profile loads and uses its planning limits."""
+        name = "AlphaESS-SMILE-BAT-8.2PH-indoor"
+        document = get_profile_store().load(BatteryProfileSettings, name)
+        assert document.nominal_capacity_wh == 7800
+        assert document.nominal_voltage_v == 256
+        profile = BatteryProfileSettings.from_profile_name(name)
+        assert profile.max_charge_crate(25.0, 50.0) == pytest.approx(1.0)
+        assert profile.max_discharge_crate(25.0, 50.0) == pytest.approx(1.0)
+        assert profile.max_discharge_crate(0.0, 50.0) == pytest.approx(0.3)
+        assert profile.max_discharge_crate(48.0, 50.0) == pytest.approx(0.3)
+        assert profile.max_charge_crate(-1.0, 50.0) is None
+        assert profile.max_discharge_crate(-11.0, 50.0) is None
+        assert profile.max_charge_crate(50.0, 50.0) is None
+        assert profile.max_discharge_crate(50.0, 50.0) is None
+        assert profile.charge_efficiency_at(0.25) == pytest.approx(0.97)
+        assert profile.discharge_efficiency_at(0.25) == pytest.approx(0.97)
+        assert profile.discharge_efficiency_at(0.75) == pytest.approx(0.95)
+        assert profile.discharge_efficiency_at(1.0) == pytest.approx(0.94)
+
+    def test_alphaess_parallel_modules(self) -> None:
+        """Power scales with installed capacity up to the configured installation limits."""
+        name = "AlphaESS-SMILE-BAT-8.2PH-indoor"
+        single = BatteriesCommonSettings(device_id="single", battery_profile=name)
+        assert single.effective_max_charge_power_w == single.effective_max_discharge_power_w == 7800
+        uncapped = BatteriesCommonSettings.model_validate(
+            {
+                "device_id": "uncapped",
+                "battery_profile": name,
+                "profile_adjustment": {"nominal_capacity_wh": 15600},
+            }
+        )
+        assert uncapped.effective_max_charge_power_w == 15600
+        assert uncapped.effective_max_discharge_power_w == 15600
+        pair = BatteriesCommonSettings.model_validate(
+            {
+                "device_id": "pair",
+                "battery_profile": name,
+                "profile_adjustment": {
+                    "nominal_capacity_wh": 15600,
+                    "max_charge_power_w": 10000,
+                    "max_discharge_power_w": 9500,
+                },
+            }
+        )
+        assert pair.effective_max_charge_power_w == 10000
+        assert pair.effective_max_discharge_power_w == 9500
 
     def test_loads_generic_lfp(self):
         limits = BatteryProfileSettings.from_profile_name("generic-lfp")

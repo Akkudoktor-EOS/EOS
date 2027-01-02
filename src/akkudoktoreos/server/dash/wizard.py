@@ -486,8 +486,9 @@ vehicles including the on-board charger. The default `inverter_profile` is `gene
 Its 13 W standby estimate can be set to zero in a copy of the profile if the load
 forecast already includes it.
 A profile holds the efficiency curves and the power limits of a model; the **Profiles** page
-shows and edits them. Whatever differs for your unit goes into `profile_adjustment`. The
-packaged profiles are generic and know no size, so set it there:
+shows and edits them. Whatever differs for your unit goes into `profile_adjustment`. For
+`generic-lfp`, `generic-ev` and `generic-hybrid`, enter the size below. If a profile already
+specifies the correct capacity or power for your installation, leave that field empty:
 
 - battery and electric vehicle: `profile_adjustment.nominal_capacity_wh` - capacity in Wh,
   and optionally `profile_adjustment.max_charge_power_w` /

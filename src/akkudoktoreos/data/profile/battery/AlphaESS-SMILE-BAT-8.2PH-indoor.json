@@ -1,0 +1,308 @@
+{
+  "schema_version": "1.0",
+  "scale_efficiency_curves": true,
+  "battery_model": "AlphaESS SMILE-BAT-8.2PH (indoor, one module)",
+  "chemistry": "LFP",
+  "nominal_voltage_v": 256,
+  "technical_min_soc_percent": 0,
+  "technical_max_soc_percent": 100,
+  "units": {
+    "temperature": "degC",
+    "soc": "percent",
+    "limit": "C-rate"
+  },
+  "interpolation": "bilinear",
+  "out_of_range_behavior": "clamp_to_nearest",
+  "axes": {
+    "temperature_degC": [
+      -10,
+      -7.5,
+      -5,
+      -2.5,
+      0,
+      2.5,
+      5,
+      7.5,
+      10,
+      12.5,
+      15,
+      20,
+      25,
+      35,
+      48,
+      55,
+      60
+    ],
+    "soc_percent": [
+      0,
+      40,
+      80,
+      100
+    ]
+  },
+  "charge_limit_crate": {
+    "description": "Planning estimate copied from EOS generic-lfp, not measured for this model. C-rates use the effective capacity, 7.8 kWh by default. Temperature derating and SOC taper are generic assumptions; BMS and inverter impose actual limits.",
+    "values": [
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      [
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      [
+        0.38,
+        0.38,
+        0.38,
+        0.38
+      ],
+      [
+        0.38,
+        0.38,
+        0.38,
+        0.38
+      ],
+      [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      [
+        1,
+        1,
+        1,
+        0.75
+      ],
+      [
+        1,
+        1,
+        1,
+        0.8
+      ],
+      [
+        1,
+        1,
+        1,
+        0.8
+      ],
+      [
+        0.8,
+        0.8,
+        0.8,
+        0.8
+      ],
+      [
+        0.27,
+        0.27,
+        0.27,
+        0.27
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ]
+    ]
+  },
+  "discharge_limit_crate": {
+    "description": "The indoor module is rated at 1C (32 A). EOS assumes 1C at 20–35 °C and uses generic LFP estimates at colder and hotter grid points. These are planning limits, not measured continuous power.",
+    "values": [
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      [
+        0.2,
+        0.2,
+        0.2,
+        0.2
+      ],
+      [
+        0.3,
+        0.3,
+        0.3,
+        0.3
+      ],
+      [
+        0.3,
+        0.3,
+        0.3,
+        0.3
+      ],
+      [
+        0.3,
+        0.3,
+        0.3,
+        0.3
+      ],
+      [
+        0.3,
+        0.3,
+        0.3,
+        0.3
+      ],
+      [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      [
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        0.3,
+        0.3,
+        0.3,
+        0.3
+      ],
+      [
+        0.2,
+        0.2,
+        0.2,
+        0.2
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ]
+    ]
+  },
+  "charge_efficiency": {
+    "description": "Generic LFP one-way DC pack planning estimate copied from EOS generic-lfp; not measured or specified for this model. Inverter conversion and standby losses are separate.",
+    "c_rate": [
+      0.05,
+      0.1,
+      0.25,
+      0.5,
+      0.75,
+      1
+    ],
+    "efficiency": [
+      0.975,
+      0.975,
+      0.97,
+      0.96,
+      0.95,
+      0.94
+    ],
+    "interpolation": "linear",
+    "out_of_range_behavior": "clamp_to_nearest"
+  },
+  "discharge_efficiency": {
+    "description": "Estimated DC pack efficiency from EOS generic-lfp discharge through 0.5C and charge at 0.75C and 1C. No AlphaESS measurements. Inverter conversion and standby losses are separate.",
+    "c_rate": [
+      0.05,
+      0.1,
+      0.25,
+      0.5,
+      0.75,
+      1
+    ],
+    "efficiency": [
+      0.975,
+      0.975,
+      0.97,
+      0.96,
+      0.95,
+      0.94
+    ],
+    "interpolation": "linear",
+    "out_of_range_behavior": "clamp_to_nearest"
+  },
+  "hard_cutoffs": {
+    "charge_allowed_below_degC": 0,
+    "charge_allowed_above_degC": 49,
+    "discharge_allowed_below_degC": -10,
+    "discharge_allowed_above_degC": 49,
+    "description": "AlphaESS T10-HV owner's manual lists indoor charging 0–49 °C and discharge −10–49 °C. EOS inhibits strictly outside these endpoints. Generic maps may be more restrictive at an endpoint."
+  },
+  "nominal_capacity_wh": 7800,
+  "full_charge_interval_days": null
+}
