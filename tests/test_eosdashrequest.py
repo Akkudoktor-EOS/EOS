@@ -386,8 +386,12 @@ class TestAssets:
         assert "Cookie" in client.get("/eosdash/health").headers["vary"]
 
     @pytest.mark.parametrize("ingress", ["", INGRESS, "/eosdash/assets"])
-    def test_scripts_are_files_that_browsers_keep(self, client: TestClient, ingress: str) -> None:
+    def test_scripts_are_files_that_browsers_keep(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, ingress: str
+    ) -> None:
         """The page links the scripts of EOSdash, also below the Ingress path."""
+        # As on Windows with another type for .js in its registry
+        monkeypatch.setattr("starlette.responses.guess_type", lambda path: ("text/plain", None))
         page = client.get("/", headers={"X-Ingress-Path": ingress} if ingress else {})
         scripts = BeautifulSoup(page.text, "html.parser").select('script[src*="/assets/js/"]')
         urls = [str(script["src"]) for script in scripts]
