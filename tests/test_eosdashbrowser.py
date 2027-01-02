@@ -465,6 +465,43 @@ class TestEOSdashInBrowser:
             assert pv_planes() == [draft, "Edited"]
             pv_planes("First", "Edited")
 
+    def test_pv_draft_keeps_an_edit_during_its_restore(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """An answer with the draft from before the last edit does not replace the newer entry.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "Second")
+        held: list[Route] = []
+
+        def disconnect(route: Route) -> None:
+            data = route.request.post_data or ""
+            if "action=save_pv_plane" in data:
+                route.abort("failed")
+            elif "action=restore_pv_plane" in data and not held:
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/eosdash/wizard", disconnect)
+        with page.expect_request(
+            lambda request: "action=restore_pv_plane" in (request.post_data or "")
+        ):
+            page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        page.fill("#pv-plane-new-name", "Edited")
+        held[0].continue_()
+        page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        stored = "JSON.parse(sessionStorage.getItem('eos-pv-draft:/eosdash/wizard'))"
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        assert page.evaluate(stored)["name"] == "Edited"
+        assert json.loads(page.evaluate(stored)["unconfirmed"])["form"]["name"] == "Second"
+        assert not page.locator("[data-pv-no-answer-warning]").is_visible()
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        assert page.evaluate(stored)["name"] == "Edited"
+
     def _open_new_plane(self, dash: DashPage, name: str) -> Page:
         """Open the PV step and name a new plane there."""
         dash.page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")

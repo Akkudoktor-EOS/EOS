@@ -44,6 +44,8 @@ PV_DRAFT_SCRIPT = r"""
     let memory = null;
     // The draft form of a request without an answer. It must not be sent again before its check.
     let unanswered = null;
+    // Counts the edits. A restored draft from before the last edit must not replace the form.
+    let edits = 0, restoredEdits = null, outdated = false;
     function wizard() { return document.getElementById('wizard'); }
     function editor() { return document.getElementById('pv-plane-editor'); }
     function draftForm() { return document.querySelector('#wizard form[data-pv-draft-form="true"]'); }
@@ -105,12 +107,15 @@ PV_DRAFT_SCRIPT = r"""
         if (!values.unconfirmed) values.unconfirmed = 'pending';
         const target = editor();
         restoring = true;
+        restoredEdits = edits;
+        outdated = false;
         htmx.ajax('POST', root.dataset.pvRestoreUrl, {
             source: target, target, select: '#pv-plane-editor', swap: 'outerHTML', values
         }).catch(() => {}).finally(() => {
             restoring = false;
-            if (editor() === target) tell('no-answer');
-            else refresh();  // The page can have a new editor by now
+            restoredEdits = null;
+            if (editor() === target && !outdated) tell('no-answer');
+            else refresh();  // The page has newer entries, or a new editor by now
         });
     }
     document.addEventListener('htmx:configRequest', event => {
@@ -147,10 +152,20 @@ PV_DRAFT_SCRIPT = r"""
             setTimeout(refresh, 0);
         }
     });
+    document.addEventListener('htmx:beforeSwap', event => {
+        const parameters = event.detail.requestConfig?.parameters;
+        if (restoredEdits === null || parameters?.action !== 'restore_pv_plane') return;
+        if (!event.detail.shouldSwap || edits === restoredEdits) return;
+        outdated = true;
+        event.detail.shouldSwap = false;
+    });
     document.addEventListener('htmx:afterSettle', refresh);
     for (const type of ['input', 'change']) document.addEventListener(type, event => {
         const form = event.target.closest('form[data-pv-plane-form]');
-        if (form && (form === sent || form === draftForm())) store(form);
+        if (form && (form === sent || form === draftForm())) {
+            edits += 1;
+            store(form);
+        }
     });
     document.addEventListener('click', event => {
         const button = event.target.closest('[data-pv-discard]');
