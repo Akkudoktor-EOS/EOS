@@ -2,7 +2,7 @@ import json
 import re
 from typing import Any, Callable, Optional, Union
 
-from fasthtml.common import H1, Button, Div, Li, Select
+from fasthtml.common import FT, H1, Button, Div, Li, Nav, Script, Select, Ul
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     H3,
@@ -24,11 +24,14 @@ from monsterui.franken import (  # Select: Does not work - using Select from Fas
     P,
     Pre,
     Summary,
-    TabContainer,
     UkIcon,
 )
 
-from akkudoktoreos.server.dash.context import request_url_for
+from akkudoktoreos.server.dash.context import (
+    asset_version,
+    request_url_for,
+    safe_asset_path,
+)
 from akkudoktoreos.server.dash.markdown import Markdown
 from akkudoktoreos.server.dash.translation import translate as tr
 
@@ -48,6 +51,9 @@ HTMX_STATE_ELEMENTS = [
 ]
 
 HTMX_INCLUDE = ", ".join(HTMX_STATE_ELEMENTS)
+
+# Request value that tells a page whether the browser is in dark mode.
+DARK_MODE_VALS = 'js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }'
 
 
 scrollbar_viewport_styles = (
@@ -1376,51 +1382,107 @@ def DashboardFooter(*c: Any, path: str) -> Card:
     )
 
 
-def DashboardTrigger(*c: Any, cls: Optional[Union[str, tuple]] = None, **kwargs: Any) -> Button:
-    """Creates a styled button for the dashboard trigger.
+class AssetScript:
+    """The script element that loads a JavaScript file of EOSdash from ``dash/assets/js/``.
 
-    Args:
-        *c: Positional arguments to pass to the button.
-        cls (Optional[str]): Additional CSS classes for styling. Defaults to None.
-        **kwargs: Additional keyword arguments for the button.
-
-    Returns:
-        Button: A styled `Button` component.
+    The page headers are created once for all requests, but the URL depends on the Ingress path of
+    the request. So the element is built when the page is rendered. The URL has a hash of the
+    content, so that browsers may keep the file and still load a changed one.
     """
-    #   new_cls = f"{ButtonT.primary} uk-border-rounded uk-padding-small"
-    new_cls = "uk-btn uk-btn-primary uk-border-rounded uk-padding-medium"
-    if cls:
-        new_cls += f" {stringify(cls)}"
-    kwargs["cls"] = new_cls
-    return Button(*c, submit=False, **kwargs)
+
+    def __init__(self, filename: str) -> None:
+        """Select the file.
+
+        Args:
+            filename (str): Name of the file in ``dash/assets/js/``.
+        """
+        self.filepath = f"js/{filename}"
+
+    def __ft__(self) -> FT:
+        """Build the script element for the current request."""
+        version = asset_version(safe_asset_path(self.filepath))
+        # Without a leading slash, as the prefix of the request can be /eosdash/assets, too
+        return Script(src=request_url_for(f"eosdash/assets/{self.filepath}?v={version}"))
 
 
-def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
-    """Creates a dashboard tab with dynamic dashboard items.
+def DashboardTabs(dashboard_items: dict[str, str], active_path: Optional[str] = None) -> Nav:
+    """Creates the menu of the dashboard, one tab for each page.
 
     Args:
         dashboard_items (dict[str, str]): A dictionary of dashboard items where keys are item names
             and values are paths for navigation.
+        active_path (Optional[str]): Path of the open page. Its tab is marked. In the browser
+            ``assets/js/menu.js`` moves the mark.
 
     Returns:
-        Card: A styled `Card` component containing the dashboard tabs.
+        Nav: The menu. It scrolls sideways on a narrow screen.
     """
     dash_items = [
         Li(
-            DashboardTrigger(
-                H3(menu),
+            Button(
+                menu,
+                type="button",
                 hx_get=request_url_for(path),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
                 # A click puts the path of the tab into the address and adds no entry to the
                 # history. So a reload shows the tab, and **Back** goes to the page before it.
                 hx_replace_url="true",
-                hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
+                hx_vals=DARK_MODE_VALS,
+                aria_current="page" if path == active_path else None,
+                # Tailwind knows the colors of the theme only as variables in states such as hover
+                cls=(
+                    "min-h-11 whitespace-nowrap border-b-2 border-transparent px-3 text-base "
+                    "font-medium text-muted-foreground hover:text-[hsl(var(--foreground))] "
+                    "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 "
+                    "focus-visible:outline-[hsl(var(--primary))] "
+                    "aria-[current=page]:border-[hsl(var(--primary))] "
+                    "aria-[current=page]:font-semibold "
+                    "aria-[current=page]:text-[hsl(var(--foreground))]"
+                ),
             ),
         )
         for menu, path in dashboard_items.items()
     ]
-    return Card(TabContainer(*dash_items, cls="gap-4"), alt=True)
+    return Nav(
+        Ul(*dash_items, cls="flex w-max gap-1"),
+        id="dashboard-menu",
+        aria_label=tr("Main menu"),
+        # relative: the script measures the position of a tab from the menu
+        cls="relative overflow-x-auto border-b border-border",
+        # A mouse needs the scrollbar to reach the tabs that do not fit. A phone hides it itself
+        style="scrollbar-width: thin;",
+    )
+
+
+def TabLoader(path: str) -> Div:
+    """Creates a placeholder that loads the page of a menu tab, like a click on the tab.
+
+    The server learns only from the request of a tab whether the browser is in dark mode.
+
+    Args:
+        path (str): Path of the menu tab.
+
+    Returns:
+        Div: The placeholder. The page of the tab replaces it.
+    """
+    failed = json.dumps(tr("The page could not be loaded. Choose a page in the menu."))
+    return Div(
+        tr("Loading …"),
+        role="status",
+        hx_get=request_url_for(path),
+        hx_trigger="load",
+        hx_target="#page-content",
+        hx_swap="innerHTML",
+        hx_replace_url="true",
+        hx_vals=DARK_MODE_VALS,
+        **{
+            "hx-on::after-request": f"if (!event.detail.successful) this.textContent = {failed}",
+            # A click on a tab can replace the placeholder first. Its late answer would then
+            # replace the page of that tab.
+            "hx-on::before-cleanup-element": "htmx.trigger(this, 'htmx:abort')",
+        },
+    )
 
 
 def DashboardContent(content: Any) -> Card:
@@ -1445,6 +1507,7 @@ def Page(
     footer_path: str,
     *,
     controls: Any = None,
+    active_path: Optional[str] = None,
 ) -> Div:
     """Generates a full-page layout with a header, dashboard items, content, and footer.
 
@@ -1455,6 +1518,7 @@ def Page(
         footer_content (Any): Footer content.
         footer_path (Any): Path to reload footer content from.
         controls: Shared controls shown above the dashboard tabs.
+        active_path (Optional[str]): Path of the open page, see ``DashboardTabs``.
 
     Returns:
         Div: A `Div` element representing the entire page layout.
@@ -1462,7 +1526,7 @@ def Page(
     return Container(
         DashboardHeader(title),
         controls,
-        DashboardTabs(dashboard_items),
+        DashboardTabs(dashboard_items, active_path),
         DashboardContent(content),
         DashboardFooter(footer_content, path=footer_path),
         cls=("bg-background text-foreground p-4 space-y-4", ContainerT.xl),
