@@ -15,9 +15,12 @@ from monsterui.franken import Div
 from starlette.testclient import TestClient
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.config.readiness import ConfigReadiness
 from akkudoktoreos.server.dash import admin, configuration, context
+from akkudoktoreos.server.dash.components import AssetScript
 
 INGRESS = "/api/hassio_ingress/visitor"
+PLAN = "/eosdash/plan"
 
 
 @pytest.fixture
@@ -244,13 +247,14 @@ class TestTabAddresses:
     RESTORE = {"HX-Request": "true", "HX-History-Restore-Request": "true"}
 
     @classmethod
-    def assert_whole_page(cls, html: str, content: str) -> None:
-        """The document has the menu tabs, the footer and the content in its content area."""
+    def assert_whole_page(cls, html: str, content: str, path: str) -> None:
+        """The document has the menu with the open tab, the footer and the content in its area."""
         page = BeautifulSoup(html, "html.parser")
         assert page.html is not None
         assert [area.get_text().strip() for area in page.select("#page-content")] == [content]
         tabs = page.select("button[hx-get^='/eosdash/']")
         assert [tab["hx-get"] for tab in tabs] == [tab_path for tab_path, _ in cls.TABS]
+        assert [tab["hx-get"] for tab in page.select("nav [aria-current=page]")] == [path]
         assert page.select_one("#footer-content") is not None
 
     @pytest.mark.parametrize(
@@ -268,9 +272,13 @@ class TestTabAddresses:
         assert swap.html is None
         assert swap.get_text().strip() == content
 
+        # Below the Ingress path, the links have its prefix and the open tab is still marked
+        ingress = client.get(path, headers={"X-Ingress-Path": INGRESS})
+        self.assert_whole_page(ingress.text.replace(INGRESS, ""), content, path)
+
         for headers in ({}, self.RESTORE):
             response = client.get(path, headers=headers)
-            self.assert_whole_page(response.text, content)
+            self.assert_whole_page(response.text, content, path)
             # The browser must not show the cached answer of a swap as a page
             assert "HX-Request" in response.headers["vary"]
 
@@ -285,6 +293,55 @@ class TestTabAddresses:
         tabs = page.select("button[hx-get^='/eosdash/']")
         assert [tab["hx-get"] for tab in tabs] == [tab_path for tab_path, _ in self.TABS]
         assert [tab.get("hx-replace-url") for tab in tabs] == ["true"] * len(self.TABS)
+
+
+class TestStartPage:
+    """The start page opens the menu tab that helps the user now."""
+
+    @pytest.mark.parametrize(
+        "areas, plan_status, path",
+        [
+            pytest.param({"pv": ["No provider."]}, 404, "/eosdash/wizard", id="setup-open"),
+            pytest.param({"pv": ["No provider."]}, None, PLAN, id="plan-unknown"),
+            pytest.param({"pv": ["No provider."]}, 503, PLAN, id="plan-fails"),
+            pytest.param({"horizon": ["DISABLED"]}, 200, PLAN, id="plan-by-rest"),
+            pytest.param(
+                {"pv": [], "weather": ["-"], "measurements": ["-"]}, 404, PLAN, id="optional-open"
+            ),
+            pytest.param(None, None, PLAN, id="eos-does-not-answer"),
+        ],
+    )
+    def test_opens_setup_until_eos_can_plan(
+        self,
+        dash: Any,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        areas: Optional[dict[str, list[str]]],
+        plan_status: Optional[int],
+        path: str,
+    ) -> None:
+        """The start page marks the tab and loads its page with the color scheme of the browser."""
+
+        def get(url: str, **kwargs: Any) -> requests.Response:
+            if plan_status is None or not url.endswith("/v1/energy-management/plan"):
+                raise requests.exceptions.ConnectionError
+            answer = requests.Response()
+            answer.status_code = plan_status
+            return answer
+
+        monkeypatch.setattr(dash.requests, "get", get)
+        readiness = None if areas is None else ConfigReadiness(ready=False, areas=areas)
+        monkeypatch.setattr(dash, "get_readiness", lambda *args: readiness)
+
+        response = client.get("/", headers={"X-Ingress-Path": INGRESS})
+        page = BeautifulSoup(response.text, "html.parser")
+
+        loader = page.select_one("#page-content [hx-trigger=load]")
+        assert loader is not None
+        assert loader["hx-get"] == INGRESS + path
+        assert "prefers-color-scheme: dark" in str(loader["hx-vals"])
+        marked = page.select("nav [aria-current=page]")
+        assert [tab["hx-get"] for tab in marked] == [INGRESS + path]
 
 
 class TestHistoryCache:
@@ -349,6 +406,39 @@ class TestAssets:
         assert response.headers["vary"] == "Accept-Encoding"
         assert "content-language" not in response.headers
         assert "Cookie" in client.get("/eosdash/health").headers["vary"]
+
+    @pytest.mark.parametrize("ingress", ["", INGRESS, "/eosdash/assets"])
+    def test_scripts_are_files_that_browsers_keep(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, ingress: str
+    ) -> None:
+        """The page links the scripts of EOSdash, also below the Ingress path."""
+        # As on Windows with another type for .js in its registry
+        monkeypatch.setattr("starlette.responses.guess_type", lambda path: ("text/plain", None))
+        page = client.get("/", headers={"X-Ingress-Path": ingress} if ingress else {})
+        scripts = BeautifulSoup(page.text, "html.parser").select('script[src*="/assets/js/"]')
+        urls = [str(script["src"]) for script in scripts]
+        assert [url.partition("?v=")[0] for url in urls] == [f"{ingress}/eosdash/assets/js/menu.js"]
+        for url in urls:
+            response = client.get(url.removeprefix(ingress))
+            assert response.status_code == 200
+            assert "javascript" in response.headers["content-type"]
+            assert "immutable" in response.headers["cache-control"]
+            assert response.headers["vary"] == "Accept-Encoding"
+        assert "cache-control" not in client.get("/eosdash/assets/logo.png").headers
+
+    def test_changed_script_gets_another_address(
+        self, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A browser does not keep a script that changes while EOSdash runs under its old address."""
+        old = str(to_xml(AssetScript("menu.js")))
+        (tmp_path / "js").mkdir()
+        (tmp_path / "js" / "menu.js").write_text("// changed", encoding="utf-8")
+        monkeypatch.setattr(context, "ASSETS_DIRECTORY", tmp_path)
+        assert str(to_xml(AssetScript("menu.js"))) != old
+        url = str(BeautifulSoup(old, "html.parser").select("script")[0]["src"])
+        response = client.get(url)
+        assert response.text == "// changed"
+        assert "cache-control" not in response.headers
 
     @pytest.mark.parametrize(
         "path, status", [("missing.png", 404), ("%2e%2e/plan.py", 403), ("%2Fetc/hosts", 403)]

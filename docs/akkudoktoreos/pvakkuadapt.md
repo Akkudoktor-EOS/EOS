@@ -329,6 +329,11 @@ on the web event loop. Pruning removes only adaptive namespaces' expired records
 Set `database.provider` to `SQLite` or `LMDB` before enabling persistent learning.
 With `null` or `NoDB`, learning is explicitly volatile and an old private file is
 not imported. `/status.storage` exposes the selected backend and persistence state.
+EOS logs a warning, adds a hint to `/v1/config/readiness`, and shows it next to
+`pvforecast.provider` in EOSdash when `PVForecastAdaptiveAkkudoktor` is selected
+with `null` or `NoDB`. What was learned in memory until then is not copied to the
+database and is lost when switching: enabling `SQLite` or `LMDB` preserves future
+learning only.
 Changing the global database provider also affects other EOS persistence; choose it
 as part of the installation configuration.
 

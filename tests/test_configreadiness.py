@@ -625,6 +625,36 @@ class TestReadiness:
         hints = config_readiness(config, default_location=DEFAULT_LOCATION, addon=False).hints
         assert hints == {area: [] for area in hints}
 
+    @pytest.mark.parametrize(
+        ("pv_provider", "db_provider", "expected_hint"),
+        [
+            pytest.param("PVForecastAdaptiveAkkudoktor", None, True, id="adaptive-none"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "NoDB", True, id="adaptive-nodb"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "SQLite", False, id="adaptive-sqlite"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "LMDB", False, id="adaptive-lmdb"),
+            pytest.param("PVForecastAkkudoktor", None, False, id="other-provider"),
+        ],
+    )
+    def test_adaptive_pv_database_hint(self, config, pv_provider, db_provider, expected_hint):
+        """Volatile adaptive PV learning is reported as a hint without blocking readiness."""
+        self.test_ready_when_nothing_is_left(config)
+        set_value(config, "pvforecast.provider", pv_provider)
+        set_value(config, "database.provider", db_provider)
+        if pv_provider == "PVForecastAdaptiveAkkudoktor":
+            set_value(config, "pvforecast.adaptive.total_measurement_key", "pv_total")
+        readiness = config_readiness(config, default_location=DEFAULT_LOCATION, addon=False)
+        assert readiness.ready
+        assert readiness.areas["pv"] == []
+        if expected_hint:
+            assert len(readiness.hints["pv"]) == 1
+            assert "database.provider" in readiness.hints["pv"][0]
+            assert "SQLite" in readiness.hints["pv"][0]
+            assert "LMDB" in readiness.hints["pv"][0]
+            assert "future learning" in readiness.hints["pv"][0]
+            assert "in-memory learning is lost when switching" in readiness.hints["pv"][0]
+        else:
+            assert readiness.hints["pv"] == []
+
 
 class TestReadinessEndpoint:
     """GET /v1/config/readiness reports the checks of the server's configuration."""

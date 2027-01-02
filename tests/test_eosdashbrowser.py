@@ -53,6 +53,8 @@ PAGE_TIMEOUT_MS = 30000
 
 # Element the menu tabs swap their content into.
 PAGE_CONTENT_SELECTOR = "#page-content"
+# The tab that the menu marks as the open page.
+OPEN_TAB_SELECTOR = "#dashboard-menu [aria-current=page]"
 # The search box of the Config page.
 SEARCH_BOX = "input[name='search']"
 # The name of the element that has the focus.
@@ -68,6 +70,9 @@ ARM_SETTLE = """() => {
     }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
+# The page of a tab took the place of the element that loads it.
+START_PAGE_LOADED = """() => document.querySelector('#page-content')
+    && !document.querySelector('#page-content > [hx-trigger=load]')"""
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
 # Its ``cacheMiss`` is true when htmx loaded that page from the server, because its history
 # cache no longer had the page.
@@ -132,14 +137,26 @@ class DashPage:
         self.errors.append(f"console: {message.text}")
 
     def open(self) -> None:
-        """Open the EOSdash start page and wait until it is loaded."""
+        """Open the EOSdash start page and wait until the page of its tab is loaded.
+
+        On a busy computer the network can be idle while the scripts of the head still run. The
+        page has no content area then, or the start page did not yet ask for its tab.
+        """
         self.page.goto(f"{self.base_url}/", wait_until="networkidle")
+        self.page.wait_for_function(START_PAGE_LOADED)
 
     def tab_paths(self) -> list[str]:
         """Return the paths of the menu tabs."""
         paths: list[str] = self.page.eval_on_selector_all(
             "ul li button[hx-get^='/eosdash/']",
             "buttons => buttons.map(b => b.getAttribute('hx-get'))",
+        )
+        return paths
+
+    def marked_tabs(self) -> list[str]:
+        """Return the paths of the menu tabs that are marked as the open page."""
+        paths: list[str] = self.page.eval_on_selector_all(
+            OPEN_TAB_SELECTOR, "tabs => tabs.map(tab => tab.getAttribute('hx-get'))"
         )
         return paths
 
@@ -343,11 +360,141 @@ class TestEOSdashInBrowser:
             assert dash.open_tab(path) == 200
             assert urlsplit(dash.address()).path == path
             assert dash.history_length() == entries
+            assert dash.marked_tabs() == [path]
             text = dash.page_text()
             dash.page.goto(f"{dash.base_url}{path}", wait_until="networkidle")
             assert_whole_page()
+            assert dash.marked_tabs() == [path]
             assert dash.page_text() == text, path
         assert dash.errors == []
+
+    def test_start_page_on_a_phone(self, dash: DashPage) -> None:
+        """The start page opens a tab, and a click that comes before its late answer wins.
+
+        If the page of the clicked tab fails to load, the start page goes on.
+        On a narrow screen the menu is one row, and the open tab is in view.
+        The case needs about 4 seconds. It loads the start page twice and waits for the network.
+        """
+        late: list[Route] = []
+        dash.page.set_viewport_size({"width": 390, "height": 844})
+        dash.page.route("**/eosdash/wizard?*", late.append)
+        with dash.page.expect_request("**/eosdash/wizard?*"):
+            dash.page.goto(f"{dash.base_url}/")
+        assert dash.marked_tabs() == ["/eosdash/wizard"]
+
+        dash.page.route("**/eosdash/about?*", lambda route: route.fulfill(status=502), times=1)
+        with dash.page.expect_response("**/eosdash/about?*"):
+            dash.page.click("button[hx-get='/eosdash/about']")
+        dash.swap(lambda: late.pop().continue_())
+        assert dash.page.locator("#wizard").count() == 1
+        assert dash.marked_tabs() == ["/eosdash/wizard"]
+
+        with dash.page.expect_request("**/eosdash/wizard?*"):
+            dash.page.goto(f"{dash.base_url}/")
+        dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/about']"))
+        for route in late:
+            route.continue_()
+        dash.page.wait_for_load_state("networkidle")
+
+        assert urlsplit(dash.address()).path == "/eosdash/about"
+        assert dash.marked_tabs() == ["/eosdash/about"]
+        assert "Akkudoktor EOSdash" in dash.page_text()
+        tab = dash.page.locator(OPEN_TAB_SELECTOR).bounding_box()
+        menu = dash.page.locator("#dashboard-menu").bounding_box()
+        assert tab and menu
+        assert tab["x"] >= 0 and tab["x"] + tab["width"] <= 390
+        assert menu["height"] < 2 * tab["height"]
+
+    def test_open_tab_is_in_view_after_a_phone_turns(
+        self, chromium: "Browser", servers: dict[str, Any]
+    ) -> None:
+        """The menu scrolls to the open tab, also if the footer is wider than the screen.
+
+        The width of the window is then the same in both directions.
+        The case needs about 2 seconds. It loads a page in a context for phones.
+        """
+        context = chromium.new_context(
+            viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True
+        )
+        try:
+            page = context.new_page()
+            page.goto(f"{servers['eosdash_server']}/eosdash/about", wait_until="networkidle")
+            # The width of the real footer depends on the fonts of the computer
+            page.add_style_tag(content="#footer-content { min-width: 600px; }")
+            page.evaluate("""() => window.addEventListener("resize", () => {
+                window.eosdashTurnedTo = screen.width > screen.height ? "landscape" : "portrait"
+            })""")
+            for width, height, turned in ((568, 320, "landscape"), (320, 568, "portrait")):
+                page.set_viewport_size({"width": width, "height": height})
+                # The browser reports two changes of the size in one frame as one
+                page.wait_for_function(
+                    "turned => window.eosdashTurnedTo === turned", arg=turned, timeout=5000
+                )
+            page.wait_for_function(
+                """selector => {
+                    const menu = document.getElementById("dashboard-menu").getBoundingClientRect();
+                    const tab = document.querySelector(selector).getBoundingClientRect();
+                    return tab.left >= menu.left - 1 && tab.right <= menu.right + 1;
+                }""",
+                arg=OPEN_TAB_SELECTOR,
+                timeout=5000,
+            )
+        finally:
+            context.close()
+
+    def test_a_mouse_reaches_the_tabs_in_a_narrow_window(
+        self, chromium: "Browser", servers: dict[str, Any]
+    ) -> None:
+        """The menu has a scrollbar if its tabs do not fit, and a mouse can move it to the last tab.
+
+        Playwright hides all scrollbars. So the case starts its own browser. macOS can lay them over
+        the content and hide them until the menu moves. The case turns that off.
+        It takes some seconds, as it starts a browser and loads a page.
+        """
+        browser = chromium.browser_type.launch(
+            ignore_default_args=["--hide-scrollbars"], args=["--disable-features=OverlayScrollbar"]
+        )
+        try:
+            page = browser.new_page(viewport={"width": 480, "height": 800})
+            page.goto(f"{servers['eosdash_server']}/eosdash/plan", wait_until="networkidle")
+            box = page.locator("#dashboard-menu").bounding_box()
+            assert box
+            page.mouse.move(box["x"] + 30, box["y"] + box["height"] - 4)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"], box["y"] + box["height"] - 4)
+            page.mouse.up()
+            # A click would scroll the menu itself. The browser scrolls after the mouse event
+            page.wait_for_function(
+                """() => {
+                    const menu = document.getElementById("dashboard-menu");
+                    const last = menu.querySelector("li:last-child").getBoundingClientRect();
+                    return last.right <= menu.getBoundingClientRect().right + 1;
+                }""",
+                timeout=5000,
+            )
+        finally:
+            browser.close()
+
+    def test_start_page_that_fails_to_load_keeps_the_mark(self, dash: DashPage) -> None:
+        """Without its page, the start page shows an error, and its tab stays marked.
+
+        Here a reverse proxy serves EOSdash below ``/eosdash``, the start of the paths of the tabs.
+        The case needs about 2 seconds. It waits for the network.
+        """
+        root = f"{dash.base_url}/eosdash"
+
+        def proxy(route: Route) -> None:
+            """Strip the prefix and name it in a header, like a reverse proxy."""
+            url = route.request.url.replace(root, dash.base_url, 1)
+            headers = {**route.request.headers, "X-Forwarded-Prefix": "/eosdash"}
+            route.fulfill(response=route.fetch(url=url, headers=headers))
+
+        dash.page.route(f"{root}/**", proxy)
+        dash.page.route("**/eosdash/wizard?*", lambda route: route.fulfill(status=502))
+        dash.page.goto(f"{root}/", wait_until="networkidle")
+
+        assert dash.marked_tabs() == ["/eosdash/eosdash/wizard"]
+        assert "could not be loaded" in dash.page_text()
 
     def test_setup_wizard_stays_on_step_after_config_update(self, dash: DashPage) -> None:
         """A configuration card in the setup wizard updates the value and returns to the wizard."""
@@ -758,6 +905,7 @@ class TestEOSdashInBrowser:
 
         assert dash.address() == address
         assert len(dash.tab_paths()) == 7
+        assert dash.marked_tabs() == ["/eosdash/configuration"]
         assert dash.page.locator("#footer-content").count() == 1
         assert dash.page.locator(SEARCH_BOX).input_value() == "general"
         assert dash.page.locator("#page-content summary").count() == general_cards
@@ -786,6 +934,7 @@ class TestEOSdashInBrowser:
         dash.page.click("form[action='/eosdash/language'] button")
         dash.page.wait_for_function("() => document.documentElement.lang === 'de'")
         dash.page.wait_for_load_state("networkidle")
+        assert dash.marked_tabs() == [dash.address().split("?")[0]]
         if open_config:
             assert dash.open_tab("/eosdash/configuration") == 200
 
@@ -835,6 +984,21 @@ class TestEOSdashInBrowser:
         assert dash.page.url == address
         assert dash.page.locator("[data-forecast-day='0']").is_visible()
         assert not tomorrow.is_checked()
+        assert dash.errors == []
+
+    def test_prediction_charts_leave_the_memory_with_the_page(self, dash: DashPage) -> None:
+        """The browser keeps no chart of the Prediction page after another tab opens.
+
+        The case needs about 1 second, because it opens 2 tabs and draws the charts once.
+        """
+        assert dash.open_tab("/eosdash/prediction") == 200
+        dash.page.wait_for_function(
+            "() => Bokeh.documents.length > 0"
+            " && Bokeh.documents.every(doc => doc.views_manager?.roots.length)"
+        )
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+        assert dash.open_tab("/eosdash/about") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
         assert dash.errors == []
 
     def test_prediction_shows_the_selected_day_after_forward(self, dash: DashPage) -> None:

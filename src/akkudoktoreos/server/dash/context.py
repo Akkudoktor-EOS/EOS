@@ -1,3 +1,4 @@
+import hashlib
 import os
 from contextvars import ContextVar
 from pathlib import Path
@@ -202,3 +203,15 @@ def safe_asset_path(filepath: str) -> Path:
     if not asset_path.is_relative_to(ASSETS_DIRECTORY.resolve()):
         raise ValueError(f"Forbidden file path: {filepath}")
     return asset_path
+
+
+def asset_version(asset_path: Path) -> str:
+    """Return the version of an asset for its URL.
+
+    Args:
+        asset_path (Path): Path of the asset file.
+
+    Returns:
+        str: A short hash of the content. It changes with the content.
+    """
+    return hashlib.sha256(asset_path.read_bytes()).hexdigest()[:12]

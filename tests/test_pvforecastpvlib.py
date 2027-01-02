@@ -1431,7 +1431,8 @@ class TestCalculation:
 
         provider._calculate_pvlib_power(weather)
 
-        mc.run_model.assert_called_once_with(weather)
+        mc.run_model.assert_called_once()
+        pd.testing.assert_frame_equal(mc.run_model.call_args.args[0], weather)
 
     @patch("pvlib.modelchain.ModelChain")
     def test_negative_power_clipped(
@@ -1826,6 +1827,67 @@ class TestIntegration:
 
         assert result["pv_dc_power"].max() == pytest.approx(0.0)
         assert result["ac_power"].max() == pytest.approx(0.0)
+
+    @pytest.fixture
+    def sunny_weather(self) -> pd.DataFrame:
+        """Constant weather of a clear day in June, from 06:00 to 18:00."""
+        return pd.DataFrame(
+            {
+                "ghi": 600.0,
+                "dni": 700.0,
+                "dhi": 100.0,
+                "temp_air": 20.0,
+                "wind_speed": 2.0,
+                "relative_humidity": 50.0,
+                "precipitable_water": 1.5,
+                "cloud_cover": 0.0,
+            },
+            index=pd.date_range("2024-06-21 06:00", periods=48, freq="15min", tz="Europe/Berlin"),
+        )
+
+    def test_without_a_horizon_the_forecast_is_unshaded(
+        self, provider, sample_settings_1plane, sunny_weather
+    ):
+        """None and an empty list give the forecast of a horizon that is never above the sun."""
+        plane = sample_settings_1plane.pvforecast.planes[0]
+        forecasts = []
+        for userhorizon in ([0.0], None, []):
+            plane.userhorizon = userhorizon
+            forecasts.append(provider._calculate_pvlib_power(sunny_weather.copy()))
+
+        unshaded, *without = forecasts
+        assert (unshaded > 0.0).all(axis=None)
+        for forecast in without:
+            pd.testing.assert_frame_equal(forecast, unshaded)
+
+    def test_each_plane_has_its_own_horizon(
+        self, provider, sample_settings_1plane, sunny_weather
+    ):
+        """A wall in the east takes the direct light of one of two planes in the morning."""
+        weather = sunny_weather
+        plane = sample_settings_1plane.pvforecast.planes[0]
+        plane.userhorizon = None
+        plane.surface_tilt, plane.surface_azimuth = 30, 180
+
+        def power(*userhorizons: list[float] | None) -> pd.Series:
+            sample_settings_1plane.pvforecast.planes = [
+                plane.model_copy(update={"userhorizon": userhorizon})
+                for userhorizon in userhorizons
+            ]
+            return provider._calculate_pvlib_power(weather.copy())["pv_dc_power"]
+
+        wall_in_the_east = [0.0, 80.0, 80.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        free, walled = power(None), power(wall_in_the_east)
+        both = power(wall_in_the_east, None)
+        weather["dni"], weather["ghi"] = 0.0, weather["dhi"]
+        diffuse = power(None)
+
+        morning, afternoon = slice(0, 12), slice(32, None)  # until 09:00, from 14:00
+        pd.testing.assert_series_equal(walled.iloc[morning], diffuse.iloc[morning])
+        assert walled.iloc[0] > 0.0
+        pd.testing.assert_series_equal(walled.iloc[afternoon], free.iloc[afternoon])
+        assert (free.iloc[afternoon] > diffuse.iloc[afternoon]).all()
+        np.testing.assert_allclose(both, walled + free)
 
     def test_result_preserves_weather_index(
         self,

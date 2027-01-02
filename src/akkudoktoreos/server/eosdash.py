@@ -49,10 +49,11 @@ from akkudoktoreos.server.dash.bokeh import (
     RELEASE_CHARTS_JS,
     BokehJS,
 )
-from akkudoktoreos.server.dash.components import Page
+from akkudoktoreos.server.dash.components import AssetScript, Page, TabLoader
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
+    asset_version,
     display_parameters,
     request_url_for,
     safe_asset_path,
@@ -68,7 +69,7 @@ from akkudoktoreos.server.dash.translation import (
     LanguageMiddleware,
 )
 from akkudoktoreos.server.dash.translation import translate as tr
-from akkudoktoreos.server.dash.wizard import Wizard
+from akkudoktoreos.server.dash.wizard import WIZARD_PATH, Wizard, get_readiness
 from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
 from akkudoktoreos.server.server import (
     get_default_host,
@@ -245,6 +246,7 @@ if not favicon_filepath.exists():
 hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
+    AssetScript("menu.js"),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
@@ -471,9 +473,53 @@ def get_eosdash_favicon(request: Request):  # type: ignore
     return FileResponse(path=favicon_filepath)
 
 
+# Path of the Plan page.
+PLAN_PATH = "/eosdash/plan"
+
+# Areas of the readiness that EOS needs for a plan. The others stay open on systems that work: the
+# weather forecast is optional, and measurements can come from the REST API without an adapter.
+SETUP_AREAS = ("location", "horizon", "pv", "prices", "load", "devices")
+
+
+def plan_is_missing(eos_host: str, eos_port: Union[str, int]) -> bool:
+    """Tell whether the EOS server answers that it has no plan.
+
+    EOS can have one although its energy management is disabled: ``POST /v1/optimize`` makes a
+    plan in each mode.
+
+    Args:
+        eos_host: The hostname or IP of the EOS server.
+        eos_port: The port of the EOS server.
+
+    Returns:
+        True if EOS has no plan. False if it has one, or if this is unknown because EOS does not
+        answer or fails.
+    """
+    try:
+        result = requests.get(f"http://{eos_host}:{eos_port}/v1/energy-management/plan", timeout=10)
+    except requests.exceptions.RequestException:
+        return False
+    return result.status_code == 404
+
+
+def start_path() -> str:
+    """Return the path of the menu tab that the start page opens.
+
+    Returns:
+        The path of the setup assistant while EOS has no plan and can not make one with its
+        configuration. Else the path of the Plan page, also if EOS does not answer or fails: that
+        page shows the error.
+    """
+    server = eos_server()
+    readiness = get_readiness(*server)
+    if readiness is None or not any(readiness.areas.get(area) for area in SETUP_AREAS):
+        return PLAN_PATH
+    return WIZARD_PATH if plan_is_missing(*server) else PLAN_PATH
+
+
 @app.get("/")
 def get_eosdash(request: Request) -> DashboardPage:
-    """Serve the main EOSdash page with navigation links.
+    """Serve the start page. It opens the setup assistant or the Plan page.
 
     Args:
         request (Request): The incoming FastHTML request.
@@ -481,7 +527,8 @@ def get_eosdash(request: Request) -> DashboardPage:
     Returns:
         DashboardPage: The whole page with navigation links and footer.
     """
-    return dashboard(request, About())
+    path = start_path()
+    return dashboard(request, TabLoader(path), path)
 
 
 def is_htmx_swap(request: Request) -> bool:
@@ -495,12 +542,15 @@ def is_htmx_swap(request: Request) -> bool:
     return "hx-request" in request.headers and not restore
 
 
-def dashboard(request: Request, content: Union[Div, str]) -> DashboardPage:
+def dashboard(
+    request: Request, content: Union[Div, str], active_path: Optional[str] = None
+) -> DashboardPage:
     """Build the whole page of EOSdash with the content in its content area.
 
     Args:
         request (Request): The incoming FastHTML request.
         content (Union[Div, str]): The content of a tab.
+        active_path (Optional[str]): The path of that tab. Defaults to the path of the request.
 
     Returns:
         DashboardPage: The whole page with navigation links and footer.
@@ -513,17 +563,18 @@ def dashboard(request: Request, content: Union[Div, str]) -> DashboardPage:
         Page(
             None,
             {
-                tr("Plan"): "/eosdash/plan",
+                tr("Plan"): PLAN_PATH,
                 tr("Prediction"): "/eosdash/prediction",
                 tr("Config"): "/eosdash/configuration",
                 tr("Profiles"): "/eosdash/profile",
-                tr("Setup"): "/eosdash/wizard",
+                tr("Setup"): WIZARD_PATH,
                 tr("Admin"): "/eosdash/admin",
                 tr("About"): "/eosdash/about",
             },
             content,
             Footer(*eos_server(), request.url.hostname or "localhost", api_link=not root_path),
             "/eosdash/footer",
+            active_path=active_path or request.scope["path"].removeprefix(root_path),
             controls=Form(
                 Label(tr("Language"), fr="dashboard-language", cls="text-sm"),
                 Select(
@@ -959,6 +1010,8 @@ def get_eosdash_bokehjs(filename: str) -> Response:
 def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     """Serve static assets for EOSdash safely.
 
+    Browsers may keep a file whose URL has its current version, see ``AssetScript``.
+
     Args:
         request (Request): The incoming FastHTML request.
         filepath (str): Relative path of the asset under dash/assets/.
@@ -978,7 +1031,14 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     if not asset_filepath.exists() or not asset_filepath.is_file():
         return JSONResponse({"error": "File not found"}, status_code=404)
 
-    return FileResponse(path=asset_filepath)
+    headers = (
+        {"Cache-Control": "public, max-age=31536000, immutable"}
+        if request.query_params.get("v") == asset_version(asset_filepath)
+        else None
+    )
+    # Windows can have another type for .js in its registry
+    media_type = "text/javascript" if asset_filepath.suffix == ".js" else None
+    return FileResponse(path=asset_filepath, media_type=media_type, headers=headers)
 
 
 # ----------------------

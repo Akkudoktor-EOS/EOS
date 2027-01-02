@@ -287,7 +287,7 @@ def test_run_eos_sets_the_environment_before_the_configuration(
 
     monkeypatch.setattr(eos, "logging_until_configured", lambda: None)
     monkeypatch.setattr(eos, "get_config", get_config)
-    monkeypatch.setattr(eos, "setup_eos_config", lambda config_eos: None)
+    monkeypatch.setattr(eos, "setup_eos_config", lambda config_eos, **kwargs: None)
     with pytest.raises(InterruptedError):
         eos.run_eos()
 
