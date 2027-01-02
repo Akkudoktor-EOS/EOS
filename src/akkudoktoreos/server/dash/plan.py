@@ -2181,6 +2181,9 @@ def _unfinished_plan(server: str, config: SettingsEOS, startup_delay: float) -> 
         zone = config_timezone(config)
         return to_datetime(instant, in_timezone=zone, as_string="DD.MM.YYYY HH:mm")
 
+    uptime_s = compare_datetimes(to_datetime(), started_at).time_diff
+    overdue = uptime_s > startup_delay + FIRST_PLAN_EXPECTED_S
+
     # Reports outlive a restart. An older one says nothing about the runs since the start.
     if reports and compare_datetimes(reports[0].timestamp, started_at).gt:
         report = reports[0]
@@ -2190,7 +2193,8 @@ def _unfinished_plan(server: str, config: SettingsEOS, startup_delay: float) -> 
             tr("No plan yet: an energy management run failed"),
             P(
                 tr(
-                    "The run failed at {time}. EOS has not finished a plan since it started.",
+                    "The latest recorded failure was at {time}. EOS has not finished a plan since it "
+                    "started.",
                     time=local_time(report.timestamp),
                 )
             ),
@@ -2202,6 +2206,10 @@ def _unfinished_plan(server: str, config: SettingsEOS, startup_delay: float) -> 
             )
             if forecasts
             else None,
+            # EOS writes no report for some failures, and none for a forecast gap that repeats.
+            P(tr("If you have already fixed this, look in the EOS log for later failures."))
+            if overdue
+            else None,
             A(
                 tr("View the diagnostic report"),
                 href=request_url_for(f"admin/reports/{report.report_id}"),
@@ -2210,8 +2218,7 @@ def _unfinished_plan(server: str, config: SettingsEOS, startup_delay: float) -> 
             ),
         )
 
-    uptime_s = compare_datetimes(to_datetime(), started_at).time_diff
-    if uptime_s > startup_delay + FIRST_PLAN_EXPECTED_S:
+    if overdue:
         # EOSdash does not know since when the mode is set.
         text = tr(
             "EOS has not finished a plan since it started at {time}. Unless automatic planning was "

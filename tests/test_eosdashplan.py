@@ -382,6 +382,7 @@ class TestMissingPlan:
     WAITING = "normal shortly after a start"
     OVERDUE = "look for the reason in the EOS log"
     FAILED = "an energy management run failed"
+    LATER_FAILURES = "look in the EOS log for later failures"
 
     @pytest.fixture
     def eos(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -491,9 +492,24 @@ class TestMissingPlan:
         page = to_xml(plan.Plan("localhost", 8503))
 
         assert self.FAILED in page
-        assert "failed at 01.07.2026 00:30" in page
+        assert "failure was at 01.07.2026 00:30" in page
         assert f'href="/eosdash/admin/reports/{self.REPORT_ID}"' in page
         assert ("forecasts in this run: PV power, Grid purchase price." in page) == readable
+
+    @pytest.mark.parametrize("minutes_since_start, overdue", [(5, False), (60, True)])
+    def test_report_does_not_hide_the_log_for_long(
+        self, eos: dict[str, Any], minutes_since_start: int, overdue: bool
+    ) -> None:
+        """A later failure can come without a report, so the one of the first run stays the latest."""
+        started_at = to_datetime().subtract(minutes=minutes_since_start)
+        eos["health"] = self.health(started_at)
+        self.add_report(eos, started_at.add(seconds=10))
+
+        page = to_xml(plan.Plan("localhost", 8503))
+
+        assert "forecasts in this run: PV power, Grid purchase price." in page
+        assert f'href="/eosdash/admin/reports/{self.REPORT_ID}"' in page
+        assert (self.LATER_FAILURES in page) == overdue
 
     @pytest.mark.parametrize(
         "path, answer",
