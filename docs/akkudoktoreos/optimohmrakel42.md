@@ -129,7 +129,7 @@ If one of them leads, the best plan of the other starts is refined as well, so t
 worse than without them, unless `time_budget_seconds` ends the search early. A battery that is held
 does not cover unplanned consumption. Therefore EOS lets the batteries of their plans charge from PV
 and cover the house again where it finds that this costs nothing, as long as `time_budget_seconds`
-is not over. A PV charge limit that feeds PV in stays, the battery then only covers the house. These
+is not over. A PV charge limit that feeds PV in stays, the battery covers the house beside it. These
 plans only win if they are then cheaper by more than 1 ct. A plan of another start, also the one of
 the last run, can hold a battery without a gain. A single battery sees the whole surplus and needs
 no further start.
