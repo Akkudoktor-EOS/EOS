@@ -1131,6 +1131,25 @@ class TestWizardPVOutage:
         assert draft["name"] == "Edited"
         assert draft["unconfirmed"] == data["unconfirmed"]
 
+    @pytest.mark.parametrize("index", ["new", "1"])
+    @pytest.mark.parametrize("stored", [False, True])
+    def test_check_counts_the_planes_equal_to_a_lost_save(self, index: str, stored: bool) -> None:
+        """Plane 1 had the sent values before the save, so only another one proves the save."""
+        sent, old, edited = (
+            PVForecastPlaneSetting(name=name).model_dump(mode="json")
+            for name in ("Sent", "Old", "Edited")
+        )
+        known = [sent, old]
+        planes = [sent, old, sent] if stored else known
+        original = {**_plane_form_data(sent), "known": json.dumps(known)}
+        data: dict[str, Any] = dict(_plane_form_data(edited))
+        data.update(
+            plane_index=index, shown=json.dumps(old), unconfirmed=json.dumps({"form": original})
+        )
+        message, draft = pvplanes.check_planes(planes, data)
+        assert ("matches the earlier save" in to_xml(message)) == stored
+        assert draft is not None and bool(draft["unconfirmed"]) == stored
+
     @pytest.mark.parametrize(
         ("change", "empty"),
         [

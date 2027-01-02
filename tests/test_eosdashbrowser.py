@@ -527,6 +527,22 @@ class TestEOSdashInBrowser:
         page.get_by_role("button", name="Discard draft").click()
         page.locator(DRAFT_FORM).wait_for(state="detached")
 
+    def test_pv_draft_equal_to_another_plane_is_not_taken_for_it(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """An equal plane from before does not stand for a save that did not reach EOSdash.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "First")
+        page.fill("#pv-plane-new-peakpower", "1")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane",))
+        page.fill("#pv-plane-new-name", "Second")
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        dash.swap(lambda: page.locator(f"{DRAFT_FORM} button[type=submit]").click())
+        assert pv_planes() == ["First", "Second"]
+
     def test_pv_draft_and_the_entries_of_another_plane(
         self, dash: DashPage, pv_planes: Callable[..., list[Any]]
     ) -> None:

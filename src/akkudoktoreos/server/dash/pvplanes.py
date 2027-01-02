@@ -122,6 +122,8 @@ PV_DRAFT_SCRIPT = r"""
         if (draft ? draft === form && !lost : !stored()) {
             sent = form;
             sentValues = Object.fromEntries(new FormData(form).entries());
+            // An equal plane from before the save does not prove that it succeeded
+            sentValues.known = editor().dataset.pvPlanes;
             store(form);
             return;
         }
@@ -523,8 +525,8 @@ def check_planes(
     Args:
         planes (list[dict[str, Any]]): The current planes.
         data (dict[str, Any]): The submitted form. ``unconfirmed`` has the plane that was sent
-            and the number of equal planes before, or the original submitted form if the
-            browser lost the EOSdash response. Older drafts can contain only a pending marker.
+            and the number of equal planes before, or the original submitted form and the
+            planes shown with it (``known``) if the browser lost the EOSdash response. Older drafts can contain only a pending marker.
 
     Returns:
         tuple[Any, dict[str, Any] | None]: The message for the form, and the draft to show in it.
@@ -547,7 +549,11 @@ def check_planes(
             sent = _submitted_plane(original if original is not None else data)
         except ValueError:
             sent = None
-        stored = sent in planes
+        try:
+            known = json.loads(str((original or {}).get("known")))
+        except ValueError:
+            known = None
+        stored = planes.count(sent) > (known.count(sent) if isinstance(known, list) else 0)
     # A plane is added at the end
     number = len(planes) - planes[::-1].index(sent) if stored else 0
     unknown = P(
@@ -919,5 +925,6 @@ def PVPlanesEditor(
         *cards,
         header=H3(tr("PV planes")),
         id=PV_EDITOR_ID,
+        data_pv_planes=json.dumps(planes),
         cls="space-y-4",
     )
