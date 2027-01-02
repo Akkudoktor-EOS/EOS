@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import pytest_asyncio
+from pvlib.solarposition import get_solarposition
 
 from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_prediction
@@ -1863,7 +1864,7 @@ class TestIntegration:
     def test_each_plane_has_its_own_horizon(
         self, provider, sample_settings_1plane, sunny_weather
     ):
-        """A wall in the east takes the direct light of one of two planes in the morning."""
+        """A wall takes the direct light of its own plane, exactly while the sun is behind it."""
         weather = sunny_weather
         plane = sample_settings_1plane.pvforecast.planes[0]
         plane.userhorizon = None
@@ -1877,17 +1878,20 @@ class TestIntegration:
             return provider._calculate_pvlib_power(weather.copy())["pv_dc_power"]
 
         wall_in_the_east = [0.0, 80.0, 80.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        wall_in_the_west = [0.0, 0.0, 0.0, 0.0, 0.0, 80.0, 80.0, 0.0]
         free, walled = power(None), power(wall_in_the_east)
-        both = power(wall_in_the_east, None)
+        all_planes = power(wall_in_the_east, None, wall_in_the_west)
+        separate_planes = walled + free + power(wall_in_the_west)
         weather["dni"], weather["ghi"] = 0.0, weather["dhi"]
         diffuse = power(None)
 
-        morning, afternoon = slice(0, 12), slice(32, None)  # until 09:00, from 14:00
-        pd.testing.assert_series_equal(walled.iloc[morning], diffuse.iloc[morning])
-        assert walled.iloc[0] > 0.0
-        pd.testing.assert_series_equal(walled.iloc[afternoon], free.iloc[afternoon])
-        assert (free.iloc[afternoon] > diffuse.iloc[afternoon]).all()
-        np.testing.assert_allclose(both, walled + free)
+        sun = get_solarposition(weather.index, 52.52, 13.405)
+        wall = np.interp(sun["azimuth"], [45.0, 90.0, 135.0], [80.0, 80.0, 0.0])
+        behind = sun["apparent_elevation"] < wall
+        assert behind.iloc[0] and not behind.iloc[-1]
+        assert not np.isclose(free, diffuse).any() and (diffuse > 0.0).all()
+        pd.testing.assert_series_equal(walled, diffuse.where(behind, free))
+        np.testing.assert_allclose(all_planes, separate_planes)
 
     def test_result_preserves_weather_index(
         self,
