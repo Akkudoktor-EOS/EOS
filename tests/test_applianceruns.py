@@ -7,6 +7,8 @@ and the days of a daily appliance.
 """
 
 import itertools
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import numpy as np
@@ -31,6 +33,7 @@ from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
 from akkudoktoreos.optimization.search.settings import ApplianceSchedule, SearchSpace
+from akkudoktoreos.optimization.solution import appliance_energy, planned_import_w
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 BERLIN = "Europe/Berlin"
@@ -212,6 +215,71 @@ class TestRunEnergy:
     def test_without_a_load_definition_the_defaults_apply(self) -> None:
         """3000 Wh over 3 h: 1000 Wh in each hourly slot."""
         np.testing.assert_allclose(appliance(24, 1.0).run_energy_wh, [1000.0] * 3)
+
+
+class TestEnergyByStart:
+    """A cycle whose load depends on when it starts: at 14:00 it needs more than at 17:00."""
+
+    AT_14 = (450.0, 520.0, 390.0)
+    AT_17 = (440.0, 500.0, 380.0)
+
+    def problem(self, *, by_start: bool, first_slot_fraction: float = 1.0) -> PlanningProblem:
+        """Return a day in 15 minute slots at a flat price, with the appliance as the only load."""
+        rows = tuple(self.AT_14 if slot < 68 else self.AT_17 for slot in range(96))
+        return PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(96),
+            load_wh=np.zeros(96),
+            import_price_per_wh=np.full(96, 3e-4),
+            feed_in_tariff_per_wh=np.zeros(96),
+            inverters=(InverterParams(max_power_w=1000.0, battery_index=None),),
+            appliances=(ApplianceParams(self.AT_14, None, rows if by_start else None),),
+            first_slot_fraction=first_slot_fraction,
+        )
+
+    @pytest.mark.parametrize(
+        ("by_start", "start", "expected"),
+        [(False, 56, AT_14), (False, 68, AT_14), (True, 56, AT_14), (True, 68, AT_17)],
+    )
+    def test_each_start_has_its_own_load(
+        self, by_start: bool, start: int, expected: tuple[float, ...]
+    ) -> None:
+        """Without rows per start, every start has the same load."""
+        problem = self.problem(by_start=by_start)
+        plan = Plan.idle(problem)
+        plan.appliance_starts[0, 0] = start
+        load = np.zeros(96)
+        load[start : start + 3] = expected
+        np.testing.assert_allclose(simulate(problem, plan).appliance_wh, load)
+        task: Any = SimpleNamespace(problem=problem)
+        np.testing.assert_allclose(appliance_energy(task, plan, 0), load)
+
+    @pytest.mark.parametrize(("by_start", "expected"), [(False, 56), (True, 68)])
+    def test_the_search_takes_the_start_that_needs_less(
+        self, by_start: bool, expected: int
+    ) -> None:
+        """At a flat price only the load decides; with equal loads the earliest start wins."""
+        problem = self.problem(by_start=by_start)
+        starts = np.array([56, 68], dtype=np.int64)
+        space = SearchSpace((ApplianceSchedule((starts,), 3),))
+        result = DeviceSearch(problem, Objective(problem, ObjectiveSettings()), space=space).solve()
+        assert result.plan.appliance_starts[0].tolist() == [expected]
+
+    def test_the_planned_import_of_a_start_right_now_uses_its_row(self) -> None:
+        """The first 450 Wh count over a whole quarter of an hour, not over the half still ahead."""
+        problem = self.problem(by_start=True, first_slot_fraction=0.5)
+        appliance = replace(problem.appliances[0], run_energy_wh=(0.0, 0.0, 0.0))
+        problem = replace(problem, appliances=(appliance,))
+        plan = Plan.idle(problem)
+        plan.appliance_starts[0, 0] = 0
+        assert planned_import_w(problem, plan, simulate(problem, plan))[0] == pytest.approx(1800.0)
+
+    def test_a_table_of_the_wrong_shape_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="must have 3 values"):
+            ApplianceParams(self.AT_14, run_energy_by_start_wh=(self.AT_14, (440.0, 500.0)))
+        short = ApplianceParams(self.AT_14, run_energy_by_start_wh=(self.AT_14,) * 95)
+        with pytest.raises(ValueError, match="must have 96 rows"):
+            replace(self.problem(by_start=False), appliances=(short,))
 
 
 class TestWindowsAndDeadlines:

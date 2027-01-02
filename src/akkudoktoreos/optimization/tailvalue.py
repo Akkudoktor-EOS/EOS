@@ -80,7 +80,7 @@ def _scratch() -> tuple:
         np.zeros((0, 1)),  # vehicle charge
         np.zeros((0, 1), dtype=np.int64),  # appliance starts
         np.ones((1, 1)),  # storage available
-        np.zeros((0, 1)),  # appliance run energy
+        np.zeros((0, 1, 1)),  # appliance run energy
         np.zeros(0, dtype=np.int64),  # appliance run slots
         np.zeros((0, 1)),  # pinned appliance load
         np.zeros((core.N_SERIES, 1)),  # series of the slot

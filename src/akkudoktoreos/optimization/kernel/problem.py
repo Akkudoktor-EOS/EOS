@@ -160,6 +160,10 @@ class PlanningProblem:
         if len(cycles) != len(self.appliances):
             raise ValueError("appliance_cycles needs one entry per appliance.")
         object.__setattr__(self, "appliance_cycles", tuple(cycles))
+        for appliance in self.appliances:
+            rows = appliance.run_energy_by_start_wh
+            if rows is not None and len(rows) != slots:
+                raise ValueError(f"run_energy_by_start_wh must have {slots} rows like pv_wh.")
         for unit in self.thermal:
             if unit.slots != slots:
                 raise ValueError(

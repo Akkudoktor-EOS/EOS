@@ -71,7 +71,7 @@ def make_one_slot_arrays(storages: int, batteries: int) -> tuple[Any, ...]:
         np.zeros(1),
         np.zeros(1),
         np.ones((storages, 1)),
-        np.zeros((0, 1)),
+        np.zeros((0, 1, 1)),
         np.zeros(0, dtype=np.int64),
         np.zeros((0, 1)),
         np.zeros((batteries, 1)),

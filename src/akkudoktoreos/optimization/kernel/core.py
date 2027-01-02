@@ -328,7 +328,7 @@ def run_plan(
         i_fields: Inverter scalars.
         curve_x: Inverter curve fractions.
         curve_y: Inverter curve efficiencies.
-        run_energy: Appliance cycle energy per slot.
+        run_energy: Appliance cycle energy per start slot and slot.
         run_slots: Appliance cycle length.
         pinned: Appliance fixed load.
         plan_grid_charge: Battery grid charge levels.
