@@ -43,6 +43,7 @@ for resource in (
     "data/regular_grid_interpolator.pkl",
     "server/dash/assets/favicon/favicon.ico",
     "server/dash/assets/js/menu.js",
+    "server/dash/assets/js/requests.js",
 ):
     if not package.joinpath(resource).is_file():
         raise FileNotFoundError(f"Installed wheel is missing {resource}")
