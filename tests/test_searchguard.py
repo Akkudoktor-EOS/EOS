@@ -611,7 +611,9 @@ class TestStartsForSeveralBatteries:
         assert (plan.battery_discharge_limit > 0.0).all()
 
     @pytest.mark.parametrize(
-        ("tariff_ct", "gain_eur"), [(0.9, 0.0), (1.2, 0.012)], ids=["below 1 ct", "above 1 ct"]
+        ("tariff_ct", "gain_eur"),
+        [(0.9, 0.0), (1.0, 0.0), (1.2, 0.012)],
+        ids=["below 1 ct", "exactly 1 ct", "above 1 ct"],
     )
     def test_a_further_start_needs_a_real_gain(
         self, tariff_ct: float, gain_eur: float, monkeypatch: pytest.MonkeyPatch
@@ -622,6 +624,40 @@ class TestStartsForSeveralBatteries:
         monkeypatch.setattr(search_module, "resting_plan", lambda *_: None)
 
         assert self.best(problem) - found == pytest.approx(gain_eur, abs=TOLERANCE_EUR)
+
+    @pytest.mark.parametrize("further_first", [True, False])
+    @pytest.mark.parametrize(
+        ("further_eur", "valid", "winner"),
+        [
+            (-3000 * 1e-5, {"usual", "further"}, "usual"),  # with 1 ct added: below -2000 * 1e-5
+            (-0.0301, {"usual", "further"}, "further"),
+            (-0.0301, {"usual"}, "usual"),
+            (0.0, {"further"}, "further"),
+            (-3000 * 1e-5, set(), "usual"),
+            (-0.0301, set(), "further"),
+        ],
+    )
+    def test_the_order_of_the_starts_does_not_decide(
+        self,
+        further_eur: float,
+        valid: set[str],
+        winner: str,
+        further_first: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The usual start costs -2 ct. Exactly 1 ct less is not enough for the further one."""
+        problem = two_battery_house([0.0], [0.0], [0.0], (50.0, 50.0))
+        search = DeviceSearch(problem, Objective(problem, ObjectiveSettings()))
+        usual = Mock(further=False, breakdown=Mock(total_eur=-2000 * 1e-5))
+        further = Mock(further=True, breakdown=Mock(total_eur=further_eur))
+        names = {id(usual): "usual", id(further): "further"}
+        monkeypatch.setattr(search, "_passes_check", lambda outcome: names[id(outcome)] in valid)
+        candidates = [further, usual] if further_first else [usual, further]
+
+        best, passes = search._cheapest_valid(candidates, search_module.FURTHER_MARGIN_EUR)
+
+        assert names[id(best)] == winner
+        assert passes is bool(valid)
 
     def test_batteries_are_only_held_where_that_gains_something(self) -> None:
         """Battery 1 keeps its energy for the high price, nothing is gained by the other holds."""

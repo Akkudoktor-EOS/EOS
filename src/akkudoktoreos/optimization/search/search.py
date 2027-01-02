@@ -469,21 +469,30 @@ class DeviceSearch:
         return released
 
     def _cheapest_valid(
-        self, candidates: Sequence["_Outcome"], further_margin_eur: float = ROUNDING_EUR
+        self, candidates: Sequence["_Outcome"], further_margin_eur: float = 0.0
     ) -> tuple["_Outcome", bool]:
         """Return the cheapest candidate that passes the check, and whether one does.
 
         If none passes, the cheapest one is returned (the caller reports its violations). A
-        further start only wins if it is cheaper by more than ``further_margin_eur``.
+        further start only wins if it is cheaper than the best usual one by more than
+        ``further_margin_eur`` and a rounding error, or if no usual one passes.
         """
-        ordered = sorted(
-            candidates,
-            key=lambda outcome: outcome.breakdown.total_eur + outcome.further * further_margin_eur,
-        )
-        for outcome in ordered:
-            if self._passes_check(outcome):
-                return outcome, True
-        return ordered[0], False
+        best: list[tuple[_Outcome, bool]] = []
+        for further in (False, True):
+            ordered = sorted(
+                (outcome for outcome in candidates if outcome.further is further),
+                key=lambda outcome: outcome.breakdown.total_eur,
+            )
+            if ordered:
+                valid = next((outcome for outcome in ordered if self._passes_check(outcome)), None)
+                best.append((valid or ordered[0], valid is not None))
+        if len(best) == 1:
+            return best[0]
+        usual, other = best
+        if usual[1] != other[1]:
+            return usual if usual[1] else other
+        gain_eur = usual[0].breakdown.total_eur - other[0].breakdown.total_eur
+        return other if gain_eur > further_margin_eur + ROUNDING_EUR else usual
 
     def _search_from(
         self, plan: Plan, order: str, affected: Sequence[DeviceRef], deadline: Optional[float]
