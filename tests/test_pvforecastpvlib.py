@@ -1828,10 +1828,10 @@ class TestIntegration:
         assert result["pv_dc_power"].max() == pytest.approx(0.0)
         assert result["ac_power"].max() == pytest.approx(0.0)
 
-    def test_each_plane_has_its_own_horizon(self, provider, sample_settings_1plane):
-        """A wall in the east takes the direct light of one of two planes in the morning."""
-        index = pd.date_range("2024-06-21 06:00", periods=48, freq="15min", tz="Europe/Berlin")
-        weather = pd.DataFrame(
+    @pytest.fixture
+    def sunny_weather(self) -> pd.DataFrame:
+        """Constant weather of a clear day in June, from 06:00 to 18:00."""
+        return pd.DataFrame(
             {
                 "ghi": 600.0,
                 "dni": 700.0,
@@ -1842,8 +1842,29 @@ class TestIntegration:
                 "precipitable_water": 1.5,
                 "cloud_cover": 0.0,
             },
-            index=index,
+            index=pd.date_range("2024-06-21 06:00", periods=48, freq="15min", tz="Europe/Berlin"),
         )
+
+    def test_without_a_horizon_the_forecast_is_unshaded(
+        self, provider, sample_settings_1plane, sunny_weather
+    ):
+        """None and an empty list give the forecast of a horizon that is never above the sun."""
+        plane = sample_settings_1plane.pvforecast.planes[0]
+        forecasts = []
+        for userhorizon in ([0.0], None, []):
+            plane.userhorizon = userhorizon
+            forecasts.append(provider._calculate_pvlib_power(sunny_weather.copy()))
+
+        unshaded, *without = forecasts
+        assert (unshaded > 0.0).all(axis=None)
+        for forecast in without:
+            pd.testing.assert_frame_equal(forecast, unshaded)
+
+    def test_each_plane_has_its_own_horizon(
+        self, provider, sample_settings_1plane, sunny_weather
+    ):
+        """A wall in the east takes the direct light of one of two planes in the morning."""
+        weather = sunny_weather
         plane = sample_settings_1plane.pvforecast.planes[0]
         plane.userhorizon = None
         plane.surface_tilt, plane.surface_azimuth = 30, 180

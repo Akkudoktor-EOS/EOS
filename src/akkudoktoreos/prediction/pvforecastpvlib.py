@@ -383,10 +383,14 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         location = Location(
             latitude=self.config.general.latitude, longitude=self.config.general.longitude
         )
-        solar_position = get_solarposition(
-            df_weather.index, self.config.general.latitude, self.config.general.longitude
-        )
         temp_params = TEMPERATURE_MODEL_PARAMETERS["sapm"]["close_mount_glass_glass"]
+
+        @cache
+        def solar_position() -> pd.DataFrame:
+            """Return the position of the sun, calculated for the first plane with a horizon."""
+            return get_solarposition(
+                df_weather.index, self.config.general.latitude, self.config.general.longitude
+            )
 
         def run_single_config(plane_idx: int) -> pd.DataFrame:
             """Inner helper to run a single simulation configuration.
@@ -473,14 +477,17 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
             # print(mc.results.aoi)
             # print(mc.results.effective_irradiance)
 
-            ghi, dni = irradiance_above_horizon(
-                plane.userhorizon,
-                solar_position,
-                ghi=df_weather["ghi"],
-                dni=df_weather["dni"],
-                dhi=df_weather["dhi"],
-            )
-            mc.run_model(df_weather.assign(ghi=ghi, dni=dni))
+            weather = df_weather
+            if plane.userhorizon:
+                ghi, dni = irradiance_above_horizon(
+                    plane.userhorizon,
+                    solar_position(),
+                    ghi=df_weather["ghi"],
+                    dni=df_weather["dni"],
+                    dhi=df_weather["dhi"],
+                )
+                weather = df_weather.assign(ghi=ghi, dni=dni)
+            mc.run_model(weather)
 
             return mc.results
 
