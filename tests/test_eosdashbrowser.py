@@ -447,9 +447,13 @@ class TestEOSdashInBrowser:
     ) -> None:
         """The menu has a scrollbar if its tabs do not fit, and a mouse can move it to the last tab.
 
-        Playwright hides all scrollbars. So the case starts its own browser.
+        Playwright hides all scrollbars. So the case starts its own browser. macOS can lay them over
+        the content and hide them until the menu moves. The case turns that off.
+        It takes some seconds, as it starts a browser and loads a page.
         """
-        browser = chromium.browser_type.launch(ignore_default_args=["--hide-scrollbars"])
+        browser = chromium.browser_type.launch(
+            ignore_default_args=["--hide-scrollbars"], args=["--disable-features=OverlayScrollbar"]
+        )
         try:
             page = browser.new_page(viewport={"width": 480, "height": 800})
             page.goto(f"{servers['eosdash_server']}/eosdash/plan", wait_until="networkidle")
