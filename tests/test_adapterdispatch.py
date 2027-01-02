@@ -106,13 +106,16 @@ class TestPlanStatus:
 
         plan = EnergyManagementPlan(
             id="plan1",
-            generated_at=now.subtract(minutes=5),
+            generated_at=now.subtract(minutes=10),
             valid_from=now.subtract(minutes=5),
             valid_until=now.add(hours=1),
             instructions=[
                 instruction("battery1", -5, "CHARGE"),
                 instruction("battery1", 10, "IDLE"),
+                instruction("battery1", 20, "CHARGE"),
+                instruction("battery1", 90, "IDLE"),  # after the end of the plan
                 instruction("other", -5, "IDLE"),
+                instruction("other", 5, "CHARGE"),
             ],
         )
         state, attrs = plan_status(plan, now, {"battery1"})
@@ -124,6 +127,11 @@ class TestPlanStatus:
         assert published["mode"] == "charge"
         assert published["operation_mode_factor"] == 0.5
         assert to_datetime(published["valid_until"], in_timezone="UTC") == now.add(minutes=10)
+        # The first start is also known before the plan begins, the last one has no successor.
+        state, attrs = plan_status(plan, now.subtract(minutes=7), {"battery1"})
+        assert (state, attrs["instructions"]) == ("pending", {})
+        assert to_datetime(attrs["next_instruction_at"]) == now.subtract(minutes=5)
+        assert plan_status(plan, now.add(minutes=30), {"battery1"})[1]["next_instruction_at"] is None
 
 
 class TestActiveSolutionValues:

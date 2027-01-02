@@ -64,8 +64,6 @@ def plan_status(
         return "unbounded", attributes
     if not _before(now, plan.valid_until):
         return "expired", attributes
-    if plan.valid_from is not None and _before(now, plan.valid_from):
-        return "pending", attributes
     upcoming = [
         item.execution_time
         for item in plan.instructions
@@ -78,6 +76,8 @@ def plan_status(
         attributes["next_instruction_at"] = to_datetime(
             min(upcoming, key=lambda date: date.timestamp()), as_string=True, in_timezone="UTC"
         )
+    if plan.valid_from is not None and _before(now, plan.valid_from):
+        return "pending", attributes
     for instruction in plan.get_active_instructions(now):
         if instruction.resource_id not in resources:
             continue
