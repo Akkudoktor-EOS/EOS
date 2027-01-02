@@ -1464,7 +1464,7 @@ def TabLoader(path: str) -> Div:
     """
     failed = json.dumps(tr("The page could not be loaded. Choose a page in the menu."))
     return Div(
-        tr("Loading…"),
+        tr("Loading …"),
         role="status",
         hx_get=request_url_for(path),
         hx_trigger="load",
