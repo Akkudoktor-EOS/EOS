@@ -837,6 +837,21 @@ class TestEOSdashInBrowser:
         assert not tomorrow.is_checked()
         assert dash.errors == []
 
+    def test_prediction_charts_leave_the_memory_with_the_page(self, dash: DashPage) -> None:
+        """The browser keeps no chart of the Prediction page after another tab opens.
+
+        The case needs about 1 second, because it opens 2 tabs and draws the charts once.
+        """
+        assert dash.open_tab("/eosdash/prediction") == 200
+        dash.page.wait_for_function(
+            "() => Bokeh.documents.length > 0"
+            " && Bokeh.documents.every(doc => doc.views_manager?.roots.length)"
+        )
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+        assert dash.open_tab("/eosdash/about") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
+        assert dash.errors == []
+
     def test_prediction_shows_the_selected_day_after_forward(self, dash: DashPage) -> None:
         """**Back** to a search and **Forward** show the selected day, and each chart once.
 
