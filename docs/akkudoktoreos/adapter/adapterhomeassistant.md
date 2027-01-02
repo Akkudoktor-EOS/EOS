@@ -218,9 +218,9 @@ instruction for those devices at the time of the snapshot.
 An instruction can end before the next run, e.g. with a long `ems.interval`. Until that run there
 is no valid instruction in the snapshot.
 
-The snapshot describes the active plan. The `next_instruction_at` attribute shows the next start of a selected instruction
-within the plan, if any. It is informational. Use only currently valid instructions to control
-devices, and check the age and expiry as shown below.
+The snapshot describes the active plan. The `next_instruction_at` attribute shows the next start of a
+selected instruction within the plan, if any. It is informational. Use only currently valid
+instructions to control devices, and check the age and expiry as shown below.
 
 This template sensor shows the mode of `battery1` only while it is valid, otherwise `expired`. Home
 Assistant updates it every minute. Set the 90 minutes to more than the time between two runs:
