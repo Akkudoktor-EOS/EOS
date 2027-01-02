@@ -506,9 +506,9 @@ def appliance_energy(task: PlanningTask, plan: Plan, index: int) -> np.ndarray:
     if params.pinned_load_wh is not None:
         length = min(slots, len(params.pinned_load_wh))
         energy[:length] += np.asarray(params.pinned_load_wh[:length])
-    profile = np.asarray(params.run_energy_wh)
     for start in plan.appliance_starts[index]:
         if start >= 0:
+            profile = np.asarray(params.run_energy_from(int(start)))
             end = min(int(start) + len(profile), slots)
             energy[int(start) : end] += profile[: end - int(start)]
     return energy
@@ -753,7 +753,7 @@ def planned_import_w(
     if problem.slots and problem.first_slot_fraction < 1.0:
         for index, appliance in enumerate(problem.appliances):
             starts_now = int(np.count_nonzero(np.asarray(plan.appliance_starts[index]) == 0))
-            energy_wh = starts_now * float(appliance.run_energy_wh[0])
+            energy_wh = starts_now * float(appliance.run_energy_from(0)[0])
             extra_w[0] += energy_wh / problem.slot_duration_h - energy_wh / hours[0]
     surplus_wh = np.asarray(simulation.grid_export_wh, dtype=float) + np.sum(
         np.asarray(simulation.battery_pv_charge_wh, dtype=float), axis=0
