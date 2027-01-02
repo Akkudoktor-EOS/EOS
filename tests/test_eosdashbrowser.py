@@ -413,10 +413,15 @@ class TestEOSdashInBrowser:
             page.goto(f"{servers['eosdash_server']}/eosdash/about", wait_until="networkidle")
             # The width of the real footer depends on the fonts of the computer
             page.add_style_tag(content="#footer-content { min-width: 600px; }")
-            for width, height in ((568, 320), (320, 568)):
+            page.evaluate("""() => window.addEventListener("resize", () => {
+                window.eosdashTurnedTo = screen.width > screen.height ? "landscape" : "portrait"
+            })""")
+            for width, height, turned in ((568, 320, "landscape"), (320, 568, "portrait")):
                 page.set_viewport_size({"width": width, "height": height})
                 # The browser reports two changes of the size in one frame as one
-                page.evaluate("() => new Promise(done => setTimeout(done, 100))")
+                page.wait_for_function(
+                    "turned => window.eosdashTurnedTo === turned", arg=turned, timeout=5000
+                )
             page.wait_for_function(
                 """selector => {
                     const menu = document.getElementById("dashboard-menu").getBoundingClientRect();
