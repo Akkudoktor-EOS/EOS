@@ -70,6 +70,9 @@ ARM_SETTLE = """() => {
     }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
+# The page of a tab took the place of the element that loads it.
+START_PAGE_LOADED = """() => document.querySelector('#page-content')
+    && !document.querySelector('#page-content > [hx-trigger=load]')"""
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
 # Its ``cacheMiss`` is true when htmx loaded that page from the server, because its history
 # cache no longer had the page.
@@ -134,8 +137,13 @@ class DashPage:
         self.errors.append(f"console: {message.text}")
 
     def open(self) -> None:
-        """Open the EOSdash start page and wait until it is loaded."""
+        """Open the EOSdash start page and wait until the page of its tab is loaded.
+
+        On a busy computer the network can be idle while the scripts of the head still run. The
+        page has no content area then, or the start page did not yet ask for its tab.
+        """
         self.page.goto(f"{self.base_url}/", wait_until="networkidle")
+        self.page.wait_for_function(START_PAGE_LOADED)
 
     def tab_paths(self) -> list[str]:
         """Return the paths of the menu tabs."""
