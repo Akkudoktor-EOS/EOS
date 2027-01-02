@@ -39,7 +39,7 @@ PV_DRAFT_SCRIPT = r"""
     if (window.eosPvDraftInstalled) return;
     window.eosPvDraftInstalled = true;
     // The form of the last save stays on the page if EOSdash does not answer
-    let restoring = false, saving = null, sent = null, unavailable = false;
+    let restoring = false, saving = null, sent = null, sentValues = null, unavailable = false;
     function wizard() { return document.getElementById('wizard'); }
     function editor() { return document.getElementById('pv-plane-editor'); }
     function draftForm() { return document.querySelector('#wizard form[data-pv-draft-form="true"]'); }
@@ -62,7 +62,10 @@ PV_DRAFT_SCRIPT = r"""
         try {
             const values = Object.fromEntries(new FormData(form).entries());
             values.browser_draft = 'true';
-            if (!values.unconfirmed) values.unconfirmed = 'pending';
+            if (!values.unconfirmed) {
+                values.unconfirmed = form === sent && sentValues
+                    ? JSON.stringify({form: sentValues}) : 'pending';
+            }
             sessionStorage.setItem(key(), JSON.stringify(values));
         } catch (error) { warn(); }
     }
@@ -111,6 +114,7 @@ PV_DRAFT_SCRIPT = r"""
         const draft = draftForm();
         if (draft ? draft === form : !stored()) {
             sent = form;
+            sentValues = Object.fromEntries(new FormData(form).entries());
             store(form);
             return;
         }
@@ -498,20 +502,28 @@ def check_planes(
     Args:
         planes (list[dict[str, Any]]): The current planes.
         data (dict[str, Any]): The submitted form. ``unconfirmed`` has the plane that was sent
-            and the number of equal planes before. It has neither if the browser lost the answer
-            of EOSdash. Then the entries stand for the plane that was sent.
+            and the number of equal planes before, or the original submitted form if the
+            browser lost the EOSdash response. Older drafts can contain only a pending marker.
 
     Returns:
         tuple[Any, dict[str, Any] | None]: The message for the form, and the draft to show in it.
     """
-    answered = True
+    answered = False
+    original = None
     try:
-        sent, count = json.loads(str(data.get("unconfirmed")))
-        stored = planes.count(sent) > count
+        result = json.loads(str(data.get("unconfirmed")))
+        if isinstance(result, dict):
+            if isinstance(result.get("form"), dict):
+                original = result["form"]
+        else:
+            sent, count = result
+            stored = planes.count(sent) > count
+            answered = True
     except (ValueError, TypeError):
-        answered = False
+        pass
+    if not answered:
         try:
-            sent = _submitted_plane(data)
+            sent = _submitted_plane(original if original is not None else data)
         except ValueError:
             sent = None
         stored = sent in planes
@@ -522,6 +534,23 @@ def check_planes(
     )
     draft = {**data, "unconfirmed": ""}
     index = str(data.get("plane_index", "new"))
+    if stored and original is not None:
+        try:
+            edited = _submitted_plane(data) != sent
+        except ValueError:
+            edited = True
+        if edited and (
+            index == "new"
+            or not index.isdecimal()
+            or int(index) >= len(planes)
+            or planes[int(index)] != sent
+        ):
+            return P(
+                tr(
+                    "Plane {number} matches the earlier save. Discard this draft and edit that plane to avoid adding it twice.",
+                    number=number,
+                )
+            ), data
     if index == "new":
         if stored:
             return P(

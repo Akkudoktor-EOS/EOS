@@ -13,6 +13,7 @@ What only needs a form and htmx intercepts the requests and starts no server.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -447,6 +448,8 @@ class TestEOSdashInBrowser:
         page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
         page.locator(DRAFT_FORM).wait_for()
         assert page.input_value("#pv-plane-new-name") == "Edited"
+        original = json.loads(page.locator(f'{DRAFT_FORM} input[name="unconfirmed"]').input_value())
+        assert original["form"]["name"] == "Second"
         dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
         dash.swap(lambda: page.locator(f"{DRAFT_FORM} button[type=submit]").click())
         assert pv_planes() == ["First", "Edited"]

@@ -1102,6 +1102,17 @@ class TestWizardPVOutage:
         assert (draft is not None) == kept
         assert draft is None or draft["unconfirmed"] == ""
 
+    def test_check_uses_original_lost_save_after_editing_the_draft(self) -> None:
+        stored = PVForecastPlaneSetting(name="Sent").model_dump(mode="json")
+        edited = PVForecastPlaneSetting(name="Edited").model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(edited))
+        data.update(plane_index="new", unconfirmed=json.dumps({"form": _plane_form_data(stored)}))
+        message, draft = pvplanes.check_planes([stored], data)
+        assert "matches the earlier save" in to_xml(message)
+        assert draft is not None
+        assert draft["name"] == "Edited"
+        assert draft["unconfirmed"] == data["unconfirmed"]
+
     @pytest.mark.parametrize(
         ("change", "empty"),
         [
