@@ -183,7 +183,13 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
         plots.append(plot)
     plots[0].y_range = plots[1].y_range = Range1d(start=power_min * 1.05, end=power_max * 1.05)
 
-    controls = _interval_controls(overview, sorted(boundaries), readings, marker, plots)
+    # As in Bokeh(): BokehJS would add an element for messages to the page and never remove it.
+    # The browser would then keep these charts in its memory after the page is gone.
+    document = Document()
+    document.config.notifications = None
+    for plot in plots:
+        document.add_root(plot)
+    controls = _interval_controls(overview, sorted(boundaries), readings, marker, plots, document)
     script, divs = components(tuple(plots))
     return Div(
         Div(*totals, cls="flex flex-wrap gap-x-8 gap-y-1 mb-2"),
@@ -199,6 +205,7 @@ def _interval_controls(
     readings: list[tuple[str, list[int], list[int], list[str]]],
     marker: Span,
     plots: list[figure],
+    document: Document,
 ) -> FT:
     # Combine interval edges so a single selection also works for mixed resolutions.
     if len(edges) == 2:
@@ -252,11 +259,9 @@ def _interval_controls(
         slider.dispatchEvent(new Event("input"));
         """,
     )
-    document = Document()
     document.js_on_event("document_ready", bind_slider)
     for plot in plots:
         plot.js_on_event("tap", select)
-        document.add_root(plot)
     return Div(
         Div(
             *(

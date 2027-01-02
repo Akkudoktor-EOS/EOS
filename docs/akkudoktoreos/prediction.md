@@ -1214,9 +1214,13 @@ The following prediction keys are provided:
 - `pvforecast_ac_power`: Total AC power (W).
 - `pvforecast_dc_power`: Total DC power (W).
 
-Currently, the configuration options `userhorizon`, `optimalangles`, and
-tracking systems (`trackingtype != 0`) are ignored. If no `albedo` is
-configured, a default value of `0.2` is used.
+While the sun is below the `userhorizon` of a plane, the plane gets the diffuse light only, as with
+the local backend of `PVForecastAkkudoktor`. When the horizon blocks the sun, the sky model spreads
+the bright area around the sun across the sky. This can increase the predicted power while the sun is
+behind a plane, especially for planes to the north in winter.
+
+Currently, the configuration option `optimalangles` and tracking systems
+(`trackingtype != 0`) are ignored. If no `albedo` is configured, a default value of `0.2` is used.
 
 ### PVForecastPVNode Provider
 

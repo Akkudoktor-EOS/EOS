@@ -18,7 +18,8 @@ from akkudoktoreos.config.readiness import (
     config_readiness,
 )
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
-from akkudoktoreos.server.dash import configuration, geocoding, wizard
+from akkudoktoreos.prediction.pvforecast import PVForecastPlaneSetting
+from akkudoktoreos.server.dash import configuration, geocoding, pvplanes, wizard
 from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.dash.translation import CATALOGUES
 from akkudoktoreos.server.dash.wizard import (
@@ -159,8 +160,10 @@ class TestWizardSteps:
                 for values in choice.config_names.values():
                     names.update(values)
         missing = [
-            name for name in sorted(names)
-            if name in config_details and config_details[name]["description"] not in CATALOGUES["de"]
+            name
+            for name in sorted(names)
+            if name in config_details
+            and config_details[name]["description"] not in CATALOGUES["de"]
         ]
         assert not missing, f"Untranslated configuration descriptions: {missing}"
 
@@ -178,7 +181,8 @@ class TestWizardSteps:
         for model in (BatteriesCommonSettings, InverterCommonSettings, HomeApplianceCommonSettings):
             details = create_config_details(model, {})
             missing = [
-                name for name, value in details.items()
+                name
+                for name, value in details.items()
                 if value["description"] and value["description"] not in CATALOGUES["de"]
             ]
             assert not missing, f"Untranslated {model.__name__} descriptions: {missing}"
@@ -637,11 +641,24 @@ class TestWizardPage:
 
         monkeypatch.setattr(wizard, "search_locations", fail)
         monkeypatch.setattr(wizard.requests, "put", lambda *a, **k: pytest.fail("unexpected write"))
-        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location", "wizard_language": "de", "action": "search_location", "location_query": "Berlin"}))
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "wizard_language": "de",
+                    "action": "search_location",
+                    "location_query": "Berlin",
+                },
+            )
+        )
         assert "Die Ortssuche ist nicht erreichbar" in html
 
     def test_german_device_card_controls(self, eos):
-        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "devices", "wizard_language": "de"}))
+        html = to_xml(
+            Wizard("localhost", 8503, {"wizard_step": "devices", "wizard_language": "de"})
+        )
         assert "0 Einträge" in html
         assert "Eintrag hinzufügen" in html
 
@@ -687,7 +704,12 @@ class TestWizardPage:
         page = Wizard(
             "localhost",
             8503,
-            {"wizard_step": "location", "action": "update", "key": "general.latitude", "value": "1"},
+            {
+                "wizard_step": "location",
+                "action": "update",
+                "key": "general.latitude",
+                "value": "1",
+            },
         )
         assert "Check whether general.latitude was changed" in to_xml(page)
 
@@ -788,6 +810,666 @@ class TestWizardPage:
         assert "<pre" in html
         assert "sensor.eos_battery1" in html
         assert "add-on" in html
+
+
+def _plane_form_data(plane: dict[str, Any]) -> dict[str, str]:
+    """Encode a plane as the browser form sends it."""
+    data = {}
+    for key in pvplanes.FIELD_LABELS:
+        value = plane.get(key)
+        if isinstance(value, bool):
+            value = str(value).lower()
+        elif isinstance(value, list):
+            value = "; ".join(str(item) for item in value)
+        data[key] = "" if value is None else str(value)
+    return data
+
+
+class TestPVPlanesEditor:
+    """Rendering and recovering PV plane forms."""
+
+    def test_all_model_fields_are_editable_and_translated(self) -> None:
+        assert set(pvplanes.FIELD_LABELS) == set(PVForecastPlaneSetting.model_fields)
+        assert set(pvplanes.FIELD_LABELS.values()) <= set(CATALOGUES["de"])
+        html = to_xml(pvplanes.PVPlanesEditor([PVForecastPlaneSetting().model_dump(mode="json")]))
+        for field in pvplanes.FIELD_LABELS:
+            assert f'name="{field}"' in html
+        assert 'name="shown"' in html
+        assert "Add PV plane" in html
+
+    @pytest.mark.parametrize(("azimuth", "expected"), [(270.0, ["West"]), (200.0, []), (None, [])])
+    def test_stored_direction_is_selected(self, azimuth: float | None, expected: list[str]) -> None:
+        html = to_xml(pvplanes.PVPlanesEditor([{"surface_azimuth": azimuth}]))
+        options = BeautifulSoup(html, "html.parser").select(
+            "#pv-plane-0-surface_azimuth-direction option[selected]"
+        )
+        assert [option.text for option in options] == expected
+
+    def test_status_number_is_shown_for_each_plane(self) -> None:
+        html = to_xml(pvplanes.PVPlanesEditor([{"name": "Garage"}, {"name": None}]))
+        assert "1: Garage" in html
+        assert "Plane 2" in html
+
+    def test_german_labels_and_explanations(self) -> None:
+        language = wizard.LANGUAGE.set("de")
+        try:
+            html = to_xml(pvplanes.PVPlanesEditor([]))
+        finally:
+            wizard.LANGUAGE.reset(language)
+        assert "PV-Fläche hinzufügen" in html
+        assert "Himmelsrichtung wählen" in html
+        assert "Nordost" in html
+        assert "Horizonthöhen" in html
+        assert "Erweiterte Einstellungen" in html
+
+    def test_conflict_keeps_form_data(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        original = PVForecastPlaneSetting().model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), name="Unsaved")
+
+        def conflict(host: str, port: int, payload: dict[str, Any]) -> None:
+            pvplanes.config_update_latest[PV_PLANES] = {"error": "changed meanwhile"}
+
+        monkeypatch.setattr(pvplanes, "config_entry_change", conflict)
+        status, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        current = {**original, "name": "Changed elsewhere"}
+        html = to_xml(pvplanes.PVPlanesEditor([current], status, data))
+        assert "changed meanwhile" in html
+        assert 'value="Unsaved"' in html
+        form = BeautifulSoup(html, "html.parser").select_one(
+            "form:has(input[name=plane_index][value=new])"
+        )
+        assert form is not None
+        shown = form.select_one("input[name=shown]")
+        assert shown is not None
+        assert json.loads(str(shown["value"])) == original
+        assert "Recover unsaved plane as new" in html
+
+    def test_matching_edit_resolves_conflict_without_offering_a_duplicate(
+        self, monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+    ) -> None:
+        original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")
+        saved = {**original, "peakpower": 4.0}
+        config["pvforecast"].update(provider="PVForecastAkkudoktor", planes=[saved])
+        get = Mock(status_code=200, headers={"ETag": '"current"'}, json=lambda: [saved])
+        put = Mock()
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "get_config", lambda *args: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
+        data = _plane_form_data(saved)
+        data.update(
+            wizard_step="pv",
+            action="save_pv_plane",
+            plane_index="0",
+            shown=json.dumps(original),
+            browser_draft="true",
+        )
+        html = to_xml(Wizard("localhost", 8503, data))
+        put.assert_not_called()
+        assert "Recover unsaved plane as new" not in html
+        assert "PV plane saved." not in html
+        assert "The plane already has these values." in html
+        assert 'data-pv-draft-status="resolved"' in html
+
+    def test_uncertain_edit_does_not_offer_to_save_as_new(self) -> None:
+        original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")
+        saved = {**original, "peakpower": 4.0}
+        data = _plane_form_data(saved)
+        data.update(plane_index="0", shown=json.dumps(original), unconfirmed="true")
+        html = to_xml(pvplanes.PVPlanesEditor([saved], "EOS did not answer", data))
+        assert "Unconfirmed PV plane" in html
+        assert "Recover unsaved plane as new" not in html
+        assert "You can save your entries as a new plane" not in html
+        assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
+        index = BeautifulSoup(html, "html.parser").select_one(
+            "form:has([name=unconfirmed]) [name=plane_index]"
+        )
+        assert index is not None and index["value"] == "0"
+        check = BeautifulSoup(html, "html.parser").select_one("form button[type=button][hx-post]")
+        assert check is not None
+        assert json.loads(str(check["hx-vals"])) == {"action": "check_pv_planes"}
+
+    @pytest.mark.parametrize(
+        ("appeared", "unconfirmed"),
+        [(False, "[{plane}, 1]"), (True, "[{plane}, 1]"), (True, "[{plane}]"), (True, "[1, 0]")],
+    )
+    def test_new_plane_after_save_failure(self, appeared: bool, unconfirmed: str) -> None:
+        plane = PVForecastPlaneSetting(name="New plane").model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="new", shown="{}")
+        data["unconfirmed"] = unconfirmed.replace("{plane}", json.dumps(plane))
+        html = to_xml(pvplanes.PVPlanesEditor([plane] * (1 + appeared), "Save failed", data))
+        assert "PV plane saved." not in html
+        assert "Save failed" in html
+        assert "The save result is unknown." in html
+
+    def test_conflict_after_deletion_keeps_unsaved_plane(self) -> None:
+        original = PVForecastPlaneSetting(name="Original").model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), name="Unsaved")
+        html = to_xml(pvplanes.PVPlanesEditor([], "conflict", data))
+        assert "Recover unsaved plane as new" in html
+        assert 'value="Unsaved"' in html
+        assert 'name="plane_index" value="new"' in html
+
+
+class TestSavePlane:
+    """Validated and atomic PV plane writes."""
+
+    @pytest.mark.parametrize(
+        ("field", "value", "expected"),
+        [
+            ("userhorizon", "north", "Horizonthöhen"),
+            ("userhorizon", "10,20", "Semikolons"),
+            ("inverter_paco", "1.5", "Wechselrichter-Nennleistung"),
+            ("peakpower", "wrong", "Modulleistung"),
+            ("learning_guard_max_gap_seconds", "", "Gib einen Wert ein."),
+            ("peakpower", "nan", "endliche Zahl"),
+            ("surface_azimuth", "361", "Darf höchstens 360"),
+            ("correction_group", "x" * 129, "höchstens 128 Zeichen"),
+        ],
+    )
+    def test_invalid_number_names_the_field_in_german(
+        self, monkeypatch: pytest.MonkeyPatch, field: str, value: str, expected: str
+    ) -> None:
+        data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        data.update(plane_index="new", shown="{}", **{field: value})
+        monkeypatch.setattr(
+            pvplanes, "config_entry_change", lambda *args: pytest.fail("unexpected write")
+        )
+        language = wizard.LANGUAGE.set("de")
+        try:
+            status, saved = pvplanes.save_plane("localhost", 8503, data)
+        finally:
+            wizard.LANGUAGE.reset(language)
+        assert not saved
+        html = to_xml(status)
+        assert expected in html
+        assert "could not convert" not in html
+
+    def test_update_preserves_all_advanced_values(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        original = PVForecastPlaneSetting(
+            name="West",
+            peakpower=3.5,
+            measurement_key="pv-west-w",
+            learning_guard_key="battery-soc",
+            learning_guard_max=90,
+            userhorizon=[1.0, 2.0],
+            inverter_paco=3000,
+        ).model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), peakpower="4.25")
+        calls: list[dict[str, Any]] = []
+
+        def change(host: str, port: int, payload: dict[str, Any]) -> None:
+            calls.append(payload)
+            pvplanes.config_update_latest[PV_PLANES] = {"error": None}
+
+        monkeypatch.setattr(pvplanes, "config_entry_change", change)
+        _, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert saved
+        assert json.loads(calls[0]["entry"]) == original
+        result = json.loads(calls[0]["change"])
+        assert result == {**original, "peakpower": 4.25}
+        assert calls[0]["action"] == "change_entry"
+
+    def test_invalid_input_never_writes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        original = PVForecastPlaneSetting().model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(plane_index="0", shown=json.dumps(original), surface_azimuth="361")
+        monkeypatch.setattr(
+            pvplanes, "config_entry_change", lambda *args: pytest.fail("unexpected write")
+        )
+        status, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert "Could not save" in to_xml(status)
+
+
+class TestSubmittedPlane:
+    """Conversion of the values shown in a plane form."""
+
+    @pytest.mark.parametrize("horizon", ["10,5, 20,5", "10,5,20,5"])
+    def test_ambiguous_horizons_are_rejected(self, horizon: str) -> None:
+        with pytest.raises(ValueError, match="semicolons"):
+            pvplanes._submitted_plane({"userhorizon": horizon})
+
+    def test_horizon_accepts_both_decimal_styles(self) -> None:
+        data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        data["userhorizon"] = "10,5; 20.25;30"
+        assert pvplanes._submitted_plane(data)["userhorizon"] == [10.5, 20.25, 30]
+
+    def test_unchanged_empty_horizon_and_whitespace_survive(self) -> None:
+        original = PVForecastPlaneSetting(name="  roof  ", userhorizon=[]).model_dump(mode="json")
+        data = _plane_form_data(original)
+        data["shown"] = json.dumps(original)
+        assert pvplanes._submitted_plane(data) == original
+
+    def test_text_keeps_line_breaks_and_new_text_is_stripped(self) -> None:
+        original = PVForecastPlaneSetting(name="roof\nwest").model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(shown=json.dumps(original), name="roofwest", measurement_key=" pv-west-w ")
+        expected = {**original, "measurement_key": "pv-west-w"}
+        assert pvplanes._submitted_plane(data) == expected
+
+    def test_whole_numbers_as_browsers_accept_them(self) -> None:
+        data = _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        data.update(shown="{}", inverter_paco="8e3", modules_per_string="10.0")
+        plane = pvplanes._submitted_plane(data)
+        assert (plane["inverter_paco"], plane["modules_per_string"]) == (8000, 10)
+
+
+class TestWizardPVOutage:
+    """PV form recovery when EOS cannot be reached."""
+
+    @pytest.mark.parametrize("index", ["new", "0"])
+    def test_restoring_a_draft_keeps_its_original_index_and_uncertainty(
+        self, monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], index: str
+    ) -> None:
+        plane = PVForecastPlaneSetting(name="Existing").model_dump(mode="json")
+        config["pvforecast"].update(provider="PVForecastAkkudoktor", planes=[plane])
+        monkeypatch.setattr(wizard, "get_config", lambda *args: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
+        monkeypatch.setattr(
+            pvplanes, "config_entry_change", lambda *args: pytest.fail("unexpected write")
+        )
+        data: dict[str, Any] = dict(_plane_form_data({**plane, "name": "Draft"}))
+        data.update(
+            wizard_step="pv",
+            action="restore_pv_plane",
+            plane_index=index,
+            shown=json.dumps(plane),
+            unconfirmed=json.dumps([plane, 1]),
+        )
+        html = to_xml(Wizard("localhost", 8503, data))
+        form = BeautifulSoup(html, "html.parser").select_one('form[data-pv-draft-form="true"]')
+        assert form is not None
+        index_field = form.select_one('[name="plane_index"]')
+        unconfirmed_field = form.select_one('[name="unconfirmed"]')
+        name_field = form.select_one('[name="name"]')
+        assert index_field is not None and index_field["value"] == index
+        assert unconfirmed_field is not None
+        assert json.loads(str(unconfirmed_field["value"])) == [plane, 1]
+        assert name_field is not None and name_field["value"] == "Draft"
+        assert "Check the current planes" in form.get_text()
+        assert "Discard draft" in form.get_text()
+
+    @pytest.mark.parametrize(
+        ("index", "current", "text", "kept"),
+        [
+            ("new", [], "may have succeeded", True),
+            ("new", ["old", "draft"], "Plane 2 has the values you sent", True),
+            ("0", ["old"], "may have succeeded", True),
+            ("0", ["draft"], "already has these values", False),
+            ("0", ["other", "draft"], "Plane 2 has the values you sent", True),
+        ],
+    )
+    def test_checking_a_draft_without_a_server_reply(
+        self, index: str, current: list[str], text: str, kept: bool
+    ) -> None:
+        """The browser lost the answer, so only the entries tell which plane was sent."""
+
+        def plane(name: str) -> dict[str, Any]:
+            return PVForecastPlaneSetting(name=name).model_dump(mode="json")
+
+        data: dict[str, Any] = dict(_plane_form_data(plane("draft")))
+        data.update(plane_index=index, shown=json.dumps(plane("old")), unconfirmed="pending")
+        message, draft = pvplanes.check_planes([plane(name) for name in current], data)
+        assert text in to_xml(message)
+        assert (draft is not None) == kept
+        assert draft is None or draft["unconfirmed"] == ""
+
+    def test_check_uses_original_lost_save_after_editing_the_draft(self) -> None:
+        stored = PVForecastPlaneSetting(name="Sent").model_dump(mode="json")
+        edited = PVForecastPlaneSetting(name="Edited").model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(edited))
+        data.update(plane_index="new", unconfirmed=json.dumps({"form": _plane_form_data(stored)}))
+        message, draft = pvplanes.check_planes([stored], data)
+        assert "Plane 1 has the values of your earlier save" in to_xml(message)
+        assert draft is not None
+        assert draft["name"] == "Edited"
+        # The draft now changes the stored plane and does not add another one
+        assert (draft["plane_index"], json.loads(draft["shown"])) == ("0", stored)
+        assert draft["unconfirmed"] == ""
+
+    @pytest.mark.parametrize("index", ["new", "1"])
+    @pytest.mark.parametrize("stored", [False, True])
+    def test_check_counts_the_planes_equal_to_a_lost_save(self, index: str, stored: bool) -> None:
+        """Plane 1 had the sent values before the save, so only another one proves the save."""
+        sent, old, edited = (
+            PVForecastPlaneSetting(name=name).model_dump(mode="json")
+            for name in ("Sent", "Old", "Edited")
+        )
+        known = [sent, old]
+        planes = [sent, old, sent] if stored else known
+        original = {**_plane_form_data(sent), "known": json.dumps(known)}
+        data: dict[str, Any] = dict(_plane_form_data(edited))
+        data.update(
+            plane_index=index, shown=json.dumps(old), unconfirmed=json.dumps({"form": original})
+        )
+        message, draft = pvplanes.check_planes(planes, data)
+        assert ("the values of your earlier save" in to_xml(message)) == stored
+        assert draft is not None and draft["plane_index"] == ("2" if stored else index)
+
+    @pytest.mark.parametrize(
+        ("change", "empty"),
+        [
+            ({"action": "add_entry", "key": "pvforecast.planes", "entry": "{}"}, []),
+            (
+                {
+                    "action": "add_entry",
+                    "key": "devices.batteries",
+                    "entry_key": "a",
+                    "entry": "{}",
+                },
+                {},
+            ),
+        ],
+    )
+    def test_null_group_is_returned_as_the_right_empty_container(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, str], empty: Any
+    ) -> None:
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"null"
+        response.headers["ETag"] = '"before"'
+        monkeypatch.setattr(requests, "get", lambda *args, **kwargs: response)
+
+        def fail(*args: Any, **kwargs: Any) -> None:
+            raise requests.exceptions.ReadTimeout("timed out")
+
+        monkeypatch.setattr(requests, "put", fail)
+        assert configuration.config_entry_change("localhost", 8503, change) == empty
+
+    @pytest.mark.parametrize("error", ["EOS unavailable", None])
+    def test_only_a_failed_save_keeps_the_form_when_eos_cannot_be_read(
+        self, monkeypatch: pytest.MonkeyPatch, error: str | None
+    ) -> None:
+        original = PVForecastPlaneSetting(name="Unsaved unique roof").model_dump(mode="json")
+        data = _plane_form_data(original)
+        data.update(wizard_step="pv", action="save_pv_plane", plane_index="new", shown="{}")
+
+        def fail(host: str, port: int, change: dict[str, Any]) -> None:
+            pvplanes.config_update_latest[PV_PLANES] = {"error": error}
+
+        monkeypatch.setattr(pvplanes, "config_entry_change", fail)
+        monkeypatch.setattr(wizard, "get_config", lambda *args: None)
+        html = to_xml(wizard.Wizard("localhost", 8503, data))
+        assert "Can not read the configuration" in html
+        for text in ("Unsaved unique roof", "EOS unavailable", "check the current planes"):
+            assert (text in html) == (error is not None)
+        assert ("PV plane saved." in html) == (error is None)
+
+    @pytest.mark.parametrize(
+        ("index", "stored", "name", "expected"),
+        [
+            ("new", True, "Roof", ["Roof", "Roof"]),
+            ("new", True, "Garage", ["Roof", "Roof"]),
+            ("new", False, "Roof", ["Roof"]),
+            ("0", True, "Garage", ["Roof"]),
+            ("0", False, "Garage", ["Roof"]),
+        ],
+    )
+    def test_plane_is_stored_once_after_a_lost_answer(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        index: str,
+        stored: bool,
+        name: str,
+        expected: list[str],
+    ) -> None:
+        """An unanswered save cannot be repeated without checking the current planes."""
+        roof = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
+        # To add: an identical plane exists before. To edit: the first save changes the tilt.
+        shown = roof if index == "new" else {**roof, "surface_tilt": 10.0}
+        planes = [shown]
+        online = False
+
+        def answer() -> Mock:
+            return Mock(status_code=200, headers={"ETag": "1"}, json=lambda: list(planes))
+
+        def put(url: str, json: list[dict[str, Any]], **kwargs: Any) -> Mock:
+            if online or stored:
+                planes[:] = json
+            if not online:
+                raise wizard.requests.exceptions.ReadTimeout("no answer")
+            return answer()
+
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: answer())
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "get_config", lambda *args: None)
+        data: dict[str, Any] = dict(_plane_form_data(roof))
+        data.update(wizard_step="pv", action="save_pv_plane", plane_index=index)
+        data["shown"] = "{}" if index == "new" else json.dumps(shown)
+        draft = BeautifulSoup(to_xml(Wizard("localhost", 8503, dict(data))), "html.parser")
+        data |= {str(field["name"]): field["value"] for field in draft.select("input[type=hidden]")}
+        online = True
+        html = to_xml(Wizard("localhost", 8503, {**data, "name": name}))
+        assert "The save result is unknown." in html
+        assert [plane["name"] for plane in planes] == expected
+
+    @pytest.mark.parametrize(
+        ("index", "current", "title", "text", "saved"),
+        [
+            ("new", ["old"], "Add PV plane", "No additional matching plane", ["old", "draft"]),
+            ("new", ["old", "sent"], "2: sent", "Plane 2 has the values of your", ["old", "draft"]),
+            ("0", ["old"], "1: old", "Your entries are kept", ["draft"]),
+            ("0", ["sent"], "1: sent", "Your entries are kept", ["draft"]),
+            ("0", ["draft"], None, "already has these values", None),
+            ("0", ["other"], "Recover unsaved plane as new", "was changed", ["other", "draft"]),
+            ("0", [], "Recover unsaved plane as new", "was changed", ["draft"]),
+            # Another plane was deleted meanwhile: the changed plane has another number
+            ("1", ["sent"], "1: sent", "Plane 1 has the values of your", ["draft"]),
+        ],
+    )
+    def test_checking_the_planes_keeps_the_draft_of_an_uncertain_save(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        index: str,
+        current: list[str],
+        title: str | None,
+        text: str,
+        saved: list[str] | None,
+    ) -> None:
+        """The name was edited again after the save: the draft differs from the plane sent."""
+
+        def plane(name: str) -> dict[str, Any]:
+            return PVForecastPlaneSetting(name=name).model_dump(mode="json")
+
+        planes = [plane(name) for name in current]
+
+        def put(url: str, json: list[dict[str, Any]], **kwargs: Any) -> Mock:
+            planes[:] = json
+            return Mock(status_code=200, json=lambda: {"pvforecast": {"planes": planes}})
+
+        monkeypatch.setattr(
+            configuration.requests,
+            "get",
+            lambda *args, **kwargs: Mock(
+                status_code=200, headers={"ETag": "1"}, json=lambda: list(planes)
+            ),
+        )
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
+        online = False
+        monkeypatch.setattr(
+            wizard,
+            "get_config",
+            lambda *args: (
+                {"pvforecast": {"provider": "PVForecastAkkudoktor", "planes": list(planes)}}
+                if online
+                else None
+            ),
+        )
+        data: dict[str, Any] = dict(_plane_form_data(plane("draft")))
+        data.update(wizard_step="pv", action="check_pv_planes", plane_index=index)
+        data["shown"] = "{}" if index == "new" else json.dumps(plane("old"))
+        data["unconfirmed"] = json.dumps([plane("sent"), 0])
+
+        # Without the planes, the save stays uncertain
+        page = BeautifulSoup(to_xml(Wizard("localhost", 8503, dict(data))), "html.parser")
+        assert page.select_one("input[name=unconfirmed]") is not None
+        online = True
+        page = BeautifulSoup(to_xml(Wizard("localhost", 8503, dict(data))), "html.parser")
+        assert text in page.get_text()
+        form = page.select_one("details[open] > form")
+        assert page.select_one("input[name=unconfirmed]") is None
+        assert "check_pv_planes" not in str(page)
+        if saved is None:
+            assert form is None
+            return
+        assert form is not None and form.parent is not None
+        summary = form.parent.select_one("summary")
+        assert summary is not None and title is not None and title in summary.get_text()
+        name = form.select_one("input[name=name]")
+        assert name is not None and name["value"] == "draft"
+        data |= {str(field["name"]): field["value"] for field in form.select("input[type=hidden]")}
+        html = to_xml(Wizard("localhost", 8503, {**data, "unconfirmed": ""}))
+        assert "PV plane saved." in html
+        assert [entry["name"] for entry in planes] == saved
+
+    @pytest.mark.parametrize(
+        ("stored", "text"),
+        [(1, "No additional matching plane"), (2, "Plane 2 has the values you sent")],
+    )
+    def test_an_equal_plane_from_before_is_not_the_one_sent(self, stored: int, text: str) -> None:
+        plane = PVForecastPlaneSetting().model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="new", shown="{}", unconfirmed=json.dumps([plane, 1]))
+        message, draft = pvplanes.check_planes([plane] * stored, data)
+        assert text in to_xml(message)
+        if stored == 1:
+            assert "may still have succeeded" in to_xml(message)
+        assert draft is not None
+
+        # The browser keeps the draft. A check after a reload gives the same answer.
+        html = to_xml(pvplanes.PVPlanesEditor([plane] * stored, message, draft))
+        field = BeautifulSoup(html, "html.parser").select_one("input[name=submission]")
+        assert field is not None
+        again, second = pvplanes.check_planes(
+            [plane] * stored, {**draft, "unconfirmed": str(field["value"])}
+        )
+        assert to_xml(again) == to_xml(message)
+        assert second == draft
+
+    def test_checking_the_planes_keeps_an_invalid_draft(self) -> None:
+        plane = PVForecastPlaneSetting().model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="0", shown=json.dumps(plane), surface_tilt="100")
+        data["unconfirmed"] = json.dumps([{**plane, "name": "sent"}, 0])
+        message, draft = pvplanes.check_planes([plane], data)
+        assert "Your entries are kept" in to_xml(message)
+        assert draft is not None and draft["surface_tilt"] == "100"
+
+    def test_identical_concurrent_plane_is_not_replaced_or_duplicated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A matching plane does not prove that the earlier unanswered write succeeded."""
+        plane = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="new", shown="{}", unconfirmed=json.dumps([plane, 0]))
+        writes: list[dict[str, Any]] = []
+        monkeypatch.setattr(pvplanes, "config_entry_change", lambda *args: writes.append(args[2]))
+        message, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert not writes
+        assert "The save result is unknown." in to_xml(message)
+        html = to_xml(pvplanes.PVPlanesEditor([plane], message, data))
+        assert "PV plane saved." not in html
+        assert BeautifulSoup(html, "html.parser").find("button", disabled=True) is not None
+
+    @pytest.mark.parametrize(
+        "reply", ["invalid_json", "empty_object", "null", "partial", "wrong_type", "server_error"]
+    )
+    def test_unreliable_response_is_treated_as_an_uncertain_save(
+        self, monkeypatch: pytest.MonkeyPatch, reply: str
+    ) -> None:
+        plane = PVForecastPlaneSetting(name="Roof").model_dump(mode="json")
+        before = [plane]  # An equal plane exists already
+        get = Mock(status_code=200, headers={"ETag": '"before"'}, json=lambda: before)
+        put = Mock(status_code=200)
+        if reply == "server_error":
+            put.status_code = 500
+            put.raise_for_status.side_effect = requests.exceptions.HTTPError("server error")
+        elif reply == "invalid_json":
+            put.json.side_effect = ValueError("invalid JSON")
+        elif reply == "partial":
+            put.json.return_value = {"pvforecast": {}}
+        elif reply == "wrong_type":
+            put.json.return_value = {"pvforecast": {"planes": {}}}
+        else:
+            put.json.return_value = {} if reply == "empty_object" else None
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
+        monkeypatch.setattr(configuration.requests, "put", lambda *args, **kwargs: put)
+        data: dict[str, Any] = dict(_plane_form_data(plane))
+        data.update(plane_index="new", shown="{}")
+        message, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert json.loads(data["unconfirmed"]) == [plane, 1]
+        assert "may have succeeded" in to_xml(message)
+
+    def test_a_server_error_before_the_write_is_not_an_uncertain_save(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        response = requests.Response()
+        response.status_code = 503
+        response._content = b'{"detail": "EOS is starting"}'
+        put = Mock()
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: response)
+        monkeypatch.setattr(configuration.requests, "put", put)
+        data: dict[str, Any] = dict(
+            _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        )
+        data.update(plane_index="new", shown="{}")
+        message, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        assert "unconfirmed" not in data
+        assert "EOS is starting" in to_xml(message)
+        put.assert_not_called()
+
+    def test_wrong_group_type_is_rejected_before_writing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        get = Mock(status_code=200, headers={"ETag": '"before"'}, json=lambda: {})
+        put = Mock()
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
+        monkeypatch.setattr(configuration.requests, "put", put)
+        data: dict[str, Any] = dict(
+            _plane_form_data(PVForecastPlaneSetting().model_dump(mode="json"))
+        )
+        data.update(plane_index="new", shown="{}")
+        _, saved = pvplanes.save_plane("localhost", 8503, data)
+        assert not saved
+        put.assert_not_called()
+
+
+class TestDeletePlane:
+    """Result of a deletion in the PV plane editor."""
+
+    @pytest.mark.parametrize(
+        ("error", "expected"), [(None, "PV plane deleted."), ("changed meanwhile",) * 2]
+    )
+    def test_result_is_shown(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        config: dict[str, Any],
+        error: str | None,
+        expected: str,
+    ) -> None:
+        config["pvforecast"].update(provider="PVForecastAkkudoktor", planes=[])
+        monkeypatch.setattr(wizard, "get_config", lambda *args: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
+        monkeypatch.setattr(wizard, "config_entry_change", lambda *args: None)
+        monkeypatch.setitem(wizard.config_update_latest, PV_PLANES, {"error": error})
+        data = {"wizard_step": "pv", "action": "delete_entry", "key": PV_PLANES}
+        html = to_xml(Wizard("localhost", 8503, data))
+        expert = BeautifulSoup(html, "html.parser").find("summary", string="Expert configuration")
+        assert expert is not None
+        assert expert.parent is not None and expert.parent.has_attr("open")
+        editor = html.split("Expert configuration")[0]
+        assert expected in editor
+        assert ("PV plane deleted." in editor) == (error is None)
 
 
 class TestPeakpowerHelper:

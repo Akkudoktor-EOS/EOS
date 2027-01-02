@@ -19,6 +19,7 @@ from pydantic.fields import ComputedFieldInfo, FieldInfo
 from pydantic_core import PydanticUndefined
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.config.readiness import hint_pv
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.server.dash.components import (
     HTMX_INCLUDE,
@@ -653,7 +654,9 @@ def changed_group(
     return listed[:index] + listed[index + 1 :]
 
 
-def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
+def config_entry_change(
+    eos_host: str, eos_port: Union[str, int], data: dict
+) -> list[Any] | dict[str, Any] | None:
     """Add, delete or change one entry of a group of configuration values on the EOS server.
 
     The group is read as it is now and changed by this one entry, so entries that were added or
@@ -669,6 +672,11 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         data (dict): Request data: the config name in ``key``, the change in ``action``
             (``add_entry``, ``delete_entry`` or ``change_entry``), and ``entry_key``, ``entry``
             and ``change`` as needed by ``changed_group``. ``entry`` and ``change`` are JSON text.
+
+    Returns:
+        list[Any] | dict[str, Any] | None: The group before the change if the write's outcome is
+            uncertain (no answer, an invalid answer or a server error). A null group is represented
+            as an empty list or mapping. Otherwise None.
     """
     key = data["key"]
     server = f"http://{eos_host}:{eos_port}"
@@ -678,6 +686,8 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
     secret = False
     response = None
     hint = UI_HINTS.get(key)
+    before_write = None
+    uncertain_group = None
     try:
         entry_text = data.get("entry")
         entry = json.loads(entry_text) if entry_text else None
@@ -687,8 +697,12 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         response.raise_for_status()
         if not (tag := response.headers.get("ETag")):
             raise ValueError("EOS can not change it safely, update EOS.")
+        current_group = response.json()
+        group_type = list if hint is not None and hint.form == "items" else dict
+        if current_group is not None and not isinstance(current_group, group_type):
+            raise ValueError("The configuration group has an unexpected type.")
         group = changed_group(
-            response.json(),
+            current_group,
             hint is not None and hint.form == "items",
             data["action"],
             data.get("entry_key"),
@@ -697,6 +711,11 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         )
         group_text = json.dumps(group)
         secret = _without_secrets(key, group, group_text) != group_text
+        before_write = (
+            current_group
+            if current_group is not None
+            else ([] if hint is not None and hint.form == "items" else {})
+        )
         response = requests.put(
             f"{server}/v1/config/{path}", json=group, headers={"If-Match": tag}, timeout=10
         )
@@ -704,14 +723,34 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
             error = f"{key} was changed meanwhile, nothing was changed. Check it and try again."
         else:
             response.raise_for_status()
-            config = response.json()
+            try:
+                config = response.json()
+                if not isinstance(config, dict) or not isinstance(
+                    get_nested_value(config, key.split(".")), type(group)
+                ):
+                    raise ValueError("Invalid configuration response")
+            except ValueError:
+                uncertain_group = before_write
+                raise ValueError(
+                    "EOS returned an invalid answer; the change may have succeeded. "
+                    "Check the configuration."
+                ) from None
     except (EntryChanged, ValueError) as exc:
         error = f"Can not change {key}: {exc}"
     except requests.exceptions.HTTPError as err:
-        error = _update_error(key, server, err, response, None, secret)
+        if before_write is not None and response is not None and response.status_code >= 500:
+            uncertain_group = before_write
+            error = (
+                f"EOS returned a server error for {key}; the change may have succeeded. "
+                "Check the configuration."
+            )
+        else:
+            error = _update_error(key, server, err, response, None, secret)
     except requests.exceptions.RequestException as exc:
         error = _no_answer_error(key, exc)
+        uncertain_group = before_write
     _remember_update(key, error, config, "")
+    return uncertain_group
 
 
 def _no_answer_error(key: str, exc: Exception) -> str:
@@ -776,13 +815,16 @@ def _remember_update(key: str, error: Optional[str], config: Any, shown_value: s
     }
 
 
-def config_card(config: dict[str, Any], config_details: dict[str, dict]) -> Optional[Card]:
+def config_card(
+    config: dict[str, Any], config_details: dict[str, dict], notice: Optional[str] = None
+) -> Optional[Card]:
     """Create the card to show and update a configuration value.
 
     Args:
         config (dict[str, Any]): Configuration details of the value, as created by
             ``create_config_details``.
         config_details (dict[str, dict]): Configuration details of all values.
+        notice (Optional[str], optional): Optional non-blocking notice shown on the card.
 
     Returns:
         Optional[Card]: The card, or None if the configuration value is deprecated.
@@ -836,6 +878,7 @@ def config_card(config: dict[str, Any], config_details: dict[str, dict]) -> Opti
         update_value,
         update_open,
         update_form_factory,
+        notice=notice,
     )
 
 
@@ -893,6 +936,8 @@ def Configuration(
         )
 
     # Process configuration data
+    pv_hints = hint_pv(config)
+    card_notices = {"pvforecast.provider": pv_hints[0]} if pv_hints else {}
     config_details = create_config_details(ConfigEOS, config)
 
     # Configuration search
@@ -1025,7 +1070,7 @@ def Configuration(
         if not config_matches_search(config, search_text):
             continue
 
-        card = config_card(config, config_details)
+        card = config_card(config, config_details, notice=card_notices.get(config["name"]))
         if card is None:
             continue
 
