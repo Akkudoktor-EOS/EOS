@@ -1421,7 +1421,7 @@ MARK_OPEN_TAB_JS = """
 # - The page content is locked while its change, a tab or a page of the history is on the way, as the
 #   answer replaces it. Otherwise htmx would drop a second change, and the user would lose what they
 #   type. The menu stays free.
-# - The Config page loads its cards again if EOS may not have had a change when it built them.
+# - The Config page loads again if EOS may not have had a change when it was built.
 ORDER_ANSWERS_JS = """
 (function () {
     const CONTENT = ["page-content", "config-sections"];
@@ -1434,6 +1434,8 @@ ORDER_ANSWERS_JS = """
     let changed = 0;       // place of the last answer to a change
     let restoring = null;  // request of htmx for a page of the history
     let shownBefore = 0;   // `shown` before that request
+    let reloadLater = false;  // whether reloadConfig() waits for that request
+    let reloader = null;   // element that sends the request of reloadConfig()
 
     function orderOf(event) {
         if (!event) return ++count;
@@ -1441,18 +1443,16 @@ ORDER_ANSWERS_JS = """
         return orders.get(event);
     }
     function describe(elt, verb, event) {
-        // Requests of refreshCards() keep the place of the page that they refresh
-        const isRefresh = elt.id === "config-sections";
+        // It keeps the place of the page that it loads again
+        const isReload = elt === reloader;
         return {
-            order: isRefresh ? shown : orderOf(event),
+            order: isReload ? shown : orderOf(event),
             sentAt: ++count,
             page: page,
             path: location.pathname,
             isChange: verb !== "get",
             isTab: !!elt.closest("#dashboard-menu"),
-            isRefresh: isRefresh,
-            // finishSearch() has no event of the user
-            isRepeat: elt.id === "config-search" && !event,
+            isReload: isReload,
             setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
         };
     }
@@ -1461,9 +1461,8 @@ ORDER_ANSWERS_JS = """
         return request.order < shown || (!request.isTab && request.path !== location.pathname);
     }
 
-    function cardsOfAddress() {
-        const isConfigPage = location.pathname.endsWith("/eosdash/configuration");
-        return isConfigPage ? document.getElementById("config-sections") : null;
+    function onConfigPage() {
+        return location.pathname.endsWith("/eosdash/configuration");
     }
     function showLock() {
         const content = document.getElementById("page-content");
@@ -1485,17 +1484,20 @@ ORDER_ANSWERS_JS = """
     function keepFocus(xhr, field) {
         if (!field || !field.closest("#page-content")) return;
         const nameOf = (item) => JSON.stringify([
-            item.id, item.name, item.parentElement.closest("[id]").id,
+            item.id, item.name, item.type === "button" || item.type === "submit" ? item.textContent : "",
+            item.parentElement.closest("[id]").id,
             item.form && item.form.elements.key && item.form.elements.key.value,
         ]);
-        const name = field.id || field.name ? nameOf(field) : null;
+        const name = nameOf(field);
+        const vals = field.getAttribute("hx-vals");
         const { tagName, selectionStart, selectionEnd } = field;
         const before = page;
         xhr.addEventListener("loadend", () => {
             if (page !== before || document.activeElement !== document.body) return;
-            const same = field.isConnected ? [field]
+            let same = field.isConnected ? [field]
                 : [...document.querySelectorAll("#page-content " + tagName)]
                     .filter((item) => nameOf(item) === name);
+            if (same.length > 1) same = same.filter((item) => item.getAttribute("hx-vals") === vals);
             if (same.length !== 1) return;
             same[0].focus({ preventScroll: true });
             // Only text fields have a selection
@@ -1518,21 +1520,26 @@ ORDER_ANSWERS_JS = """
         restoring = null;
         if (xhr) xhr.abort();
     }
-    function loadCards(source, path) {
-        htmx.ajax("GET", path, {
-            source: source, target: "#config-sections", select: "#config-sections",
-            swap: "outerHTML" });
+    function reloadConfig() {
+        reloadLater = restoring !== null;
+        if (reloadLater || !onConfigPage()) return;
+        reloader = document.getElementById("page-content").firstElementChild;
+        if (reloader) htmx.ajax("GET", location.href, { source: reloader, target: "#page-content" });
     }
-    function refreshCards() {
-        const cards = cardsOfAddress();
-        if (cards && !restoring) loadCards(cards, location.href);
-    }
-    // A change can answer before a search that the user typed before it. Its answer has the text.
-    function finishSearch() {
+    // A change can answer before a search that the user typed before it. Its answer shows the cards
+    // of that search, and the swap drops the search. So the address has to name it.
+    function nameSearch() {
         const box = document.getElementById("config-search");
-        const search = new URLSearchParams(location.search).get("search") || "";
-        if (box && cardsOfAddress() && !restoring && box.value !== search) {
-            loadCards(box, box.getAttribute("hx-get"));
+        const address = new URL(location.href);
+        if (!box || restoring || !onConfigPage()) return;
+        if (box.value === (address.searchParams.get("search") || "")) return;
+        address.searchParams.set("search", box.value);
+        const path = address.pathname + address.search;
+        history.replaceState({ htmx: true }, "", path);
+        try {
+            sessionStorage.setItem("htmx-current-path-for-history", path);
+        } catch (error) {
+            // The browser refuses the storage. Then htmx saves no page.
         }
     }
 
@@ -1544,18 +1551,18 @@ ORDER_ANSWERS_JS = """
         sent.delete(detail.xhr);
         if (isOld(request)) {
             detail.shouldSwap = false;
-            // A newer page took the place of the old cards. htmx saved them for Back.
-            if (request.isRefresh) forgetSavedPages();
-            if (request.isChange) setTimeout(refreshCards);
+            // A newer page took the place of the old one. htmx saved that for Back.
+            if (request.isReload) forgetSavedPages();
+            if (request.isChange) setTimeout(reloadConfig);
             return;
         }
         // The history can have replaced the content area since the click
         if (!detail.target.isConnected) {
             detail.target = document.getElementById(detail.target.id) || detail.target;
         }
-        if (request.sentAt < changed) setTimeout(refreshCards);
-        if (request.isChange) setTimeout(finishSearch);
-        if (request.isChange || request.isRefresh) return;
+        if (request.sentAt < changed) setTimeout(reloadConfig);
+        if (request.isChange) setTimeout(nameSearch);
+        if (request.isChange || request.isReload) return;
         shown = request.order;
         if (request.setsAddress) stopRestoring();
         if (detail.target.id === "page-content") showOtherPage();
@@ -1578,12 +1585,11 @@ ORDER_ANSWERS_JS = """
         sent.set(xhr, request);
         // On the target, as the event does not reach the document if the target is gone
         target.addEventListener("htmx:beforeSwap", beforeSwap);
-        const isItsPage = () => request.page === page;
-        if (request.isTab) lock(xhr, isItsPage);
-        if (!request.isChange && !request.isRefresh && !request.isRepeat) return;
+        if (request.isTab) lock(xhr, () => request.order > shown);
+        if (!request.isChange && !request.isReload) return;
         const focused = document.activeElement;
-        // The Config page waits for every change, as refreshCards() follows it
-        lock(xhr, () => isItsPage() || (request.isChange && cardsOfAddress() !== null));
+        // The Config page waits for every change, as reloadConfig() follows it
+        lock(xhr, () => request.page === page || (request.isChange && onConfigPage()));
         keepFocus(xhr, focused);
         if (!request.isChange) return;
         xhr.addEventListener("loadend", () => {
@@ -1602,13 +1608,14 @@ ORDER_ANSWERS_JS = """
         shown = place;
         lock(xhr, () => true);
         xhr.addEventListener("load", () => {
-            if (xhr.status < 400 && place < changed) setTimeout(refreshCards);
+            if (xhr.status < 400 && place < changed) setTimeout(reloadConfig);
         });
         xhr.addEventListener("loadend", () => {
             // It failed, as htmx:historyRestore did not come
             if (restoring !== xhr) return;
             restoring = null;
             if (shown === place) shown = shownBefore;
+            if (reloadLater) setTimeout(reloadConfig);
         });
     });
     document.addEventListener("htmx:historyRestore", (event) => {

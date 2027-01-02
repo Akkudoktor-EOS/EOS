@@ -1219,6 +1219,20 @@ class TestEOSdashInBrowser:
         dash.swap(lambda: route.fulfill(response=response))
         assert_shown("13.33")
 
+        # A change answers before a search that was typed before it, and a tab clicked then opens
+        page.click(SEARCH_BOX)
+        searches: list[Route] = []
+        page.route("**/eosdash/configuration?search=*", searches.append)
+        with page.expect_request("**/eosdash/configuration?search=*"):
+            page.keyboard.type("general")
+        change("13.34")
+        dash.swap(lambda: puts.pop().continue_())
+        assert_shown("13.34")
+        page.wait_for_function("() => location.search.includes('search=general')")
+        assert page.locator(SEARCH_BOX).input_value() == "general"
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/about']"))
+        assert urlsplit(dash.address()).path == "/eosdash/about"
+
         # A change on the setup page does not bring back the step before
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.swap(lambda: page.click("#wizard-step-location"))
