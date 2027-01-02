@@ -25,6 +25,7 @@ from fasthtml.common import Button as FhButton
 from fasthtml.common import Form, Input, Li, Ol, Script, Style
 from loguru import logger
 from monsterui.franken import (
+    A,
     Card,
     CheckboxX,
     Details,
@@ -36,6 +37,7 @@ from monsterui.franken import (
     Summary,
     UkIcon,
 )
+from pydantic import TypeAdapter
 
 import akkudoktoreos.server.dash.eosstatus as eosstatus
 from akkudoktoreos.config.config import SettingsEOS
@@ -46,14 +48,17 @@ from akkudoktoreos.core.emplan import (
     FRBCInstruction,
     OMBCInstruction,
 )
+from akkudoktoreos.core.emsdiagnostics import ReportSummary
+from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
+from akkudoktoreos.optimization.forecast import ForecastCoverage
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.server.dash.bokeh import (
     Bokeh,
     bokey_apply_theme_to_plot,
     create_figure,
 )
-from akkudoktoreos.server.dash.components import ConfigSection, Error
+from akkudoktoreos.server.dash.components import ConfigSection, Error, StatusMessage
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.dashsettings import (
     EOSDASH_ALIAS_MAX_LEN,
@@ -62,7 +67,12 @@ from akkudoktoreos.server.dash.dashsettings import (
     EOSdashPlanSettings,
 )
 from akkudoktoreos.server.dash.translation import translate as tr
-from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    compare_datetimes,
+    to_aware_iso_datetime,
+    to_datetime,
+)
 
 # bar width for 1 hour bars (time given in millseconds)
 BAR_WIDTH_1HOUR = 1000 * 60 * 60
@@ -276,6 +286,11 @@ PLAN_OPTIONS = (
 )
 # The gear menu of the plan table is only shown while the table is open
 PLAN_TABLE_STYLE = f"#{PLAN_TABLE_ID}:not([open]) + .plan-table-options {{ display: none; }}"
+
+# Without a plan, the page points to the EOS log after this time since the first run was due [s].
+FIRST_PLAN_EXPECTED_S = 600
+# The reason for a missing plan is optional. So do not wait for it as long as for the plan [s].
+PLAN_HINT_TIMEOUT_S = 5
 
 # Close open popover menus (details marked with data-popover) on a click outside of them.
 # Registered once per browser page, the plan page content is rendered again and again.
@@ -2078,9 +2093,172 @@ def PlanSchedule(plan: EnergyManagementPlan, config: SettingsEOS) -> Div:
     )
 
 
-def _missing_plan() -> Div:
-    return Div(
-        P(tr("No plan available.")),
+def _plan_hint(tone: str, title: str, *content: Any) -> Div:
+    icon = "triangle-alert" if tone == "error" else "info"
+    return StatusMessage(
+        tone, icon, Div(P(title, cls="font-semibold"), *content, cls="min-w-0 space-y-1")
+    )
+
+
+def _mode_hint(title: str) -> Div:
+    """Hint for an energy management mode that calculates no plan, with a link to the setting."""
+    return _plan_hint(
+        "info",
+        title,
+        P(tr("EOS calculates plans when ems.mode is set to OPTIMIZATION.")),
+        A(
+            tr("Open the setting on the Config page"),
+            href=f"{request_url_for('configuration')}?search=ems.mode",
+            cls="uk-link",
+        ),
+    )
+
+
+def _missing_forecasts(server: str, report: ReportSummary) -> list[str]:
+    """Names of the forecasts that did not cover the control horizon of a failed run.
+
+    Args:
+        server: Base URL of the EOS server.
+        report: The report of the failed run.
+
+    Returns:
+        The translated names, or an empty list if the report does not tell or cannot be read.
+    """
+    try:
+        response = requests.get(
+            f"{server}/v1/energy-management/reports/{report.report_id}",
+            timeout=PLAN_HINT_TIMEOUT_S,
+        )
+        response.raise_for_status()
+        # Only this part counts. A saved report leaves out empty fields that its model requires.
+        coverage = TypeAdapter(Optional[ForecastCoverage]).validate_python(
+            response.json().get("forecast_coverage")
+        )
+    except Exception as err:
+        logger.warning(f"Can not read the diagnostic report {report.report_id}: {err}")
+        return []
+    if coverage is None:
+        return []
+    control = coverage.control
+    return [
+        name
+        for name, valid_slots in (
+            (tr("PV power"), control.pv),
+            (tr("Household consumption"), control.load),
+            (tr("Grid purchase price"), control.import_price),
+            (tr("Feed-in tariff"), control.feed_in_tariff),
+        )
+        if valid_slots < control.requested_slots
+    ]
+
+
+def _unfinished_plan(server: str, config: SettingsEOS, startup_delay: float) -> Optional[Div]:
+    """Hint why EOS has not finished a plan since it started, although it should calculate one.
+
+    Args:
+        server: Base URL of the EOS server.
+        config: The configuration of the EOS server.
+        startup_delay: Seconds EOS waits after its start before the first run.
+
+    Returns:
+        The hint, or None if a run has finished in the meantime.
+
+    Raises:
+        Exception: If EOS does not answer, or not as expected.
+    """
+    response = requests.get(f"{server}/v1/health", timeout=PLAN_HINT_TIMEOUT_S)
+    response.raise_for_status()
+    health = response.json()
+    if health["energy-management"]["last_run_datetime"] is not None:
+        return None
+    started_at = to_aware_iso_datetime(health["started_at"], in_timezone="UTC")
+
+    response = requests.get(f"{server}/v1/energy-management/reports", timeout=PLAN_HINT_TIMEOUT_S)
+    response.raise_for_status()
+    reports = TypeAdapter(list[ReportSummary]).validate_json(response.content)
+
+    def local_time(instant: DateTime) -> str:
+        zone = config_timezone(config)
+        return to_datetime(instant, in_timezone=zone, as_string="DD.MM.YYYY HH:mm")
+
+    uptime_s = compare_datetimes(to_datetime(), started_at).time_diff
+    overdue = uptime_s > startup_delay + FIRST_PLAN_EXPECTED_S
+
+    # Reports outlive a restart. An older one says nothing about the runs since the start.
+    if reports and compare_datetimes(reports[0].timestamp, started_at).gt:
+        report = reports[0]
+        forecasts = _missing_forecasts(server, report)
+        return _plan_hint(
+            "error",
+            tr("No plan yet: an energy management run failed"),
+            P(
+                tr(
+                    "The latest recorded failure was at {time}. EOS has not finished a plan since it "
+                    "started.",
+                    time=local_time(report.timestamp),
+                )
+            ),
+            P(
+                tr(
+                    "Missing or incomplete forecasts in this run: {forecasts}.",
+                    forecasts=", ".join(forecasts),
+                )
+            )
+            if forecasts
+            else None,
+            # EOS writes no report for some failures, and none for a forecast gap that repeats.
+            P(tr("If you have already fixed this, look in the EOS log for later failures."))
+            if overdue
+            else None,
+            A(
+                tr("View the diagnostic report"),
+                href=request_url_for(f"admin/reports/{report.report_id}"),
+                target="_blank",
+                cls="uk-link",
+            ),
+        )
+
+    if overdue:
+        # EOSdash does not know since when the mode is set.
+        text = tr(
+            "EOS has not finished a plan since it started at {time}. Unless automatic planning was "
+            "switched on only recently, look for the reason in the EOS log.",
+            time=local_time(started_at),
+        )
+    else:
+        text = tr(
+            "EOS has not finished a plan since it started. This is normal shortly after a start: "
+            "the first plan can take a few minutes. Reload this page to check again."
+        )
+    return _plan_hint("info", tr("No plan yet"), P(text))
+
+
+def _missing_plan(server: str, config: SettingsEOS) -> Div:
+    """Explain why EOS has no plan, as far as EOSdash can find out.
+
+    Args:
+        server: Base URL of the EOS server.
+        config: The configuration of the EOS server.
+
+    Returns:
+        A hint with the reason and the next step, or a general hint if the reason is unknown.
+    """
+    if config.ems is not None:
+        if config.ems.mode == EnergyManagementMode.DISABLED:
+            return _mode_hint(tr("Automatic planning is off"))
+        if config.ems.mode == EnergyManagementMode.PREDICTION:
+            return _mode_hint(tr("EOS only updates the predictions"))
+        try:
+            hint = _unfinished_plan(server, config, config.ems.startup_delay)
+        except Exception as err:
+            # The reason is optional: whatever EOS answers, the page shows the general hint.
+            logger.warning(f"Can not find out why there is no plan: {err}")
+            hint = None
+        if hint is not None:
+            return hint
+    return _plan_hint(
+        "info",
+        tr("No plan available."),
         P(
             tr(
                 "Check that automatic optimization is configured and an energy management run has succeeded."
@@ -2160,7 +2338,7 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             solution_json = result.json()
         except requests.exceptions.HTTPError as e:
             if result.status_code == 404:
-                return _missing_plan()
+                return _missing_plan(server, eosstatus.eos_config)
             detail = result.json()["detail"]
             warning_msg = tr(
                 "Can not retrieve optimization solution from {server}: {error},\n{detail}",
@@ -2187,7 +2365,7 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             plan_json = result.json()
         except requests.exceptions.HTTPError as e:
             if result.status_code == 404:
-                return _missing_plan()
+                return _missing_plan(server, eosstatus.eos_config)
             detail = result.json()["detail"]
             warning_msg = tr(
                 "Can not retrieve plan from {server}: {error},\n{detail}",

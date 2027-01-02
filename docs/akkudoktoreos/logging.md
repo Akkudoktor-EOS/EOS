@@ -17,7 +17,9 @@ to troubleshoot problems.
 In EOSdash, open **Admin → EMS diagnostic reports** to find a failed scheduled run.
 Reports appear newest first with the time at the configured location (UTC if unset).
 Select **View** to review the JSON or **Download** to save it. Review the entire
-report before sharing it.
+report before sharing it. If `ems.mode` is `OPTIMIZATION` and EOS has not finished a plan
+since its start, the **Plan** page links to the latest report created since then. It names the
+missing forecasts if the report contains them.
 
 You can also use `GET /v1/energy-management/reports` to list each retained report's
 `report_id` and UTC `timestamp`. Anyone with access to the API or the dashboard can
