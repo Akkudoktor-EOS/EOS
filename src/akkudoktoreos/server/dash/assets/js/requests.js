@@ -51,7 +51,8 @@
     // Other actions, such as the search for a place, can take long and lose nothing
     function saves({ verb, parameters }) {
         return verb !== "get" && !["cache", "database"].includes(parameters.category)
-            && !["search_location", "preview_homeassistant_location"].includes(parameters.action);
+            && !["search_location", "preview_homeassistant_location", "check_pv_planes"]
+                .includes(parameters.action);
     }
     function isOld(request) {
         if (request.isChange) return request.page !== page;
