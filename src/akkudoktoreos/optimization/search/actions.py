@@ -522,6 +522,18 @@ def resting_plan(problem: PlanningProblem, plan: Plan, settings: SearchSettings)
     return resting
 
 
+def _held_stretches(problem: PlanningProblem, plan: Plan, battery: int) -> list[tuple[int, int]]:
+    """Return the stretches (first, last + 1) in which a battery is held, without a full charge."""
+    held = (
+        (plan.battery_discharge_limit[battery] == 0.0)
+        & (plan.battery_grid_charge[battery] == 0.0)
+        & (plan.battery_export[battery] == 0.0)
+    )
+    held[: held_slots(problem, battery)] = False
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], held, [False])).astype(int)))
+    return [(int(first), int(last)) for first, last in edges.reshape(-1, 2)]
+
+
 def release_free_holds(
     problem: PlanningProblem,
     objective: Objective,
@@ -534,39 +546,39 @@ def release_free_holds(
     A battery that is held does not cover unplanned consumption and does not store unplanned PV.
     Each stretch of held slots is released as a whole if the objective does not rise, otherwise it
     only charges from its PV, otherwise its halves are tried. A release can make others free, so
-    this goes on until nothing changes. The mandatory hold of a full charge stays.
+    this goes on until nothing changes. What is held then may cover the house with its PV charge
+    ceilings as they are, if the battery has such ceilings: a ceiling that feeds PV in stays. The
+    mandatory hold of a full charge stays.
 
     After ``deadline`` (``time.perf_counter()``) the plan is returned as far as it is released.
     """
     best = plan
     highest = objective.evaluate(plan, simulate(problem, plan)).total_eur + ROUNDING_EUR
-    released = True
-    while released:
+    lift = True  # with the PV charge ceilings lifted first, then with the ceilings as they are
+    while True:
         released = False
         for battery in range(len(problem.batteries)):
-            held = (
-                (best.battery_discharge_limit[battery] == 0.0)
-                & (best.battery_grid_charge[battery] == 0.0)
-                & (best.battery_export[battery] == 0.0)
-            )
-            held[: held_slots(problem, battery)] = False
             levels = usable_discharge_levels(problem, settings, battery)
             ceilings = [levels[-1]] if levels else []
-            if settings.supports(battery, BatteryOperationMode.NON_EXPORT):
+            if lift and settings.supports(battery, BatteryOperationMode.NON_EXPORT):
                 ceilings.append(0.0)
-            edges = np.flatnonzero(np.diff(np.concatenate(([False], held, [False])).astype(int)))
-            stretches = [(int(first), int(last)) for first, last in edges.reshape(-1, 2)]
+            if not lift and not pv_limit_possible(problem, settings, battery):
+                continue
+            stretches = _held_stretches(problem, best, battery)
             while stretches:
                 first, last = stretches.pop()
+                charging = best.battery_pv_charge[battery, first:last] == 1.0
+                if not lift and charging.all():
+                    continue  # there is no ceiling to keep
                 for ceiling in ceilings:
                     if deadline is not None and time.perf_counter() > deadline:
                         return best
-                    charging = best.battery_pv_charge[battery, first:last] == 1.0
                     if ceiling == 0.0 and (charging | (problem.pv_wh[first:last] <= 0.0)).all():
                         continue  # it takes all PV already
                     trial = best.copy()
                     trial.battery_discharge_limit[battery, first:last] = ceiling
-                    trial.battery_pv_charge[battery, first:last] = 1.0
+                    if lift:
+                        trial.battery_pv_charge[battery, first:last] = 1.0
                     total = objective.evaluate(trial, simulate(problem, trial)).total_eur
                     if total <= highest:
                         best, released = trial, True
@@ -576,6 +588,9 @@ def release_free_holds(
                     if last - first > 1:
                         middle = (first + last) // 2
                         stretches += [(first, middle), (middle, last)]
+        if not released and not lift:
+            break
+        lift = released
     return best
 
 

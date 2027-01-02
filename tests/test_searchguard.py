@@ -235,9 +235,7 @@ def test_fill_the_grid_limit_uses_the_grid_energy_of_the_simulation(
         first_slot_fraction=0.4,
     )
     plan = empty_plan(problem)
-    table = battery_actions(
-        problem, Objective(problem), SearchSettings(), plan, 0, levels_count=2
-    )
+    table = battery_actions(problem, Objective(problem), SearchSettings(), plan, 0, levels_count=2)
     fill = table.values.shape[1] - 1
     filled = np.nonzero(table.valid[:, fill] == 1)[0]
     assert filled.size > 0
@@ -619,9 +617,7 @@ class TestStartsForSeveralBatteries:
         self, tariff_ct: float, gain_eur: float, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Selling another 1 kWh of PV instead of storing it has to bring more than 1 ct."""
-        problem = two_battery_house(
-            [0.0, 2000.0], [1000.0, 0.0], [0.0, tariff_ct], (100.0, 100.0)
-        )
+        problem = two_battery_house([0.0, 2000.0], [1000.0, 0.0], [0.0, tariff_ct], (100.0, 100.0))
         found = self.best(problem)
         monkeypatch.setattr(search_module, "resting_plan", lambda *_: None)
 
@@ -659,6 +655,34 @@ class TestStartsForSeveralBatteries:
         )
         assert released.battery_discharge_limit[1].tolist() == [0, 0, 1, 1]
 
+    def test_a_release_keeps_a_pv_ceiling_that_feeds_in(self) -> None:
+        """Storing only the PV above the export limit in slot 0 leaves room for the cheap PV.
+
+        Without that ceiling 1.5 kWh would be sold at 2 ct instead of 10 ct. Covering the house
+        costs nothing beside it. Slot 2 has no PV, so nothing keeps the ceiling there.
+        """
+        problem = replace(
+            two_battery_house([2000.0, 1500.0, 0.0], [0.0] * 3, [10.0, 2.0, 2.0], (50.0,)),
+            grid=GridConnection(export_limit_w=1500.0),
+        )
+        settings = replace(self.SETTINGS, battery_pv_limitable=(True,), pv_charge_switchable=True)
+        objective = Objective(problem, ObjectiveSettings())
+        plan = empty_plan(problem)
+        plan.battery_discharge_limit[:] = 0.0
+        plan.battery_pv_charge[0] = [0.25, 1.0, 0.0]
+        held = simulate(problem, plan)
+        assert held.grid_export_wh.tolist() == pytest.approx([1500.0, 0.0, 0.0])
+
+        released = release_free_holds(problem, objective, plan, settings)
+
+        assert released.battery_discharge_limit.tolist() == [[1.0, 1.0, 1.0]]
+        assert released.battery_pv_charge.tolist() == [[0.25, 1.0, 1.0]]
+        assert check_plan(problem, released, settings=settings) == []
+        before = objective.evaluate(plan, held).total_eur
+        after = objective.evaluate(released, simulate(problem, released)).total_eur
+        assert before == pytest.approx(-0.15)
+        assert after <= before + TOLERANCE_EUR
+
     def test_a_battery_that_can_not_discharge_keeps_its_hold(self) -> None:
         """It is too cold, for example, or its mode forbids it. It can still charge from PV."""
         soc_pct = (100.0, 50.0, 50.0, 50.0)
@@ -686,9 +710,7 @@ class TestStartsForSeveralBatteries:
 
     def test_a_release_can_free_another_hold(self) -> None:
         """Battery 1 covers the house once battery 2 does not take the PV of the first slot."""
-        problem = two_battery_house(
-            [2000.0, 2000.0], [1000.0, 2000.0], [0.0, 40.0], (100.0, 0.0)
-        )
+        problem = two_battery_house([2000.0, 2000.0], [1000.0, 2000.0], [0.0, 40.0], (100.0, 0.0))
         objective = Objective(problem, ObjectiveSettings())
         plan = empty_plan(problem)
         plan.battery_discharge_limit[:] = plan.battery_pv_charge[:] = 0.0
