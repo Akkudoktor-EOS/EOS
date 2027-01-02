@@ -113,5 +113,16 @@ def test_readiness_translation_preserves_setting_name():
             "bat1 ist mehreren Wechselrichtern zugeordnet (inv1, inv2). "
             'Siehe "Several inverters at one battery" in der Dokumentation.'
         )
+        translated = translate_readiness(
+            "PVForecastAdaptiveAkkudoktor keeps its learning only in memory because "
+            "database.provider is not set or is NoDB, so every restart of EOS loses it. "
+            "Set database.provider to SQLite or LMDB to keep future learning; "
+            "current in-memory learning is lost when switching."
+        )
+        assert "PVForecastAdaptiveAkkudoktor" in translated
+        assert "database.provider" in translated
+        assert "Arbeitsspeicher" in translated
+        assert "künftige Lerndaten" in translated
+        assert "verloren" in translated
     finally:
         LANGUAGE.reset(token)

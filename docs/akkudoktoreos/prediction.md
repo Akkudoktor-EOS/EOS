@@ -476,6 +476,9 @@ Configuration options:
 
 - `feedintariff`: Feed in tariff configuration.
 
+  - `direct_marketing_enabled`: Allows the optimization to discharge batteries into the grid, also
+    with a fixed feed-in tariff. Off by default, see
+    [Battery export to the grid](optimohmrakel42.md#battery-export-to-the-grid).
   - `provider`: Feed in tariff provider id of provider to be used. Without a provider the
     planning has no remuneration: it plans with a feed-in tariff of 0 and logs a warning once. A
     provider that delivers no values stops the planning.
@@ -1211,9 +1214,13 @@ The following prediction keys are provided:
 - `pvforecast_ac_power`: Total AC power (W).
 - `pvforecast_dc_power`: Total DC power (W).
 
-Currently, the configuration options `userhorizon`, `optimalangles`, and
-tracking systems (`trackingtype != 0`) are ignored. If no `albedo` is
-configured, a default value of `0.2` is used.
+While the sun is below the `userhorizon` of a plane, the plane gets the diffuse light only, as with
+the local backend of `PVForecastAkkudoktor`. When the horizon blocks the sun, the sky model spreads
+the bright area around the sun across the sky. This can increase the predicted power while the sun is
+behind a plane, especially for planes to the north in winter.
+
+Currently, the configuration option `optimalangles` and tracking systems
+(`trackingtype != 0`) are ignored. If no `albedo` is configured, a default value of `0.2` is used.
 
 ### PVForecastPVNode Provider
 

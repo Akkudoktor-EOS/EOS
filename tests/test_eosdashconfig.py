@@ -457,3 +457,52 @@ class TestConfigurationPage:
         card = field.find_parent("details")
         assert card is not None and card.has_attr("open")
         assert "Latitude must be a number" in card.get_text()
+
+    @pytest.mark.parametrize(
+        ("pv_provider", "db_provider", "expect_notice"),
+        [
+            pytest.param("PVForecastAdaptiveAkkudoktor", None, True, id="adaptive-none"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "NoDB", True, id="adaptive-nodb"),
+            pytest.param("PVForecastAdaptiveAkkudoktor", "SQLite", False, id="adaptive-sqlite"),
+            pytest.param("PVForecastAkkudoktor", None, False, id="other-provider"),
+        ],
+    )
+    def test_adaptive_pv_without_database_shows_notice(
+        self,
+        client: TestClient,
+        values: dict[str, Any],
+        pv_provider: str,
+        db_provider: str | None,
+        expect_notice: bool,
+    ) -> None:
+        """The pvforecast.provider card warns when adaptive PV learning has no persistent DB."""
+        values["pvforecast"]["provider"] = pv_provider
+        values["database"]["provider"] = db_provider
+        page = BeautifulSoup(config_page(client, ".provider").html, "html.parser")
+        card = page.select_one("#pvforecast-provider-value-select")
+        assert card is not None
+        wrapper = card.find_parent("details")
+        assert wrapper is not None and wrapper.parent is not None
+        alerts = wrapper.parent.select("[role='alert']")
+        assert page.select("#config-sections [role='alert']") == alerts  # On no other card
+        if expect_notice:
+            assert len(alerts) == 1
+            text = alerts[0].get_text()
+            assert "database.provider" in text
+            assert "SQLite" in text and "LMDB" in text
+            assert "future learning" in text
+            assert "in-memory learning is lost when switching" in text
+        else:
+            assert alerts == []
+
+    def test_adaptive_pv_notice_is_translated(
+        self, client: TestClient, values: dict[str, Any]
+    ) -> None:
+        values["pvforecast"]["provider"] = "PVForecastAdaptiveAkkudoktor"
+        values["database"]["provider"] = "NoDB"
+        client.cookies.set("eosdash_language", "de")
+        page = BeautifulSoup(config_page(client, "pvforecast.provider").html, "html.parser")
+        text = page.select("#config-sections [role='alert']")[0].get_text()
+        assert "Arbeitsspeicher" in text
+        assert "künftige Lerndaten" in text
+        assert "verloren" in text

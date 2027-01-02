@@ -13,7 +13,8 @@ Allowed values
     the discharge ceiling 1 (the operation mode GRID_SUPPORT_EXPORT: PV surplus and battery
     feed in side by side); otherwise PV charging off only without discharging and grid charging;
     grid charging only with unlimited PV charging and never together with discharging or export. The
-    operation modes carry no other combination.
+    operation modes carry no other combination. Only the operation modes the battery supports
+    (``SearchSettings.battery_modes``).
     Vehicle: charge level 0 or one of its ``planned_levels``, 0 while it is not plugged in, and
     no charging in a slot that starts with the battery full.
     Thermal device: the heat power of a slot is not negative, and 0 where the device must not run
@@ -29,6 +30,7 @@ from typing import Optional
 
 import numpy as np
 
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.devices.models.thermal import (
     ELECTRIC_LIMIT_TOLERANCE_W,
     RUN_TOLERANCE_W,
@@ -44,6 +46,7 @@ from akkudoktoreos.optimization.search.actions import (
     normalize_discharge,
     planned_levels,
     pv_limit_possible,
+    replace_unsupported_hold,
 )
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
 
@@ -160,6 +163,14 @@ def check_plan(
             (
                 "PV charging off together with discharging",
                 (pv <= TOLERANCE) & (discharge > 0.0) & ~(export > 0.0) & (not limitable),
+            ),
+            (
+                "holding with PV charging not supported",
+                (grid <= 0.0)
+                & (discharge <= 0.0)
+                & (export <= 0.0)
+                & (pv > TOLERANCE)
+                & (not settings.supports(battery, BatteryOperationMode.NON_EXPORT)),
             ),
             ("export with PV charging on", (export > 0.0) & (pv > TOLERANCE)),
             (
@@ -301,6 +312,7 @@ def repair_plan(
         repaired.battery_discharge_limit[battery] = np.where(charging, 0.0, discharge)
         repaired.battery_export[battery] = np.where(charging, 0.0, export)
         repaired.battery_pv_charge[battery] = np.where(charging, 1.0, pv)
+        replace_unsupported_hold(problem, repaired, settings, battery)
         hold = held_slots(problem, battery)
         if hold:
             action = held_action(problem, battery)

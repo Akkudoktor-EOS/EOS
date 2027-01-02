@@ -22,6 +22,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.optimization.kernel.problem import GridConnection, PlanningProblem
 from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
@@ -349,9 +350,20 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             unit.max_discharge_power_w * max(search.discharge_levels_of(index), default=0.0)
             for index, unit in enumerate(problem.batteries)
         )
+        # AUTO values the energy with the grid import it avoids later. If no battery supplies the
+        # house, it avoids none: a sale brings less, and an import peak needs little of it.
+        # A fixed value is the user's own.
+        worthless = (
+            auto
+            and bool(problem.batteries)
+            and not any(
+                search.supports(index, BatteryOperationMode.SELF_CONSUMPTION)
+                for index in range(len(problem.batteries))
+            )
+        )
         terminal = TerminalValueSettings(
-            mode="AUTO" if auto else "FIXED",
-            fixed_price_per_wh=settings.terminal_value_euro_per_kwh / 1000,
+            mode="AUTO" if auto and not worthless else "FIXED",
+            fixed_price_per_wh=0.0 if worthless else settings.terminal_value_euro_per_kwh / 1000,
             lookahead=grid.requested_tail_slots > 0,
             window_slots=window_slots,
             tail_charge_rates=devices.charge_rates,
@@ -378,7 +390,10 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             vehicle_miss_eur_per_pct=float(penalties.get("ev_soc_miss", 10)),
             full_charge_miss_eur_per_pct=float(penalties.get("battery_full_charge_miss", 10)),
             reserve_miss_eur_per_pct_h=float(penalties.get("battery_reserve_miss", 10)),
-            ac_break_even_factor=float(penalties.get("ac_charge_break_even", 1.0)),
+            # The penalty compares a grid charge with the import it avoids, too.
+            ac_break_even_factor=(
+                0.0 if worthless else float(penalties.get("ac_charge_break_even", 1.0))
+            ),
             import_limit_eur_per_kwh=limits.import_limit_penalty_eur_per_kwh,
             thermal=thermal_prices,
         )
@@ -406,6 +421,12 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             ),
             battery_pv_limitable=tuple(
                 bool(device.adapter_supports_pv_charge_limit) for device in devices.battery_settings
+            ),
+            battery_modes=tuple(
+                None
+                if device.supported_operation_modes is None
+                else frozenset(device.supported_operation_modes)
+                for device in devices.battery_settings
             ),
             dp_transitions=EFFORT_DP_TRANSITIONS[common.effort],
             max_passes=EFFORT_MAX_PASSES[common.effort],

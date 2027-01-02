@@ -260,19 +260,28 @@ A battery profile is a JSON document with:
 All of these are required, except the optional ones. Unknown keys are rejected, so a misspelled
 key fails validation instead of being ignored.
 
-EOS ships `generic-lfp` for a generic LFP home battery and
-`AlphaESS-SMILE-BAT-8.2PH-indoor` for indoor AlphaESS modules. The default capacity is
-7,800 Wh of usable energy for one module. Leave the capacity adjustment empty for one module.
-For two to six identical modules in parallel, set `profile_adjustment.nominal_capacity_wh`
-to 7,800 Wh times the module count (15,600 Wh for two). The 1C maps scale with that capacity.
-Set `profile_adjustment.max_charge_power_w` and `profile_adjustment.max_discharge_power_w`
-to the limits of the installed system, including the inverter. Efficiency and derating are
-planning estimates.
-Its [sources and assumptions](https://github.com/Akkudoktor-EOS/EOS/blob/main/src/akkudoktoreos/data/profile/battery/AlphaESS-SMILE-BAT-8.2PH-indoor.sources.md)
-are documented alongside the profile.
+Choose a packaged profile by its file name without `.json`. The capacity column shows
+what EOS uses when you leave `profile_adjustment.nominal_capacity_wh` empty.
 
-Profiles are looked up by name
-first in the user data directory `<general/data_folder_path>/profile/battery/` and then in the
+| Profile | Default capacity | Source | Efficiency curves |
+| --- | --- | --- | --- |
+| `generic-lfp` | Enter capacity | [Generic LFP home battery](https://github.com/Akkudoktor-EOS/EOS/blob/main/src/akkudoktoreos/data/profile/battery/generic-lfp.json) | Estimated |
+| `AlphaESS-SMILE-BAT-8.2PH-indoor` | 7,800 Wh (one indoor module) | [Datasheets and manual](https://github.com/Akkudoktor-EOS/EOS/blob/main/src/akkudoktoreos/data/profile/battery/AlphaESS-SMILE-BAT-8.2PH-indoor.sources.md) | Estimated |
+| `BYD-HVS-5.1` | 5,120 Wh | [BYD Battery-Box Premium HVS 5.1 datasheet and assumptions](https://github.com/Akkudoktor-EOS/EOS/blob/main/src/akkudoktoreos/data/profile/battery/BYD-HVS-5.1.sources.md) | Estimated |
+| `generic-ev` | Enter capacity | [Electric vehicle AC charging tests](#electric-vehicle) | Measured medians and a 1.4 kW estimate for charging |
+| `legacy-flat` | Enter capacity | [Earlier EOS defaults](https://github.com/Akkudoktor-EOS/EOS/blob/main/src/akkudoktoreos/data/profile/battery/legacy-flat.json) | Constant values |
+
+The AlphaESS and BYD capacities are usable energy. Both profiles estimate temperature
+derating and charge taper. The BYD profile uses 204.8 V × 25 A as a 5.12 kW planning cap
+in each direction. The 25 A rating describes output current only.
+
+For two to six identical AlphaESS modules in parallel, set `profile_adjustment.nominal_capacity_wh`
+to 7,800 Wh times the module count (15,600 Wh for two). The 1C limits scale with capacity.
+Set `profile_adjustment.max_charge_power_w` and `profile_adjustment.max_discharge_power_w`
+to the limits of the installed system, including the inverter and battery management system.
+
+Profiles are looked up by name first in the user data directory
+`<general/data_folder_path>/profile/battery/` and then in the
 packaged profiles. Saving a profile always writes to the user data directory; a user profile with
 the name of a packaged profile replaces it until the user profile is deleted. Changed profiles are
 used on their next access, without a restart of EOS. A profile name is the file name without

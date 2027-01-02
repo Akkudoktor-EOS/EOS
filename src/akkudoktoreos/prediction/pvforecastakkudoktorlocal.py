@@ -50,6 +50,7 @@ from akkudoktoreos.prediction.pvforecastabc import (
     PVForecastDataRecordT,
     PVForecastProvider,
 )
+from akkudoktoreos.prediction.pvhorizon import irradiance_above_horizon
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     compare_datetimes,
@@ -846,23 +847,6 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
     # ------------------------------------------------------------------ geometry
 
     @staticmethod
-    def _horizon_elevation(userhorizon: list[float], solar_azimuth: np.ndarray) -> np.ndarray:
-        """Interpolate the horizon elevation at each solar azimuth.
-
-        ``userhorizon`` follows the PVGIS convention: elevations in degrees at equally
-        spaced azimuths clockwise from north, the first entry being due north. The
-        profile wraps around, so the first entry is repeated at 360 degrees.
-        """
-        horizon = np.asarray(userhorizon, dtype=float)
-        count = len(horizon)
-        azimuths = np.arange(count, dtype=float) * (360.0 / count)
-        return np.interp(
-            np.asarray(solar_azimuth, dtype=float) % 360.0,
-            np.append(azimuths, 360.0),
-            np.append(horizon, horizon[0]),
-        )
-
-    @staticmethod
     def _tracked_orientation(plane: Any, solpos: pd.DataFrame) -> tuple[Any, Any]:
         """Return (surface_tilt, surface_azimuth) honouring the plane's tracking type."""
         import pvlib
@@ -951,13 +935,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         dhi = weather["diffuse_radiation"]
         dni = weather["direct_normal_irradiance"]
 
-        # Horizon shading kills the beam component; what is left of the global is the
-        # diffuse. Do this before transposition so the sky model sees consistent inputs.
-        if plane.userhorizon:
-            horizon = self._horizon_elevation(plane.userhorizon, solpos["azimuth"].to_numpy())
-            shaded = solpos["apparent_elevation"].to_numpy() < horizon
-            dni = dni.where(~shaded, 0.0)
-            ghi = ghi.where(~shaded, dhi)
+        ghi, dni = irradiance_above_horizon(plane.userhorizon, solpos, ghi=ghi, dni=dni, dhi=dhi)
 
         surface_tilt, surface_azimuth = self._tracked_orientation(plane, solpos)
         albedo = plane.albedo if plane.albedo is not None else settings.albedo

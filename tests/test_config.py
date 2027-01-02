@@ -2475,6 +2475,217 @@ class TestDeviceSettings:
             logger.remove(sink_id)
 
 
+class TestAdaptivePVDatabaseWarning:
+    """Warnings when adaptive PV learning runs without a persistent database."""
+
+    def test_config_logs_adaptive_pv_database_warning_once(self, config_eos, monkeypatch):
+        from loguru import logger
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", ())
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            config_eos.merge_settings_from_dict(
+                {
+                    "pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"},
+                    "database": {"provider": None},
+                }
+            )
+            adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            assert len(adaptive) == 1
+            assert "database.provider" in adaptive[0]
+            assert "future learning" in adaptive[0]
+            assert "in-memory learning is lost when switching" in adaptive[0]
+
+            config_eos.merge_settings_from_dict({"prediction": {"hours": 72}})
+            config_eos.set_nested_value("database/provider", "NoDB")
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+
+            messages.clear()
+            config_eos.log_adaptive_pv_database_warning(force=True)
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+
+            messages.clear()
+            config_eos.merge_settings_from_dict({"database": {"provider": "SQLite"}})
+            assert not [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            assert ConfigEOS._adaptive_pv_database_warning == ()
+
+            config_eos.set_nested_value("database/provider", "NoDB")
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
+    def test_only_the_eos_server_logs_adaptive_pv_database_warning(self, config_eos, monkeypatch):
+        """EOSdash resets its own configuration at the start, and must not repeat the warning."""
+        from loguru import logger
+
+        from akkudoktoreos.server import eos
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", None)
+        monkeypatch.setattr(eos, "logger", SimpleNamespace(remove=lambda: None))
+        monkeypatch.setattr(eos, "logging_track_config", lambda *args: None)
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            config_eos.merge_settings_from_dict(
+                {"pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"}}
+            )
+            config_eos.set_nested_value("database/provider", "NoDB")
+            assert not [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+
+            eos.setup_eos_config(config_eos)
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
+    @pytest.mark.parametrize("reload", [False, True], ids=["no-reload", "reload"])
+    def test_reload_mode_warns_only_in_serving_worker(self, config_eos, monkeypatch, reload):
+        """With server.reload, run_eos() stays silent and the worker warns once in lifespan."""
+        import asyncio
+
+        from loguru import logger
+
+        from akkudoktoreos.server import eos
+
+        async def noop_async(*args, **kwargs):
+            return None
+
+        class StubRetentionManager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def register(self, *args, **kwargs):
+                pass
+
+            async def run(self, *args, **kwargs):
+                return None
+
+        class StubMdnsAnnouncement:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                pass
+
+            async def stop(self):
+                return None
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", None)
+        config_eos.merge_settings_from_dict(
+            {
+                "pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"},
+                "database": {"provider": "NoDB"},
+                "server": {"reload": reload},
+            }
+        )
+        monkeypatch.setattr(
+            eos,
+            "logger",
+            SimpleNamespace(
+                remove=lambda: None,
+                info=lambda *a, **k: None,
+                warning=lambda *a, **k: None,
+                exception=lambda *a, **k: None,
+            ),
+        )
+        monkeypatch.setattr(eos, "logging_until_configured", lambda: None)
+        monkeypatch.setattr(eos, "logging_track_config", lambda *args: None)
+        monkeypatch.setattr(eos, "load_secret_files", lambda: [])
+        monkeypatch.setattr(eos, "load_addon_options", lambda: [])
+        monkeypatch.setattr(eos, "get_config", lambda init=False: config_eos)
+        monkeypatch.setattr(eos, "cli_parse_args", lambda: (SimpleNamespace(), []))
+        monkeypatch.setattr(eos, "fix_data_directories_permissions", lambda run_as_user: None)
+        monkeypatch.setattr(eos, "switch_user", lambda run_as_user: None)
+        monkeypatch.setattr(eos, "publish_port", lambda port: None)
+        monkeypatch.setattr(eos, "singletons_init", lambda: None)
+        monkeypatch.setattr(eos, "wait_for_port_free", lambda *args, **kwargs: None)
+        monkeypatch.setattr(eos, "end_main_process_on_stop", lambda: None)
+        reload_flags: list[bool] = []
+        monkeypatch.setattr(
+            eos.uvicorn, "run", lambda *args, **kwargs: reload_flags.append(kwargs["reload"])
+        )
+        monkeypatch.setattr(eos, "config_initialized", lambda: not reload)
+        monkeypatch.setattr(eos, "set_cache_folder", lambda path: None)
+        monkeypatch.setattr(eos, "load_eos_state", noop_async)
+        monkeypatch.setattr(eos, "save_eos_state", noop_async)
+        monkeypatch.setattr(eos, "stop_eosdash", noop_async)
+        monkeypatch.setattr(eos, "restart_in_place", lambda: None)
+        monkeypatch.setattr(eos, "RetentionManager", StubRetentionManager)
+        monkeypatch.setattr(eos, "MdnsAnnouncement", StubMdnsAnnouncement)
+
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            eos.run_eos()
+            assert reload_flags == [reload]
+            adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            if reload:
+                assert adaptive == []
+                assert ConfigEOS._adaptive_pv_database_warning is None
+            else:
+                assert len(adaptive) == 1
+                assert ConfigEOS._adaptive_pv_database_warning is not None
+
+            async def enter_lifespan():
+                async with eos.lifespan(eos.app):
+                    pass
+
+            asyncio.run(enter_lifespan())
+            adaptive = [m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]
+            assert len(adaptive) == 1
+            assert "future learning" in adaptive[0]
+            assert "in-memory learning is lost when switching" in adaptive[0]
+        finally:
+            logger.remove(sink_id)
+
+    def test_reset_and_revert_update_adaptive_pv_database_warning(self, config_eos, monkeypatch):
+        from loguru import logger
+
+        monkeypatch.setattr(ConfigEOS, "_adaptive_pv_database_warning", ())
+        cfg_file = config_eos.general.config_file_path
+        assert cfg_file is not None
+        payload = {
+            "general": {"version": __version__},
+            "pvforecast": {"provider": "PVForecastAdaptiveAkkudoktor"},
+            "database": {"provider": "NoDB"},
+        }
+        cfg_file.write_text(json.dumps(payload), encoding="utf-8")
+        backup_file = cfg_file.with_suffix(".bak_adaptive")
+        backup_file.write_text(json.dumps(payload), encoding="utf-8")
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            config_eos.reset_settings()
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+
+            cfg_file.write_text(
+                json.dumps(
+                    {
+                        "general": {"version": __version__},
+                        "pvforecast": {"provider": "PVForecastAkkudoktor"},
+                        "database": {"provider": "SQLite"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            messages.clear()
+            config_eos.reset_settings()
+            assert ConfigEOS._adaptive_pv_database_warning == ()
+
+            config_eos.revert_settings("bak_adaptive")
+            assert len([m for m in messages if "PVForecastAdaptiveAkkudoktor" in m]) == 1
+        finally:
+            logger.remove(sink_id)
+
+
 class TestConfigProviderValidation:
     """Provider ids are validated while the configuration is created."""
 

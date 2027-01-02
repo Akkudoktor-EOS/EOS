@@ -176,10 +176,17 @@ class TestGetRequests:
 
         assert received == [shown, query]
 
+    @pytest.mark.parametrize(
+        ("page", "url"),
+        [
+            ("Prediction", "/eosdash/prediction"),
+            ("PredictionDetails", "/eosdash/prediction/details"),
+        ],
+    )
     def test_prediction_gets_only_the_dark_mode(
-        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, page: str, url: str
     ) -> None:
-        """A link gives the Prediction page only its dark mode.
+        """A link gives the Prediction page and its details only the dark mode.
 
         The page reads no action, so the test has no POST control.
         """
@@ -190,10 +197,10 @@ class TestGetRequests:
             received.append(data)
             return ""
 
-        monkeypatch.setattr(dash, "Prediction", render)
+        monkeypatch.setattr(dash, page, render)
         link = {"dark": "true", "action": "update", "key": "general.longitude", "value": "1.11"}
 
-        assert client.get("/eosdash/prediction", params=link).status_code == 200
+        assert client.get(url, params=link).status_code == 200
 
         assert received == [{"dark": "true"}]
 
