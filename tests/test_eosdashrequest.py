@@ -302,7 +302,8 @@ class TestStartPage:
         "areas, plan_status, path",
         [
             pytest.param({"pv": ["No provider."]}, 404, "/eosdash/wizard", id="setup-open"),
-            pytest.param({"pv": ["No provider."]}, None, "/eosdash/wizard", id="plan-unknown"),
+            pytest.param({"pv": ["No provider."]}, None, PLAN, id="plan-unknown"),
+            pytest.param({"pv": ["No provider."]}, 503, PLAN, id="plan-fails"),
             pytest.param({"horizon": ["DISABLED"]}, 200, PLAN, id="plan-by-rest"),
             pytest.param(
                 {"pv": [], "weather": ["-"], "measurements": ["-"]}, 404, PLAN, id="optional-open"

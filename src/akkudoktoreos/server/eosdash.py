@@ -481,8 +481,8 @@ PLAN_PATH = "/eosdash/plan"
 SETUP_AREAS = ("location", "horizon", "pv", "prices", "load", "devices")
 
 
-def has_plan(eos_host: str, eos_port: Union[str, int]) -> bool:
-    """Tell whether the EOS server has a plan.
+def plan_is_missing(eos_host: str, eos_port: Union[str, int]) -> bool:
+    """Tell whether the EOS server answers that it has no plan.
 
     EOS can have one although its energy management is disabled: ``POST /v1/optimize`` makes a
     plan in each mode.
@@ -492,13 +492,14 @@ def has_plan(eos_host: str, eos_port: Union[str, int]) -> bool:
         eos_port: The port of the EOS server.
 
     Returns:
-        True if EOS has a plan, False if it has none or does not answer.
+        True if EOS has no plan. False if it has one, or if this is unknown because EOS does not
+        answer or fails.
     """
     try:
         result = requests.get(f"http://{eos_host}:{eos_port}/v1/energy-management/plan", timeout=10)
     except requests.exceptions.RequestException:
         return False
-    return result.ok
+    return result.status_code == 404
 
 
 def start_path() -> str:
@@ -506,14 +507,14 @@ def start_path() -> str:
 
     Returns:
         The path of the setup assistant while EOS has no plan and can not make one with its
-        configuration. Else the path of the Plan page, also if EOS does not answer: that page
-        shows the error.
+        configuration. Else the path of the Plan page, also if EOS does not answer or fails: that
+        page shows the error.
     """
     server = eos_server()
     readiness = get_readiness(*server)
     if readiness is None or not any(readiness.areas.get(area) for area in SETUP_AREAS):
         return PLAN_PATH
-    return PLAN_PATH if has_plan(*server) else WIZARD_PATH
+    return WIZARD_PATH if plan_is_missing(*server) else PLAN_PATH
 
 
 @app.get("/")
