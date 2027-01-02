@@ -8,6 +8,7 @@ from loguru import logger
 from pydantic import Field, field_validator
 
 from akkudoktoreos.adapter.adapterabc import AdapterProvider, instruction_payload
+from akkudoktoreos.adapter.dispatch import DISPATCH_STAGES, active_instructions
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.server.server import get_default_host, validate_ip_or_hostname
@@ -78,11 +79,12 @@ class NodeREDAdapter(AdapterProvider):
 
         data: Optional[dict[str, Union[str, float]]] = None
         stage = self.ems.stage()
-        if stage == EnergyManagementStage.CONTROL_DISPATCH:
+        if stage in DISPATCH_STAGES:
+            # The flows listen to one URL, also for the instructions between two runs.
+            stage = EnergyManagementStage.CONTROL_DISPATCH
             data = {}
             # currently active instructions
-            instructions = self.ems.plan().get_active_instructions()
-            for instruction in instructions:
+            for instruction in active_instructions(self.ems):
                 resource_id = instruction.resource_id
                 # Node-RED keeps the mode id as is and lists other instruction types as unknown.
                 mode, values = instruction_payload(instruction) or ("<unknown>", {})

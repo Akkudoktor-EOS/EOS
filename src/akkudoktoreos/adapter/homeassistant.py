@@ -12,6 +12,7 @@ from urllib3.exceptions import ConnectTimeoutError
 
 from akkudoktoreos.adapter.adapterabc import AdapterProvider
 from akkudoktoreos.adapter.dispatch import (
+    DISPATCH_STAGES,
     active_instruction_states,
     active_solution_values,
 )
@@ -865,7 +866,7 @@ class HomeAssistantAdapter(AdapterProvider):
         try:
             if stage == EnergyManagementStage.DATA_ACQUISITION:
                 await self._acquire_data()
-            if stage == EnergyManagementStage.CONTROL_DISPATCH:
+            if stage in DISPATCH_STAGES:
                 await self._dispatch_control()
         except HomeAssistantUnreachable as e:
             # One message instead of one timeout per entity; the update time stays unchanged.

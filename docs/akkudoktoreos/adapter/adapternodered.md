@@ -25,7 +25,10 @@ EOS **receives** e.g. measurements via HTTP-IN by Node-RED before each energy ma
 (The HTTP-IN Node "eos_data_acquisition" is NOT yet functional)
 
 EOS **provides control instructions** via HTTP-IN to Node-RED after each successful optimisation
-run. After a failed run it sends no new instructions and does not withdraw the last ones. Check
+run, and with `ems.mode` `OPTIMIZATION` also at the planned time of an instruction between two runs.
+Between two runs the message has no keys of home appliances, as only a run starts or stops them.
+After a failed run EOS has no new instructions and does not withdraw the last ones: the later
+instructions of the last successful plan are still sent, until that plan expires. Check
 `generated_at` of `GET /v1/energy-management/plan` before a flow relies on them.
 
 Typical use cases with Node-RED:
@@ -73,7 +76,8 @@ After the run, EOS provides:
 ### 2.1 Device instruction (Control Dispatch)
 
 After each energy optimisation run, EOS produces **device instructions** for the
-controlled resources.
+controlled resources. With `ems.mode` `OPTIMIZATION`, it also sends them at their planned time
+between two runs, then without the keys of home appliances.
 
 E.g.:
 `{"battery1_op_mode":"SELF_CONSUMPTION","battery1_op_factor":1,"ev11_op_mode":"IDLE","ev11_op_factor":1,"homeappliance1_op_mode":"RUN","homeappliance1_op_factor":1}`

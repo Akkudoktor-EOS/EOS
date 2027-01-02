@@ -609,7 +609,8 @@ After each run EOS **writes** to Home Assistant:
 - `device_instruction_entity_ids` - one entity per device, named `sensor.eos_<device_id>`,
   e.g. `sensor.eos_battery1`. The state is the operation mode EOS wants right now in lower
   case, e.g. `self_consumption`, `forced_charge` or `idle`; the attribute
-  `operation_mode_factor` says how much, from `0.0` to `1.0`.
+  `operation_mode_factor` says how much, from `0.0` to `1.0`. With `ems.mode` `OPTIMIZATION`
+  EOS also writes them at their planned time between two runs, except those of home appliances.
 - `solution_entity_ids` - optional values of the current plan for dashboards and debugging,
   named `sensor.eos_<solution key>`, e.g. `sensor.eos_battery1_soc_factor`.
 

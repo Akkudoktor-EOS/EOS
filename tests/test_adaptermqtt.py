@@ -609,6 +609,14 @@ class TestMQTTAdapter:
         assert to_datetime(last.args[1]) is not None
 
     @pytest.mark.asyncio
+    async def test_last_update_is_the_time_of_a_run(self, adapter, publisher):
+        """Between two runs only instructions are sent, the solution values stay as they are."""
+        adapter.ems.stage.return_value = EnergyManagementStage.INSTRUCTION_DISPATCH
+        with patch("akkudoktoreos.adapter.mqtt.active_solution_values", return_value={}):
+            await adapter.update_data()
+        assert self._object_ids(publisher) == ["eos_battery1", "eos_ev11"]
+
+    @pytest.mark.asyncio
     async def test_no_last_update_without_published_values(self, adapter, publisher):
         adapter.config.adapter.mqtt.solution_keys = ["unknown"]
         adapter.config.adapter.mqtt.device_ids = []

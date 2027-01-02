@@ -16,6 +16,7 @@ from pydantic import Field, PrivateAttr, field_validator
 
 from akkudoktoreos.adapter.adapterabc import AdapterProvider
 from akkudoktoreos.adapter.dispatch import (
+    DISPATCH_STAGES,
     active_instruction_states,
     active_solution_values,
     clean_value,
@@ -489,7 +490,7 @@ class MQTTAdapter(AdapterProvider):
 
     @override
     async def _update_data(self) -> None:
-        if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
+        if self.ems.stage() not in DISPATCH_STAGES:
             return
         # In a worker thread: closing a connection waits for paho's network thread
         publisher = await asyncio.to_thread(self._get_publisher, self.config.adapter.mqtt)
@@ -569,7 +570,8 @@ class MQTTAdapter(AdapterProvider):
             publisher.publish_entity(object_id, state, attributes)
             for object_id, state, attributes in entities
         ]
-        if entities:
+        # Not between two runs: the solution values on the broker are those of the last run.
+        if entities and self.ems.stage() == EnergyManagementStage.CONTROL_DISPATCH:
             # The time of the run in its own entity, not in the attributes of the others:
             # a time stamp there would change every entity at every run (#1735).
             publisher.publish_entity(

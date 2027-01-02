@@ -19,6 +19,8 @@ class EnergyManagementStage(StrEnum):
     FORECAST_RETRIEVAL = "FORECAST_RETRIEVAL"
     OPTIMIZATION = "OPTIMIZATION"
     CONTROL_DISPATCH = "CONTROL_DISPATCH"
+    # Between two runs: only instructions of the last plan whose time has come
+    INSTRUCTION_DISPATCH = "INSTRUCTION_DISPATCH"
 
 
 class EnergyManagementMode(StrEnum):
