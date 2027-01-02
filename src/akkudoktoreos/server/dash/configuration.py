@@ -966,11 +966,13 @@ def Configuration(
             # answer comes. A write on each key would save the newer text next to the older cards.
             # So the write follows an answer. Then Back shows the text that fits the cards.
             # htmx triggers `htmx:afterOnLoad` also for an answer with the status 400 or more. It
-            # swaps nothing then. So the box writes the attribute after a successful answer only.
+            # swaps nothing then, nor for an answer that is out of date. The address names the
+            # search only if its cards show. So the box compares the address first.
             **{
                 "hx-on::after-on-load": (
-                    "if (event.detail.successful) "
-                    "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
+                    "const text = event.detail.requestConfig.parameters.search; "
+                    "if (new URLSearchParams(location.search).get('search') === text) "
+                    "this.setAttribute('value', text)"
                 ),
                 # A menu tab can replace the page while a search is on its way. Its late answer
                 # would put the address of the search over the address of that tab.
@@ -1102,11 +1104,20 @@ def Configuration(
 
         section_components.append(ConfigSection(category, *cards, open=open_section))
 
+    # The search can hide the card that shows the error of this change
+    changed_key = str(data.get("key")) if data and data.get("action") else ""
+    hidden_error = config_update_latest.get(changed_key, {}).get("error")
+    if any(
+        f"{changed_key}.".startswith(f"{name}.") for cards in sections.values() for name in cards
+    ):
+        hidden_error = None
+
     return Div(
         Grid(
             ConfigMenu,
             SearchBar,
         ),
+        UpdateError(str(hidden_error)) if hidden_error else None,
         Div(*section_components, id="config-sections", cls="space-y-4"),
         cls="space-y-4",
     )

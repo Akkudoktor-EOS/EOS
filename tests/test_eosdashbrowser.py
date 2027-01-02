@@ -14,6 +14,7 @@ What only needs a form and htmx intercepts the requests and starts no server.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -30,7 +31,15 @@ from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.dash import components, prediction
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, ConsoleMessage, Page, Request, Route
+    from playwright.sync_api import (
+        APIResponse,
+        Browser,
+        ConsoleMessage,
+        Dialog,
+        Page,
+        Request,
+        Route,
+    )
 
 pytestmark = pytest.mark.browser
 
@@ -1563,6 +1572,359 @@ class TestEOSdashInBrowser:
         assert dash.history_length() == entries
         assert dash.errors == []
 
+    def test_late_answers_do_not_replace_a_newer_page(self, dash: DashPage) -> None:
+        """The page that the user opened last shows, whatever answer comes last (#2062).
+
+        The case needs about 12 seconds. It loads the Config page several times, and late answers
+        need time to show that they change nothing.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+
+        page = dash.page
+        about, admin = (f"button[hx-get='/eosdash/{name}']" for name in ("about", "admin"))
+
+        def hold(pattern: str, action: Callable[[], object]) -> list[Route]:
+            """Run an action and hold back the answers of its requests."""
+            held: list[Route] = []
+            page.route(pattern, held.append)
+            with page.expect_request(pattern):
+                action()
+            return held
+
+        def release(pattern: str, held: list[Route]) -> None:
+            """Let the answers through, also those of the requests that follow."""
+            page.unroute(pattern)
+            for route in held:
+                try:
+                    route.continue_()
+                except PlaywrightError:
+                    pass  # The page aborted this request
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(300)
+
+        def assert_about() -> None:
+            assert urlsplit(dash.address()).path == "/eosdash/about"
+            assert dash.marked_tabs() == ["/eosdash/about"]
+            assert "Akkudoktor EOSdash" in dash.page_text()
+
+        def search_twice() -> str:
+            """Search twice. Return the address of the first search."""
+            assert dash.open_tab("/eosdash/configuration") == 200
+            page.click(SEARCH_BOX)
+            dash.swap(lambda: page.keyboard.type("general"))
+            address = dash.address()
+            dash.swap(lambda: page.keyboard.type(".l"))
+            return address
+
+        def assert_first_search(address: str) -> None:
+            assert dash.address() == address
+            assert page.locator(SEARCH_BOX).input_value() == "general"
+
+        # A step of the setup answers after another tab
+        assert dash.open_tab("/eosdash/wizard") == 200
+        held = hold("**/eosdash/wizard*", lambda: page.click("#wizard-next"))
+        dash.swap(lambda: page.click(about))
+        release("**/eosdash/wizard*", held)
+        assert_about()
+
+        # Of two steps the last one shows, also if the answers come in the order of the clicks
+        assert dash.open_tab("/eosdash/wizard") == 200
+        held = hold("**/eosdash/wizard*", lambda: page.click("#wizard-step-location"))
+        with page.expect_request("**/eosdash/wizard*"):
+            page.click("#wizard-step-load")
+        release("**/eosdash/wizard*", held)
+        assert page.locator("#wizard[hx-vals*='\"load\"']").count() == 1
+
+        # A double click queues a second request
+        held = hold("**/eosdash/admin?*", lambda: page.dblclick(admin))
+        dash.swap(lambda: page.click(about))
+        release("**/eosdash/admin?*", held)
+        assert_about()
+
+        # Back before the tab answers
+        address = search_twice()
+        held = hold("**/eosdash/admin?*", lambda: page.dblclick(admin))
+        assert not dash.go_back()
+        release("**/eosdash/admin?*", held)
+        assert_first_search(address)
+
+        # Back loads the page from the server, and a tab answers first
+        address = search_twice()
+        dash.drop_cached_page(address)
+        searches = "**/eosdash/configuration?*"
+        held = hold(searches, lambda: page.evaluate("() => history.back()"))
+        dash.swap(lambda: page.click(about))
+        release(searches, held)
+        assert_about()
+
+        # Back during a search, and the search answers first
+        address = search_twice()
+        held = hold(searches, lambda: page.keyboard.type("at"))
+        dash.drop_cached_page(address)
+        with page.expect_request(searches):
+            page.evaluate("() => history.back()")
+        release(searches, held)
+        assert_first_search(address)
+        assert dash.errors == []
+
+        # Back fails to load its page, so the browser loads the address
+        address = search_twice()
+        page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
+        held = hold("**/eosdash/about?*", lambda: page.click(about))
+        backs = hold(searches, lambda: page.evaluate("() => history.back()"))
+        # Playwright hands over the route after the event of the request
+        page.wait_for_timeout(100)
+        page.unroute(searches)
+        with page.expect_navigation(wait_until="networkidle"):
+            backs.pop().fulfill(status=502)
+        assert_first_search(address)
+        release("**/eosdash/about?*", held)
+        assert_first_search(address)
+        dash.errors.clear()
+
+        # Back during a search, and then Forward: the box fits the address
+        search_twice()
+        address = dash.address()
+        page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
+        held = hold(searches, lambda: page.keyboard.type("at"))
+        with page.expect_request(searches):
+            page.evaluate("() => history.back()")
+        page.wait_for_timeout(100)
+        with page.expect_response(searches):
+            held[0].continue_()
+        page.evaluate(ARM_RESTORE)
+        page.evaluate("() => history.forward()")
+        page.wait_for_function(RESTORED)
+        assert dash.address() == address
+        assert page.locator(SEARCH_BOX).input_value() == "general.l"
+
+    def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
+        """EOSdash is locked while it saves a value, and then it shows the value or the error (#2062).
+
+        The case needs about 14 seconds. It loads the Config and the Setup page several times, and a
+        late answer needs time to show that it changes nothing.
+        """
+        page = dash.page
+        box = page.locator("#general-longitude-update-form input[type='text']")
+        puts: list[Route] = []
+
+        def hold(route: Route) -> None:
+            if route.request.method == "PUT":
+                puts.append(route)
+            else:
+                route.fallback()
+
+        def change(value: str) -> None:
+            """Change the longitude. Its answer is held back."""
+            box.evaluate("field => field.closest('details').open = true")
+            box.fill(value)
+            with page.expect_request(lambda request: request.method == "PUT"):
+                box.press("Enter")
+            assert page.locator("#page-content[inert]").count() == 1
+            assert page.locator("#dashboard-menu[inert]").count() == 1
+            assert page.locator("#dashboard-controls[inert]").count() == 1
+
+        def search_longitude() -> None:
+            """Show only the longitude. So Back goes to the page with all settings."""
+            assert dash.open_tab("/eosdash/configuration") == 200
+            page.click(SEARCH_BOX)
+            dash.swap(lambda: page.keyboard.type("general.longitude"))
+
+        def assert_message(text: str) -> None:
+            """Check the message above the page and close it."""
+            message = page.locator("#dashboard-message")
+            message.wait_for()
+            assert text in message.inner_text()
+            page.set_viewport_size({"width": 390, "height": 844})
+            button = message.get_by_role("button").bounding_box()
+            assert button and button["x"] + button["width"] <= 390 and button["y"] >= 0
+            page.set_viewport_size({"width": 1400, "height": 1000})
+            message.get_by_role("button").click()
+            assert message.count() == 0
+
+        def assert_shown(value: str, saved: str = "") -> None:
+            """Check the value in the form and in EOS. The form keeps a refused value."""
+            page.wait_for_function(
+                """value => {
+                    const field = document.querySelector(
+                        "#general-longitude-update-form input[type='text']");
+                    return field && !document.querySelector('[inert]') && field.value === value;
+                }""",
+                arg=value,
+            )
+            url = f"{servers['server']}/v1/config/general/longitude"
+            assert requests.get(url, timeout=10).json() == float(saved or value)
+
+        page.route("**/eosdash/configuration", hold)
+
+        # Back goes to a page that htmx saved before the change
+        search_longitude()
+        change("11.11")
+        assert not dash.go_back()
+        assert page.locator("#page-content[inert]").count() == 1
+        puts.pop().continue_()
+        assert_shown("11.11")
+
+        # EOS has the change, but its answer gets lost
+        search_longitude()
+        change("12.22")
+        assert not dash.go_back()
+        route = puts.pop()
+        route.fetch()
+        route.fulfill(status=504)
+        assert_shown("12.22")
+        assert_message("was not confirmed")
+
+        # The same without Back. The browser asks before it leaves the page meanwhile.
+        search_longitude()
+        change("12.23")
+        questions: list[str] = []
+
+        def stay(dialog: Dialog) -> None:
+            questions.append(dialog.type)
+            dialog.dismiss()
+
+        page.once("dialog", stay)
+        page.evaluate("() => { location.href = '/eosdash/about' }")
+        page.wait_for_timeout(100)
+        assert questions == ["beforeunload"]
+        puts.pop().fulfill(status=502)
+        assert_message("was not confirmed")
+        dash.errors.clear()
+
+        # Back loads a page that was built before the change, and fails the second time. The browser
+        # then loads the address, and the message of a change that EOS refuses still shows.
+        for value, status in (("13.33", 200), ("999", 502)):
+            search_longitude()
+            change(value)
+            page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
+            loads: list[tuple[Route, APIResponse]] = []
+            tab = re.compile(r"/eosdash/configuration(\?dark=\w+)?$")
+            page.route(tab, lambda route: loads.append((route, route.fetch())), times=1)
+            with page.expect_request(tab):
+                page.evaluate("() => history.back()")
+            while not loads:
+                page.wait_for_timeout(20)  # until EOSdash built the page
+            with page.expect_response(lambda response: response.request.method == "PUT"):
+                puts.pop().continue_()
+            route, response = loads.pop()
+            route.fulfill(response=response, status=status)
+            assert_shown(value, saved="13.33")
+        assert_message("less than or equal to 180")
+        dash.errors.clear()
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+
+        # A change answers before a search that was typed before it, and a tab clicked then opens
+        page.click(SEARCH_BOX)
+        searches: list[Route] = []
+        page.route("**/eosdash/configuration?search=*", searches.append, times=1)
+        with page.expect_request("**/eosdash/configuration?search=*"):
+            page.keyboard.type("general")
+        change("13.35")
+        dash.swap(lambda: puts.pop().continue_())
+        assert_shown("13.35")
+        page.wait_for_function("() => location.search.includes('search=general')")
+        assert page.locator(SEARCH_BOX).input_value() == "general"
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/about']"))
+        assert urlsplit(dash.address()).path == "/eosdash/about"
+
+        # An action that changes no setting does not lock the Config page
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/admin']"))
+        actions: list[Route] = []
+        page.route("**/eosdash/admin", actions.append)
+        with page.expect_request("**/eosdash/admin"):
+            page.locator("[hx-vals*='clear-expired']").evaluate("button => button.click()")
+        assert page.locator("#page-content[inert]").count() == 1
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
+        page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
+        actions.pop().continue_()
+
+        # Nor does the search for a place, which asks another server
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.swap(lambda: page.click("#wizard-step-location"))
+        page.route("**/eosdash/wizard", actions.append, times=1)
+        page.fill("#wizard-location-query", "Berlin")
+        with page.expect_request("**/eosdash/wizard"):
+            page.press("#wizard-location-query", "Enter")
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
+        page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
+        actions.pop().fulfill(body="")
+
+        # A change on the setup page does not bring back the step before
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.swap(lambda: page.click("#wizard-step-location"))
+        steps: list[Route] = []
+        page.route("**/eosdash/wizard?*", steps.append, times=1)
+        with page.expect_request("**/eosdash/wizard?*"):
+            page.click("#wizard-next")
+        change("14.44")
+        dash.swap(lambda: steps.pop().continue_())
+        assert page.locator("#page-content[inert]").count() == 1
+        dash.swap(lambda: puts.pop().continue_())
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        assert "Step 3 of" in dash.page_content()
+
+        # A step clicked before a change does not hide its error
+        dash.swap(lambda: page.click("#wizard-step-location"))
+        page.route("**/eosdash/wizard?*", steps.append, times=1)
+        with page.expect_request("**/eosdash/wizard?*"):
+            page.click("#wizard-next")
+        change("999")
+        dash.swap(lambda: puts.pop().continue_())
+        steps.pop().continue_()
+        page.wait_for_load_state("networkidle")
+        assert "less than or equal to 180" in dash.page_text()
+        dash.errors.clear()
+
+        # Nor does a search that hides the setting
+        assert dash.open_tab("/eosdash/configuration") == 200
+        page.fill(SEARCH_BOX, "general.latitude")
+        change("999")
+        dash.swap(lambda: puts.pop().continue_())
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        assert box.count() == 0
+        assert "Can not set general.longitude" in str(
+            page.locator("#page-content [role=alert]").first.text_content()
+        )
+
+        # Nor does this error show as the message of another change
+        assert dash.open_tab("/eosdash/configuration") == 200
+        page.click(SEARCH_BOX)
+        dash.swap(lambda: page.keyboard.type("general.l"))
+        latitude = page.locator("#general-latitude-update-form input[type='text']")
+        latitude.evaluate("field => field.closest('details').open = true")
+        latitude.fill("48.5")
+        with page.expect_request(lambda request: request.method == "PUT"):
+            latitude.press("Enter")
+        dash.go_back()
+        puts.pop().continue_()
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        page.wait_for_load_state("networkidle")
+        assert page.locator("#dashboard-message").count() == 0
+
+        # The error of a profile shows, also after Back
+        search_longitude()
+        assert dash.open_tab("/eosdash/profile") == 200
+        page.focus("#profile-edit")
+        dash.swap(lambda: page.keyboard.press("Enter"))
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        assert page.locator("#profile-edit:focus").inner_text() == "Close editor"
+        page.locator("#page-content textarea").first.fill('{"my": "edit"}')
+        posts: list[Route] = []
+        page.route("**/eosdash/profile", posts.append, times=1)
+        with page.expect_request("**/eosdash/profile"):
+            page.get_by_role("button", name="Save", exact=True).click()
+        assert page.locator("#dashboard-menu[inert]").count() == 1
+        dash.go_back()
+        posts.pop().continue_()
+        page.wait_for_selector("#dashboard-message")
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        assert urlsplit(dash.address()).path == "/eosdash/configuration"
+        assert dash.open_tab("/eosdash/about") == 200
+        assert_message("not saved")
+        assert dash.errors == []
+
     def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:
         """A person clicks **Config**, searches and switches **Configuration (read-only)** 8 times.
 
@@ -1665,6 +2027,10 @@ class TestEOSdashInBrowser:
         value_input = "#general-latitude-update-form input[type='text']"
         dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
         dash.page.fill(value_input, "48.137")
+        # A second Enter must not reach the new form before htmx knows it
+        dash.page.evaluate("""() => document.addEventListener('htmx:afterSwap', () => setTimeout(
+            () => { window.lockedAfterSwap = !!document.querySelector('#page-content[inert]') }
+        ), { once: true })""")
         with dash.page.expect_response(
             lambda response: (
                 urlsplit(response.url).path == "/eosdash/configuration"
@@ -1675,6 +2041,12 @@ class TestEOSdashInBrowser:
         assert response_info.value.ok
         assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
         assert dash.page.locator("#page-content summary").count() == cards
+        assert dash.page.evaluate("() => window.lockedAfterSwap")
+        dash.page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
+        focused = dash.page.locator(value_input)
+        assert focused.evaluate("field => field === document.activeElement")
+        dash.page.keyboard.type("5")
+        assert focused.input_value() == "48.1375"
         assert dash.errors == []
 
     def test_menu_tabs_send_no_search(self, dash: DashPage) -> None:

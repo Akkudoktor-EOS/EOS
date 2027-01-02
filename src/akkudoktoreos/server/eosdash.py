@@ -20,6 +20,7 @@ from fasthtml.common import (
     Option,
     Script,
     Select,
+    Style,
 )
 from loguru import logger
 from monsterui.core import FastHTML, Theme
@@ -247,6 +248,12 @@ hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
     AssetScript("menu.js"),
+    AssetScript("requests.js"),
+    # The script locks these parts of the page with `inert`. Only a longer wait shows.
+    Style(
+        "#page-content[inert], #dashboard-menu[inert], #dashboard-controls[inert] "
+        "{ opacity: 0.6; transition: opacity 0.2s 0.3s; }"
+    ),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
@@ -329,6 +336,7 @@ hdrs = (
             const target = evt.detail.target;
             const elt = (evt.detail.requestConfig && evt.detail.requestConfig.elt) || evt.detail.elt;
             saved = null;
+            if (!evt.detail.shouldSwap) return;
             // Only for controls inside the page content, navigation still starts at the top
             if (!target || target.id !== "page-content" || !elt || !target.contains(elt)) return;
             const s = scroller(target);
@@ -593,6 +601,7 @@ def dashboard(
                 ),
                 action=request_url_for("/eosdash/language"),
                 method="post",
+                id="dashboard-controls",
                 cls="flex items-center justify-end gap-2",
             ),
         ),

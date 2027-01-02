@@ -964,6 +964,8 @@ def EditButton(kind: str, editing: bool) -> Any:
     """Toolbar button that opens or closes the editor of the selected profile."""
     return ConfigButton(
         "Close editor" if editing else "Edit",
+        # The button keeps the focus when its text changes
+        id="profile-edit",
         hx_post=request_url_for(PAGE_PATH),
         hx_target="#page-content",
         hx_swap="innerHTML",
