@@ -1048,6 +1048,8 @@ class TestEOSdashInBrowser:
         The case needs about 7 seconds. It loads the Config page several times, and late answers
         need time to show that they change nothing.
         """
+        from playwright.sync_api import Error as PlaywrightError
+
         page = dash.page
         about, admin = (f"button[hx-get='/eosdash/{name}']" for name in ("about", "admin"))
 
@@ -1065,8 +1067,8 @@ class TestEOSdashInBrowser:
             for route in held:
                 try:
                     route.continue_()
-                except Exception:  # noqa: S110 - the page aborted this request
-                    pass
+                except PlaywrightError:
+                    pass  # The page aborted this request
             page.wait_for_load_state("networkidle")
             page.wait_for_timeout(300)
 
@@ -1152,7 +1154,8 @@ class TestEOSdashInBrowser:
     def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
         """The page is locked while a value is on its way, and the page shows the new value (#2062).
 
-        The case needs about 4 seconds. It loads the Config and the Setup page several times.
+        The case needs about 5 seconds. It loads the Config and the Setup page several times, and a
+        late answer needs time to show that it changes nothing.
         """
         page = dash.page
         box = page.locator("#general-longitude-update-form input[type='text']")
@@ -1232,6 +1235,17 @@ class TestEOSdashInBrowser:
         assert page.locator(SEARCH_BOX).input_value() == "general"
         dash.swap(lambda: page.click("button[hx-get='/eosdash/about']"))
         assert urlsplit(dash.address()).path == "/eosdash/about"
+
+        # An action that changes no setting does not lock the Config page
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/admin']"))
+        actions: list[Route] = []
+        page.route("**/eosdash/admin", actions.append)
+        with page.expect_request("**/eosdash/admin"):
+            page.locator("[hx-vals*='clear-expired']").evaluate("button => button.click()")
+        assert page.locator("#page-content[inert]").count() == 1
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
+        page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
+        actions.pop().continue_()
 
         # A change on the setup page does not bring back the step before
         assert dash.open_tab("/eosdash/wizard") == 200

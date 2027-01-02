@@ -1431,7 +1431,7 @@ ORDER_ANSWERS_JS = """
     let count = 0;
     let shown = 0;         // place of the newest page that shows, or that the address names
     let page = 0;          // changes when another page shows
-    let changed = 0;       // place of the last answer to a change
+    let changed = 0;       // place of the last answer to a change of the configuration
     let restoring = null;  // request of htmx for a page of the history
     let shownBefore = 0;   // `shown` before that request
     let reloadLater = false;  // whether reloadConfig() waits for that request
@@ -1455,6 +1455,11 @@ ORDER_ANSWERS_JS = """
             isReload: isReload,
             setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
         };
+    }
+    // Not e.g. the database actions of the Admin page, which can take long
+    function changesConfig(config) {
+        return config.verb !== "get" && (config.parameters.category === "configuration"
+            || /\\/eosdash\\/(configuration|wizard)$/.test(config.path));
     }
     function isOld(request) {
         if (request.isChange) return request.page !== page;
@@ -1560,7 +1565,7 @@ ORDER_ANSWERS_JS = """
             detail.shouldSwap = false;
             // A newer page took the place of the old one. htmx saved that for Back.
             if (request.isReload) forgetSavedPages();
-            if (request.isChange) afterSettle(detail.xhr, reloadConfig);
+            if (request.changesConfig) afterSettle(detail.xhr, reloadConfig);
             return;
         }
         // The history can have replaced the content area since the click
@@ -1590,18 +1595,19 @@ ORDER_ANSWERS_JS = """
         if (!CONTENT.includes(target.id)) return;
         const { elt, verb, triggeringEvent } = requestConfig;
         const request = describe(elt, verb, triggeringEvent);
+        request.changesConfig = changesConfig(requestConfig);
         sent.set(xhr, request);
         // On the target, as the event does not reach the document if the target is gone
         target.addEventListener("htmx:beforeSwap", beforeSwap);
         if (request.isTab) lock(xhr, () => request.order > shown);
         if (!request.isChange && !request.isReload) return;
         const focused = document.activeElement;
-        // The Config page waits for every change, as reloadConfig() follows it
-        lock(xhr, () => request.page === page || (request.isChange && onConfigPage()));
+        // The Config page waits for every change of the configuration, as reloadConfig() follows it
+        lock(xhr, () => request.page === page || (request.changesConfig && onConfigPage()));
         keepFocus(xhr, focused);
         if (!request.isChange) return;
         xhr.addEventListener("loadend", () => {
-            changed = ++count;
+            if (request.changesConfig) changed = ++count;
             forgetSavedPages();
         });
     });
