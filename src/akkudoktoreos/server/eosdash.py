@@ -249,8 +249,11 @@ hdrs = (
     Script(RELEASE_CHARTS_JS),
     AssetScript("menu.js"),
     AssetScript("requests.js"),
-    # The script locks the page content with `inert`. Only a longer wait shows.
-    Style("#page-content[inert] { opacity: 0.6; transition: opacity 0.2s 0.3s; }"),
+    # The script locks the page content and the menu with `inert`. Only a longer wait shows.
+    Style(
+        "#page-content[inert], #dashboard-menu[inert] "
+        "{ opacity: 0.6; transition: opacity 0.2s 0.3s; }"
+    ),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight

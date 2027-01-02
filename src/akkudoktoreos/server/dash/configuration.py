@@ -921,11 +921,13 @@ def Configuration(
             # answer comes. A write on each key would save the newer text next to the older cards.
             # So the write follows an answer. Then Back shows the text that fits the cards.
             # htmx triggers `htmx:afterOnLoad` also for an answer with the status 400 or more. It
-            # swaps nothing then. So the box writes the attribute after a successful answer only.
+            # swaps nothing then, nor for an answer that is out of date. The address names the
+            # search only if its cards show. So the box writes the attribute only then.
             **{
                 "hx-on::after-on-load": (
-                    "if (event.detail.successful) "
-                    "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
+                    "const text = event.detail.requestConfig.parameters.search; "
+                    "if (new URLSearchParams(location.search).get('search') === text) "
+                    "this.setAttribute('value', text)"
                 ),
                 # A menu tab can replace the page while a search is on its way. Its late answer
                 # would put the address of the search over the address of that tab.

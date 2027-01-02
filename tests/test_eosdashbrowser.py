@@ -13,6 +13,7 @@ What only needs a form and htmx intercepts the requests and starts no server.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -1050,7 +1051,7 @@ class TestEOSdashInBrowser:
     def test_late_answers_do_not_replace_a_newer_page(self, dash: DashPage) -> None:
         """The page that the user opened last shows, whatever answer comes last (#2062).
 
-        The case needs about 7 seconds. It loads the Config page several times, and late answers
+        The case needs about 12 seconds. It loads the Config page several times, and late answers
         need time to show that they change nothing.
         """
         from playwright.sync_api import Error as PlaywrightError
@@ -1156,10 +1157,38 @@ class TestEOSdashInBrowser:
         release("**/eosdash/about?*", held)
         assert_about()
 
-    def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
-        """The page is locked while a value is on its way, and the page shows the new value (#2062).
+        # A tab answers while Back loads, and then Back fails
+        page.unroute(searches)
+        search_twice()
+        page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
+        held = hold("**/eosdash/about?*", lambda: page.click(about))
+        backs = hold(searches, lambda: page.evaluate("() => history.back()"))
+        release("**/eosdash/about?*", held)
+        dash.swap(lambda: backs.pop().fulfill(status=502))
+        assert_about()
+        page.unroute(searches)
+        dash.errors.clear()
 
-        The case needs about 5 seconds. It loads the Config and the Setup page several times, and a
+        # Back during a search, and then Forward: the box fits the address
+        search_twice()
+        address = dash.address()
+        page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
+        held = hold(searches, lambda: page.keyboard.type("at"))
+        with page.expect_request(searches):
+            page.evaluate("() => history.back()")
+        page.wait_for_timeout(100)
+        with page.expect_response(searches):
+            held[0].continue_()
+        page.evaluate(ARM_RESTORE)
+        page.evaluate("() => history.forward()")
+        page.wait_for_function(RESTORED)
+        assert dash.address() == address
+        assert page.locator(SEARCH_BOX).input_value() == "general.l"
+
+    def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
+        """EOSdash is locked while it saves a value, and then it shows the value or the error (#2062).
+
+        The case needs about 17 seconds. It loads the Config and the Setup page several times, and a
         late answer needs time to show that it changes nothing.
         """
         page = dash.page
@@ -1179,63 +1208,75 @@ class TestEOSdashInBrowser:
             with page.expect_request(lambda request: request.method == "PUT"):
                 box.press("Enter")
             assert page.locator("#page-content[inert]").count() == 1
+            assert page.locator("#dashboard-menu[inert]").count() == 1
+
+        def search_longitude() -> None:
+            """Show only the longitude. So Back goes to the page with all settings."""
+            assert dash.open_tab("/eosdash/configuration") == 200
+            page.click(SEARCH_BOX)
+            dash.swap(lambda: page.keyboard.type("general.longitude"))
 
         def assert_shown(value: str) -> None:
             page.wait_for_function(
                 """value => {
                     const field = document.querySelector(
                         "#general-longitude-update-form input[type='text']");
-                    return field && !field.closest('[inert]') && field.value === value;
+                    return field && !document.querySelector('[inert]') && field.value === value;
                 }""",
                 arg=value,
             )
             url = f"{servers['server']}/v1/config/general/longitude"
             assert requests.get(url, timeout=10).json() == float(value)
 
-        assert dash.open_tab("/eosdash/configuration") == 200
-        page.click(SEARCH_BOX)
-        dash.swap(lambda: page.keyboard.type("general.longitude"))
         page.route("**/eosdash/configuration", hold)
 
-        # The next page fails to load
+        # Back goes to a page that htmx saved before the change
+        search_longitude()
         change("11.11")
-        page.route("**/eosdash/about?*", lambda route: route.fulfill(status=502), times=1)
-        with page.expect_response("**/eosdash/about?*"):
-            page.click("button[hx-get='/eosdash/about']")
-        dash.swap(lambda: puts.pop().continue_())
-        assert_shown("11.11")
-        assert urlsplit(dash.address()).path == "/eosdash/configuration"
-        dash.errors.clear()
-
-        # The Config page loads again before EOS has the change
-        change("12.22")
-        dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
+        assert not dash.go_back()
+        assert page.locator("#page-content[inert]").count() == 1
         puts.pop().continue_()
+        assert_shown("11.11")
+
+        # EOS has the change, but its answer gets lost
+        search_longitude()
+        change("12.22")
+        assert not dash.go_back()
+        route = puts.pop()
+        route.fetch()
+        route.fulfill(status=504)
         assert_shown("12.22")
 
-        # The Config page was built before EOS had the change, and answers after it
-        change("13.33")
-        loads: list[tuple[Route, APIResponse]] = []
-        tab = "**/eosdash/configuration?*"
-        page.route(tab, lambda route: loads.append((route, route.fetch())), times=1)
-        with page.expect_request(tab):
-            page.click("button[hx-get='/eosdash/configuration']")
-        dash.swap(lambda: puts.pop().continue_())
-        assert box.input_value() == "13.33"
-        assert page.locator("#page-content[inert]").count() == 1  # as the tab is on its way
-        route, response = loads.pop()
-        dash.swap(lambda: route.fulfill(response=response))
-        assert_shown("13.33")
+        # Back loads a page that was built before the change, and fails the second time
+        for value, status in (("13.33", 200), ("13.34", 502)):
+            search_longitude()
+            change(value)
+            page.evaluate("() => sessionStorage.removeItem('htmx-history-cache')")
+            loads: list[tuple[Route, APIResponse]] = []
+            tab = re.compile(r"/eosdash/configuration(\?dark=\w+)?$")
+            page.route(tab, lambda route: loads.append((route, route.fetch())), times=1)
+            with page.expect_request(tab):
+                page.evaluate("() => history.back()")
+            while not loads:
+                page.wait_for_timeout(20)  # until EOSdash built the page
+            with page.expect_response(lambda response: response.request.method == "PUT"):
+                puts.pop().continue_()
+            route, response = loads.pop()
+            route.fulfill(response=response, status=status)
+            assert_shown(value)
+        dash.errors.clear()
+
+        assert dash.open_tab("/eosdash/configuration") == 200
 
         # A change answers before a search that was typed before it, and a tab clicked then opens
         page.click(SEARCH_BOX)
         searches: list[Route] = []
-        page.route("**/eosdash/configuration?search=*", searches.append)
+        page.route("**/eosdash/configuration?search=*", searches.append, times=1)
         with page.expect_request("**/eosdash/configuration?search=*"):
             page.keyboard.type("general")
-        change("13.34")
+        change("13.35")
         dash.swap(lambda: puts.pop().continue_())
-        assert_shown("13.34")
+        assert_shown("13.35")
         page.wait_for_function("() => location.search.includes('search=general')")
         assert page.locator(SEARCH_BOX).input_value() == "general"
         dash.swap(lambda: page.click("button[hx-get='/eosdash/about']"))
@@ -1252,6 +1293,17 @@ class TestEOSdashInBrowser:
         page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
         actions.pop().continue_()
 
+        # Nor does the search for a place, which asks another server
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.swap(lambda: page.click("#wizard-step-location"))
+        page.route("**/eosdash/wizard", actions.append, times=1)
+        page.fill("#wizard-location-query", "Berlin")
+        with page.expect_request("**/eosdash/wizard"):
+            page.press("#wizard-location-query", "Enter")
+        dash.swap(lambda: page.click("button[hx-get='/eosdash/configuration']"))
+        page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
+        actions.pop().fulfill(body="")
+
         # A change on the setup page does not bring back the step before
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.swap(lambda: page.click("#wizard-step-location"))
@@ -1261,11 +1313,38 @@ class TestEOSdashInBrowser:
             page.click("#wizard-next")
         change("14.44")
         dash.swap(lambda: steps.pop().continue_())
-        assert page.locator("#page-content[inert]").count() == 0
-        with page.expect_response("**/eosdash/configuration"):
-            puts.pop().continue_()
-        page.wait_for_timeout(300)
+        assert page.locator("#page-content[inert]").count() == 1
+        dash.swap(lambda: puts.pop().continue_())
+        page.wait_for_function("() => !document.querySelector('[inert]')")
         assert "Step 3 of" in dash.page_content()
+
+        # A step clicked before a change does not hide its error
+        dash.swap(lambda: page.click("#wizard-step-location"))
+        page.route("**/eosdash/wizard?*", steps.append, times=1)
+        with page.expect_request("**/eosdash/wizard?*"):
+            page.click("#wizard-next")
+        change("999")
+        dash.swap(lambda: puts.pop().continue_())
+        steps.pop().continue_()
+        page.wait_for_load_state("networkidle")
+        assert "less than or equal to 180" in dash.page_text()
+        dash.errors.clear()
+
+        # The error of a profile shows, also after Back
+        search_longitude()
+        assert dash.open_tab("/eosdash/profile") == 200
+        dash.swap(lambda: page.locator("[hx-vals*='\"edit\"']").first.click())
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        page.locator("#page-content textarea").first.fill('{"my": "edit"}')
+        posts: list[Route] = []
+        page.route("**/eosdash/profile", posts.append, times=1)
+        with page.expect_request("**/eosdash/profile"):
+            page.get_by_role("button", name="Save", exact=True).click()
+        assert page.locator("#dashboard-menu[inert]").count() == 1
+        dash.go_back()
+        posts.pop().continue_()
+        page.wait_for_selector("#page-content [role=alert]:has-text('not saved')")
+        assert urlsplit(dash.address()).path == "/eosdash/configuration"
         assert dash.errors == []
 
     def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:

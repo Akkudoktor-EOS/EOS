@@ -7,21 +7,26 @@
 //   aborted, as EOSdash may not have it yet.
 // - The page content is locked while its change, a tab or a page of the history is on the way, as the
 //   answer replaces it. Otherwise htmx would drop a second change, and the user would lose what they
-//   type. The menu stays free.
-// - The Config page loads again if EOS may not have had a change when it was built.
+//   type.
+// - The menu is locked, too, while EOSdash saves. So the user sees the answer, e.g. an error, and no
+//   page opens that EOS built before the change. Only Back, or a step clicked before, can still
+//   replace the page. The new page stays locked until the answer comes. Then it loads again and
+//   shows the message of the answer.
 (function () {
     const CONTENT = ["page-content", "config-sections"];
     const orders = new WeakMap();  // event of the user -> its place in the order of all events
     const sent = new WeakMap();    // request -> what was known when it was sent
-    const locks = new Map();       // request -> tells whether it locks the page that shows
+    const locks = new Map();       // request -> what it locks
     let count = 0;
     let shown = 0;         // place of the newest page that shows, or that the address names
     let page = 0;          // changes when another page shows
-    let changed = 0;       // place of the last answer to a change of the configuration
+    let saved = 0;         // place of the last answer to a request that saves
     let restoring = null;  // request of htmx for a page of the history
+    let restoringSince = 0;  // place of that request
     let shownBefore = 0;   // `shown` before that request
-    let reloadLater = false;  // whether reloadConfig() waits for that request
-    let reloader = null;   // element that sends the request of reloadConfig()
+    let blockedTab = null;  // tab whose answer did not show because of that request
+    let message = null;    // message of an answer that came after the user left its page
+    let reloader = null;   // element that sends the request of reload()
 
     function orderOf(event) {
         if (!event) return ++count;
@@ -32,8 +37,8 @@
         // It keeps the place of the page that it loads again
         const isReload = elt === reloader;
         return {
+            elt: elt,
             order: isReload ? shown : orderOf(event),
-            sentAt: ++count,
             page: page,
             path: location.pathname,
             isChange: verb !== "get",
@@ -42,10 +47,10 @@
             setsAddress: elt.matches("[hx-push-url], [hx-replace-url]"),
         };
     }
-    // Not e.g. the database actions of the Admin page, which can take long
-    function changesConfig(config) {
-        return config.verb !== "get" && (config.parameters.category === "configuration"
-            || /\/eosdash\/(configuration|wizard)$/.test(config.path));
+    // Other actions, such as the search for a place, can take long and lose nothing
+    function saves({ verb, parameters }) {
+        return verb !== "get" && !["cache", "database"].includes(parameters.category)
+            && !["search_location", "preview_homeassistant_location"].includes(parameters.action);
     }
     function isOld(request) {
         if (request.isChange) return request.page !== page;
@@ -55,9 +60,17 @@
     function onConfigPage() {
         return location.pathname.endsWith("/eosdash/configuration");
     }
+    // A tab, a step or a change is the newest that shows
+    function setShown(order) {
+        shown = Math.max(shown, order);
+        shownBefore = Math.max(shownBefore, order);
+    }
     function showLock() {
+        const active = [...locks.values()];
         const content = document.getElementById("page-content");
-        if (content) content.toggleAttribute("inert", [...locks.values()].some((on) => on()));
+        const menu = document.getElementById("dashboard-menu");
+        if (content) content.toggleAttribute("inert", active.some((lock) => lock.locksPage()));
+        if (menu) menu.toggleAttribute("inert", active.some((lock) => lock.locksMenu));
     }
     // htmx knows the forms of a new page only after this delay. Before that, the browser would send
     // a form itself. htmx starts its delay before the event loadend, so it ends first.
@@ -66,8 +79,8 @@
             setTimeout(action, htmx.config.defaultSettleDelay);
         });
     }
-    function lock(xhr, locksThisPage) {
-        locks.set(xhr, locksThisPage);
+    function lock(xhr, locksPage, locksMenu = false) {
+        locks.set(xhr, { locksPage, locksMenu });
         showLock();
         afterSettle(xhr, () => {
             locks.delete(xhr);
@@ -118,11 +131,24 @@
         restoring = null;
         if (xhr) xhr.abort();
     }
-    function reloadConfig() {
-        reloadLater = restoring !== null;
-        if (reloadLater || !onConfigPage()) return;
+    function showMessage() {
+        const content = document.getElementById("page-content");
+        if (message && content) content.prepend(message);
+        message = null;
+    }
+    function reload() {
+        // That page loads again itself
+        if (restoring) return;
+        const address = new URL(location.href);
+        // The start page has no tab of its own. It shows the page of the marked tab.
+        const tab = document.querySelector("#dashboard-menu [aria-current]");
+        if (tab) address.pathname = new URL(tab.getAttribute("hx-get"), location.href).pathname;
+        const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        address.searchParams.set("dark", dark);
         reloader = document.getElementById("page-content").firstElementChild;
-        if (reloader) htmx.ajax("GET", location.href, { source: reloader, target: "#page-content" });
+        if (!reloader) return;
+        htmx.ajax("GET", address.href, { source: reloader, target: "#page-content" })
+            .then(showMessage, showMessage);
     }
     // A change can answer before a search that the user typed before it. Its answer shows the cards
     // of that search, and the swap drops the search. So the address has to name it.
@@ -151,18 +177,17 @@
             detail.shouldSwap = false;
             // A newer page took the place of the old one. htmx saved that for Back.
             if (request.isReload) forgetSavedPages();
-            if (request.changesConfig) afterSettle(detail.xhr, reloadConfig);
+            if (request.isTab && restoring) blockedTab = request.elt;
             return;
         }
         // The history can have replaced the content area since the click
         if (!detail.target.isConnected) {
             detail.target = document.getElementById(detail.target.id) || detail.target;
         }
-        // After keepFocus(), so that it can keep the focus again
-        if (request.sentAt < changed) afterSettle(detail.xhr, reloadConfig);
         if (request.isChange) setTimeout(nameSearch);
-        if (request.isChange || request.isReload) return;
-        shown = request.order;
+        if (request.isReload) return;
+        setShown(request.order);
+        if (request.isChange) return;
         if (request.setsAddress) stopRestoring();
         if (detail.target.id === "page-content") showOtherPage();
     }
@@ -181,46 +206,55 @@
         if (!CONTENT.includes(target.id)) return;
         const { elt, verb, triggeringEvent } = requestConfig;
         const request = describe(elt, verb, triggeringEvent);
-        request.changesConfig = changesConfig(requestConfig);
         sent.set(xhr, request);
         // On the target, as the event does not reach the document if the target is gone
         target.addEventListener("htmx:beforeSwap", beforeSwap);
         if (request.isTab) lock(xhr, () => request.order > shown);
         if (!request.isChange && !request.isReload) return;
         const focused = document.activeElement;
-        // The Config page waits for every change of the configuration, as reloadConfig() follows it
-        lock(xhr, () => request.page === page || (request.changesConfig && onConfigPage()));
+        const isSaving = saves(requestConfig);
+        lock(xhr, () => isSaving || request.page === page, isSaving);
         keepFocus(xhr, focused);
         if (!request.isChange) return;
         xhr.addEventListener("loadend", () => {
-            if (request.changesConfig) changed = ++count;
             forgetSavedPages();
+            if (!isSaving) return;
+            saved = ++count;
+            if (request.page === page && !restoring) return;
+            const answer = new DOMParser().parseFromString(xhr.responseText, "text/html");
+            message = answer.querySelector("[role=alert]");
+            setTimeout(reload, htmx.config.defaultSettleDelay);
         });
     });
+    // The page of the history shows, or the page before it still shows
+    function endRestoring() {
+        const isOlder = restoringSince < saved;
+        restoring = null;
+        setTimeout(isOlder ? reload : showMessage);
+    }
     // The browser changes the address before htmx has the page
     document.addEventListener("htmx:historyCacheMiss", (event) => {
         const xhr = event.detail.xhr;
-        const place = ++count;
         // After a second Back, the page before the first one still shows
-        if (!restoring) shownBefore = shown;
+        if (!restoring) {
+            shownBefore = shown;
+            blockedTab = null;
+        }
         stopRestoring();
         restoring = xhr;
-        shown = place;
+        restoringSince = shown = ++count;
         lock(xhr, () => true);
-        xhr.addEventListener("load", () => {
-            if (xhr.status < 400 && place < changed) setTimeout(reloadConfig);
-        });
         xhr.addEventListener("loadend", () => {
             // It failed, as htmx:historyRestore did not come
             if (restoring !== xhr) return;
-            restoring = null;
-            if (shown === place) shown = shownBefore;
-            if (reloadLater) setTimeout(reloadConfig);
+            shown = shownBefore;
+            endRestoring();
+            if (blockedTab) blockedTab.click();
         });
     });
     document.addEventListener("htmx:historyRestore", (event) => {
         if (event.detail.cacheMiss) {
-            restoring = null;
+            endRestoring();
         } else {
             stopRestoring();
             shown = ++count;
