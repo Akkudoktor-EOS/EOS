@@ -223,7 +223,9 @@ selected instruction within the plan, if any. It is informational. Use only curr
 instructions to control devices, and check the age and expiry as shown below.
 
 This template sensor shows the mode of `battery1` only while it is valid, otherwise `expired`. Home
-Assistant updates it every minute. Set the 90 minutes to more than the time between two runs:
+Assistant updates it every minute. Check the plan generation time as well as dispatch time,
+because dispatch can continue even when new optimisation runs fail. Set the 90 minutes to more
+than the time between two runs:
 
 <!-- pyml disable line-length -->
 ```yaml
@@ -234,9 +236,12 @@ template:
         state: >
           {% set status = 'sensor.akkudoktor_eos_plan_status' -%}
           {% set item = (state_attr(status, 'instructions') or {}).get('battery1') -%}
+          {% set generated = state_attr(status, 'generated_at') | as_datetime(none) -%}
           {% set sent = state_attr(status, 'last_dispatch_at') | as_datetime(none) -%}
-          {% if item and sent and sent > now() - timedelta(minutes=90)
-                and as_datetime(item.valid_from) <= now() < as_datetime(item.valid_until) -%}
+          {% set t = now() -%}
+          {% if item and generated and sent and t - timedelta(minutes=90) < generated <= t
+                and t - timedelta(minutes=90) < sent <= t
+                and as_datetime(item.valid_from) <= t < as_datetime(item.valid_until) -%}
             {{ item.mode }}
           {%- else -%}
             expired

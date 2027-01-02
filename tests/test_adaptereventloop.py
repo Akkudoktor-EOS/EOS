@@ -135,7 +135,7 @@ class TestHomeAssistantRequests:
         adapter.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.CONTROL_DISPATCH,
             optimization_solution=lambda: None,
-            plan=lambda: SimpleNamespace(get_active_instructions=lambda: [instruction]),
+            plan=lambda: SimpleNamespace(get_active_instructions=lambda now=None: [instruction]),
         )
         adapter._entity_id_from_resource_id = (  # type: ignore[attr-defined]
             lambda resource_id: "sensor.eos_" + resource_id
@@ -244,7 +244,7 @@ class TestHomeAssistantFailuresOfOneEntity:
         adapter.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.CONTROL_DISPATCH,
             optimization_solution=lambda: None,
-            plan=lambda: SimpleNamespace(get_active_instructions=lambda: instructions),
+            plan=lambda: SimpleNamespace(get_active_instructions=lambda now=None: instructions),
         )
         adapter._entity_id_from_resource_id = (  # type: ignore[attr-defined]
             lambda resource_id: "sensor.eos_" + resource_id
@@ -313,7 +313,7 @@ class TestHomeAssistantConnectionErrors:
         adapter.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.CONTROL_DISPATCH,
             optimization_solution=lambda: solution,
-            plan=lambda: SimpleNamespace(get_active_instructions=lambda: []),
+            plan=lambda: SimpleNamespace(get_active_instructions=lambda now=None: []),
         )
         adapter.set_entity_state = set_entity_state  # type: ignore[attr-defined]
         return adapter

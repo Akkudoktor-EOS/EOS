@@ -9,11 +9,13 @@ import pytest
 import yaml
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
+from akkudoktoreos.adapter.dispatch import active_instruction_states
 from akkudoktoreos.adapter.homeassistant import (
     HomeAssistantAdapter,
     convert_to_expected_unit,
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
+from akkudoktoreos.adapter.nodered import NodeREDAdapter
 from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.core.emplan import (
     DDBCInstruction,
@@ -1291,7 +1293,7 @@ class TestHomeAssistantAdapterDispatch:
         config_eos.adapter.homeassistant.publish_plan_status = True
         attributes = {"last_dispatch_at": "2026-01-01T10:00:00Z"}
 
-        def active_states(_ems):
+        def active_states(_ems, _now=None):
             # As without the option: read after the solution values, right before they are sent.
             assert [item.args[0] for item in set_state.call_args_list] == ["sensor.eos_costs_amt"]
             return {"battery1": ("idle", {})}
@@ -1321,11 +1323,81 @@ class TestHomeAssistantAdapterDispatch:
         ]
 
     @pytest.mark.asyncio
+    async def test_plan_status_keeps_dispatch_time_across_slow_ownership_check(
+        self, adapter, config_eos
+    ):
+        ad, set_state = adapter
+        settings = config_eos.adapter.homeassistant
+        settings.publish_plan_status = True
+        settings.device_instruction_entity_ids = ["sensor.eos_dish"]
+        transition = to_datetime("2027-01-02T10:00:00Z")
+        dispatched_at = transition.subtract(seconds=1)
+        clock = dispatched_at
+        ad.ems.plan.return_value = EnergyManagementPlan(
+            id="p",
+            generated_at=transition.subtract(minutes=5),
+            valid_until=transition.add(minutes=5),
+            instructions=[
+                DDBCInstruction(
+                    id="dish@run", actuator_id="a", execution_time=transition.subtract(minutes=1),
+                    operation_mode_id="RUN", operation_mode_factor=1,
+                ),
+                DDBCInstruction(
+                    id="dish@off", actuator_id="a", execution_time=transition,
+                    operation_mode_id="OFF", operation_mode_factor=0,
+                ),
+            ],
+        )
+
+        def ownership_check(*args, **kwargs):
+            nonlocal clock
+            clock = transition.add(seconds=1)
+            return Mock(status_code=404)
+
+        with (
+            patch.object(homeassistant_module, "active_instruction_states", active_instruction_states),
+            patch.object(homeassistant_module, "to_datetime", side_effect=lambda **_: clock),
+            patch("akkudoktoreos.core.emplan.to_datetime", side_effect=lambda **_: clock),
+            patch.object(homeassistant_module.requests, "get", side_effect=ownership_check),
+        ):
+            await ad.update_data()
+
+        device, snapshot = set_state.call_args_list[-2:]
+        assert device.args[:2] == ("sensor.eos_dish", "run")
+        assert to_datetime(snapshot.args[2]["last_dispatch_at"]) == dispatched_at
+        instruction = snapshot.args[2]["instructions"]["dish"]
+        assert instruction["mode"] == "run"
+        assert to_datetime(instruction["valid_until"]) == transition
+
+    @pytest.mark.asyncio
+    async def test_status_ownership_check_runs_after_other_adapters(self, adapter, config_eos):
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        nodered_update = AsyncMock()
+        mqtt_update = AsyncMock()
+        ownership = Mock(return_value=Mock(status_code=404))
+
+        def ownership_check(*args, **kwargs):
+            nodered_update.assert_awaited_once()
+            mqtt_update.assert_awaited_once()
+            return ownership(*args, **kwargs)
+
+        with (
+            patch.object(NodeREDAdapter, "update_data", nodered_update),
+            patch.object(MQTTAdapter, "update_data", mqtt_update),
+            patch.object(homeassistant_module.requests, "get", side_effect=ownership_check),
+            patch.object(homeassistant_module, "plan_status", return_value=("no_plan", {})),
+        ):
+            await homeassistant_module.get_adapter().update_data()
+        ownership.assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_plan_status_has_a_separate_name_from_configured_output(self, adapter, config_eos):
         ad, _ = adapter
         config_eos.adapter.homeassistant.publish_plan_status = True
         config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_plan_status"]
-        with patch("akkudoktoreos.adapter.homeassistant.plan_status") as snapshot:
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})
+        ) as snapshot:
             await ad.update_data()
         snapshot.assert_called_once()
 

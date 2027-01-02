@@ -152,11 +152,14 @@ def active_solution_values(ems: EnergyManagement) -> dict[str, Any]:
     return {str(key): clean_value(value) for key, value in rows.iloc[-1].items()}
 
 
-def active_instruction_states(ems: EnergyManagement) -> dict[str, tuple[str, dict[str, Any]]]:
+def active_instruction_states(
+    ems: EnergyManagement, now: DateTime | None = None
+) -> dict[str, tuple[str, dict[str, Any]]]:
     """Return the operation mode and its parameters of each active device instruction.
 
     Args:
         ems: Energy management.
+        now: Dispatch time, or the current time if omitted.
 
     Returns:
         Resource (device) ID to the lower-case operation mode and the attributes
@@ -166,7 +169,7 @@ def active_instruction_states(ems: EnergyManagement) -> dict[str, tuple[str, dic
     if not plan:
         return {}
     states: dict[str, tuple[str, dict[str, Any]]] = {}
-    for instruction in plan.get_active_instructions():
+    for instruction in plan.get_active_instructions(now):
         payload = instruction_payload(instruction)
         if payload is None:
             continue
