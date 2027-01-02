@@ -19,6 +19,7 @@ from pydantic.fields import ComputedFieldInfo, FieldInfo
 from pydantic_core import PydanticUndefined
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.config.readiness import hint_pv
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.server.dash.components import (
     HTMX_INCLUDE,
@@ -814,13 +815,16 @@ def _remember_update(key: str, error: Optional[str], config: Any, shown_value: s
     }
 
 
-def config_card(config: dict[str, Any], config_details: dict[str, dict]) -> Optional[Card]:
+def config_card(
+    config: dict[str, Any], config_details: dict[str, dict], notice: Optional[str] = None
+) -> Optional[Card]:
     """Create the card to show and update a configuration value.
 
     Args:
         config (dict[str, Any]): Configuration details of the value, as created by
             ``create_config_details``.
         config_details (dict[str, dict]): Configuration details of all values.
+        notice (Optional[str], optional): Optional non-blocking notice shown on the card.
 
     Returns:
         Optional[Card]: The card, or None if the configuration value is deprecated.
@@ -874,6 +878,7 @@ def config_card(config: dict[str, Any], config_details: dict[str, dict]) -> Opti
         update_value,
         update_open,
         update_form_factory,
+        notice=notice,
     )
 
 
@@ -931,6 +936,8 @@ def Configuration(
         )
 
     # Process configuration data
+    pv_hints = hint_pv(config)
+    card_notices = {"pvforecast.provider": pv_hints[0]} if pv_hints else {}
     config_details = create_config_details(ConfigEOS, config)
 
     # Configuration search
@@ -1061,7 +1068,7 @@ def Configuration(
         if not config_matches_search(config, search_text):
             continue
 
-        card = config_card(config, config_details)
+        card = config_card(config, config_details, notice=card_notices.get(config["name"]))
         if card is None:
             continue
 

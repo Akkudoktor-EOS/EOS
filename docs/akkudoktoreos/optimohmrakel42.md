@@ -144,8 +144,43 @@ battery reserve (`reserve_soc_percentage`) keeps energy from planned discharge. 
 bind are lifted: a battery that is planned full, but had to discharge unexpectedly, charges again.
 
 If the battery cannot store the whole excess of the following day, energy sold before the peak
-makes room for it. This needs no further setting: with direct marketing enabled the search sells
-stored energy whenever the cost balance improves, also at a fixed tariff.
+makes room for it. EOS plans this only with `feedintariff.direct_marketing_enabled`, see
+[Battery export to the grid](#battery-export-to-the-grid).
+
+For the heat pump EOS sets temperature targets and limits. The planned electric power is a
+forecast of consumption. The end-of-slot target uses the following slot's temperature band.
+With a presence forecast, the current slot's protection minimum sets the lower control limit.
+The optimizer uses the occupied comfort minimum to price a colder room. For example, with
+14 °C protection and a 20 °C occupied minimum, a planned room temperature of 19 °C can be
+sent as the target with a lower limit of 14 °C. When heating is available the target respects
+the protection minima of the current and following slots. A blocked slot disables heating
+and can report a target and lower limit below protection.
+
+### Battery export to the grid
+
+A battery discharges into the grid only with `feedintariff.direct_marketing_enabled`, which is off
+by default. Despite its name, the setting also works with a fixed feed-in tariff. The search
+then sells stored energy when the sale is worth more than keeping the energy for later. At a tariff
+far below the electricity price, it therefore often sells nothing. An exception is energy that can be
+replaced cheaply: the search can empty the battery before hours with a negative electricity price,
+so that the battery can charge more in these hours.
+
+- EOS exports a battery only in slots with a feed-in tariff above 0.
+- With a tariff below 0, the setting also changes the plan for PV: EOS then expects that the surplus
+  is curtailed and counts it as a loss. It sends no command for this. If your inverter still feeds
+  in, you pay for it and the plan does not show these costs.
+- The controller must carry out the mode `GRID_SUPPORT_EXPORT`, see
+  [Operation modes](#operation-modes).
+- With PV, also set `pv_charge_switchable` if PV charging can be switched off. EOS can then sell PV
+  first instead of charging the battery.
+- Battery wear counts only if you set `levelized_cost_of_storage_amt_kwh` of the battery, which is
+  0 by default. Without it, EOS also cycles the battery for small gains.
+- With EOS Connect, enable discharging the battery to the grid there. Recent versions overwrite
+  `feedintariff.direct_marketing_enabled` with their own setting, see
+  [EOS Connect](integration.md#eos-connect).
+- EOS does not distinguish where the stored energy comes from. The plan can sell energy that was
+  charged from the grid, also during the hours with a negative price. Check whether your feed-in
+  contract allows this before you enable the setting.
 
 With direct marketing enabled, each battery can sell stored energy at the power levels in
 its `grid_export_rates`. An empty list disables sales from that battery. PV surplus can still
@@ -157,22 +192,16 @@ value to stored energy. When PV and batteries feed in together, the pooled estim
 differ from a per-inverter simulation. Within the control horizon, EOS simulates each pair
 and uses each battery's own export levels.
 
-For the heat pump EOS sets temperature targets and limits. The planned electric power is a
-forecast of consumption. The end-of-slot target uses the following slot's temperature band.
-With a presence forecast, the current slot's protection minimum sets the lower control limit.
-The optimizer uses the occupied comfort minimum to price a colder room. For example, with
-14 °C protection and a 20 °C occupied minimum, a planned room temperature of 19 °C can be
-sent as the target with a lower limit of 14 °C. When heating is available the target respects
-the protection minima of the current and following slots. A blocked slot disables heating
-and can report a target and lower limit below protection.
-
 ## Settings
 
 | Setting | Meaning |
 | --- | --- |
 | `devices.batteries.<id>.discharge_rates` | Available discharge levels with a capable adapter, default 0.1 … 1.0 |
+| `feedintariff.direct_marketing_enabled` | Batteries may export to the grid, also at a fixed tariff, default off |
+| `devices.batteries.<id>.grid_export_rates` | Available export levels, an empty list disables the export |
 | `devices.batteries.<id>.pv_charge_switchable` | PV charging may be switched off per slot, default off |
 | `devices.batteries.<id>.adapter_supports_pv_charge_limit` | PV charge power limited per slot, default off |
+| `devices.batteries.<id>.supported_operation_modes` | Modes the battery can carry out, default all |
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
 | `devices.batteries.<id>.reserve_soc_time_windows` | Active windows, see [Automatic Optimization](optimauto.md) |
 | `devices.batteries.<id>.reserve_mode` | `window` (default): a state of charge to keep; `load_margin`: more load ahead |
@@ -499,6 +528,45 @@ search chooses no other combination, because no mode carries it; if
 a plan with one ever reaches the solution, building it is an error. The columns `<id>_<mode>_op_mode` and
 `<id>_<mode>_op_factor` of the solution and the instructions carry the active mode's factor, so the
 Home Assistant and Node-RED adapters need no change.
+
+#### Supported operation modes
+
+Some batteries can follow only part of the modes. `devices.batteries.<id>.supported_operation_modes`
+lists the ones a battery can carry out, and the plan uses no other. Without the list the plan uses
+all of them. For a battery that can be charged from the grid, switched off or left to its own
+control:
+
+```json
+{
+  "pv_charge_switchable": true,
+  "supported_operation_modes": ["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"]
+}
+```
+
+- The list only restricts. `IDLE` also needs `pv_charge_switchable`, and `GRID_SUPPORT_EXPORT`
+  direct marketing. A list with `IDLE` but without `pv_charge_switchable` is rejected.
+- At least one of `IDLE`, `SELF_CONSUMPTION` and `NON_EXPORT` is required. The other modes are not
+  possible with a full or an empty battery.
+- With only `SELF_CONSUMPTION` the battery runs on its own and the plan follows it.
+- With `SELF_CONSUMPTION` and `FORCED_CHARGE` alone a full battery cannot be held for later: the plan
+  does not charge a full battery from the grid only to keep it from discharging.
+- With `adapter_supports_peak_shaving` a reserve (`reserve_mode` `window`) holds the battery where
+  it limits the discharge. A battery with `SELF_CONSUMPTION` in its list then also needs
+  `NON_EXPORT`, and `IDLE` with `adapter_supports_pv_charge_limit`.
+- A periodic full charge is held with PV only if `FORCED_CHARGE` is not in the list. If
+  `NON_EXPORT` is missing as well, a full charge from the grid (`full_charge_allow_grid`) that waits
+  for its measurement (`full_charge_completion` `measurement`) is rejected. EOS only logs a warning
+  if the interval comes from the battery profile. While such a full charge is held, and also with
+  an inverter that cannot charge from the grid, runs fail with the battery, the time slot and the
+  reason.
+- If you change the list and the next run gives no new plan, EOS checks the rest of the last plan.
+  If a battery needs a mode there that is no longer in its list, its instructions are removed from
+  the plan. The instructions of the other devices stay. Without another device, you can still read
+  the plan, but its `valid_until` is set to the time of that run. EOS does not take back the last
+  command it already sent to a device.
+- The value of the energy left at the end of the control horizon assumes that every battery can be
+  held (`NON_EXPORT`) and that it saves grid import. In the mode `AUTO` it is zero if no battery has
+  `SELF_CONSUMPTION` in its list, also if the battery can sell the energy or cap import peaks.
 
 The electrical instruction plan expires at `valid_until`, the end of its control horizon.
 An adapter that schedules instructions locally must also expire them at this time. The

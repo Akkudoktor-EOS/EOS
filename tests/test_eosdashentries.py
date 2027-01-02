@@ -678,4 +678,4 @@ class TestNoAnswer:
 
     def test_prediction(self) -> None:
         page = to_xml(prediction.Prediction("localhost", 8503))
-        assert "Can not retrieve configuration" in page
+        assert "Can not retrieve predictions" in page

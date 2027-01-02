@@ -387,6 +387,7 @@ class TestWritersDuringBackup:
 
         await get_prediction().save()
         assert await get_database().count_records(namespace="pvakkuadapt.samples") == 1
+        await last.delete_by_datetime()  # The provider is a singleton, other tests use it too.
 
     @pytest.mark.asyncio
     async def test_a_change_of_the_database_during_a_backup_keeps_the_saves_working(
@@ -477,6 +478,38 @@ class TestWritersDuringBackup:
         with pytest.raises(RuntimeError, match="no answer"):
             PVLearningStore(tmp_path / "second.sqlite3")
         assert set(folder.iterdir()) == before
+
+
+class TestLockedDatabase:
+    """Another program, e.g. a tool for SQLite files, locks the database of EOS."""
+
+    @pytest.mark.parametrize("backend", ["SQLite"], indirect=True)
+    @pytest.mark.asyncio
+    async def test_the_predictions_wait_only_once_for_the_lock(self, backend: str) -> None:
+        """Each provider would wait 5 s, and the predictions are not updated meanwhile."""
+        providers: list[Any] = get_prediction().providers[:3]
+        await get_prediction().save()
+        time = to_datetime("2026-08-01T12:00Z")
+        for provider in providers:
+            await provider.insert_by_datetime(provider.record_class()(date_time=time))
+        database = get_database()
+        assert isinstance(database._db, SQLiteDatabase) and database._db.conn is not None
+        database._db.conn.execute("PRAGMA busy_timeout = 10")
+
+        other = sqlite3.connect(database.storage_path / "data.db", isolation_level=None)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            with pytest.raises(RuntimeError, match="database is locked") as error:
+                await get_prediction().save()
+        finally:
+            other.close()
+        assert str(error.value).count("fails on save") == 1
+
+        await get_prediction().save()
+        namespaces = [provider.db_namespace() for provider in providers]
+        assert [await database.count_records(namespace=name) for name in namespaces] == [1, 1, 1]
+        for provider in providers:  # The providers are singletons, other tests use them too.
+            await provider.delete_by_datetime()
 
 
 class TestAddonBackup:

@@ -11,6 +11,7 @@ and manipulation of configuration and generic data in a clear, scalable, and str
 import asyncio
 import difflib
 import json
+import sqlite3
 import traceback
 from abc import abstractmethod
 from collections.abc import KeysView, Mapping, MutableMapping, Sequence
@@ -3237,6 +3238,8 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
         """Save data records of all providers to persistent storage.
 
         If a provider fails, the others are saved before the error is raised.
+        Only if another program locks the SQLite database, the first failure ends the save: each
+        of the others would wait for the same lock. Unsaved changes stay pending for the next save.
 
         Returns:
             True if all providers saved successfully, False if any provider saved nothing.
@@ -3256,6 +3259,11 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
                     error = f"Provider {provider.provider_id()} fails on save: {ex}"
                     logger.error(error)
                     errors.append(error)
+                    if (
+                        isinstance(ex, sqlite3.OperationalError)
+                        and getattr(ex, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
+                    ):
+                        break  # Each of the others would wait for the same lock until its timeout
         if errors:
             raise RuntimeError("; ".join(errors))
         return result

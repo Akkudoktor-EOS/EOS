@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import importlib
 import json
 import math
 import os
@@ -27,6 +28,27 @@ from typing import (
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
+# NumPy can fail before EOS logging is configured, including via pandas below.
+try:
+    importlib.import_module("numpy")
+except RuntimeError as exc:
+    if "NumPy was built with baseline optimizations" in str(exc):
+        try:
+            print(
+                "EOS cannot start: NumPy requires CPU instructions that are not available. "
+                "If running in a virtual machine, shut it down and configure a compatible CPU "
+                "model (for example x86-64-v2 in Proxmox or CPU passthrough in QNAP "
+                "Virtualization Station), if supported by the host. Then restart the VM. "
+                "If the physical CPU lacks the required instructions, use a compatible host. "
+                "See the error below for the missing instructions and the installation guide: "
+                "https://akkudoktor-eos.readthedocs.io/en/latest/develop/install.html"
+                "#numpy-x86-v2-startup-error",
+                file=sys.stderr,
+            )
+        except (OSError, ValueError):
+            pass  # Preserve the original NumPy error if stderr is unavailable.
+    raise
+
 import pandas as pd
 import psutil
 import uvicorn
@@ -50,7 +72,10 @@ from akkudoktoreos.config.config import (
     SettingsEOS,
     configuration_change,
 )
-from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configabc import (
+    is_home_assistant_addon,
+    validating_partial_update,
+)
 from akkudoktoreos.config.configencrypt import (
     PASSWORD_MIN_LENGTH,
     decrypt_config,
@@ -1325,7 +1350,8 @@ def fastapi_config_put(
                 direct_marketing=uses_direct_marketing(body, config.feedintariff),
             )
             if converted is not devices:
-                settings.devices = DevicesCommonSettings.model_validate(converted)
+                with validating_partial_update():
+                    settings.devices = DevicesCommonSettings.model_validate(converted)
         if settings.optimization and isinstance(body.get("optimization"), dict):
             settings.optimization = OptimizationCommonSettings.model_validate(
                 client_optimization_settings(body["optimization"])
@@ -3532,14 +3558,18 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
     return RedirectResponse(url=_docs_url(request), status_code=303)
 
 
-def setup_eos_config(config_eos: ConfigEOS) -> None:
+def setup_eos_config(config_eos: ConfigEOS, *, log_adaptive_pv_warning: bool = True) -> None:
     """Set up logging and the server address defaults from the configuration.
 
-    Called once per process that serves the app: by ``run_eos()``, and by the
-    app's lifespan in the worker process of uvicorn's auto-reload.
+    Called by ``run_eos()``, and by the app's lifespan in the worker process of
+    uvicorn's auto-reload. In reload mode ``run_eos()`` passes
+    ``log_adaptive_pv_warning=False`` so only the serving worker emits the
+    initial adaptive PV database warning.
 
     Args:
         config_eos: The EOS configuration of this process.
+        log_adaptive_pv_warning: Whether to emit the initial adaptive PV
+            database warning once logging is configured.
 
     Raises:
         RuntimeError: If no server port is set after applying the defaults.
@@ -3550,6 +3580,8 @@ def setup_eos_config(config_eos: ConfigEOS) -> None:
 
     # Make logger track logging changes in config
     config_eos.track_nested_value("/logging", logging_track_config)
+    if log_adaptive_pv_warning:
+        config_eos.log_adaptive_pv_database_warning(force=True)
 
     # Ensure host and port config settings are at least set to default values
     if config_eos.server.host is None:
@@ -3581,7 +3613,7 @@ def run_eos() -> None:
     # get_config(init=True) creates the configuration, includes also ARGV args.
     # This should not be done before nor later
     config_eos = get_config(init=True)
-    setup_eos_config(config_eos)
+    setup_eos_config(config_eos, log_adaptive_pv_warning=not config_eos.server.reload)
     config_eos.log_overridden_file_secrets()
     config_eos.log_unknown_environment(provided_names)
     _, unknown_arguments = cli_parse_args()
