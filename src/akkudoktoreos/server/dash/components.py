@@ -1,8 +1,9 @@
+import hashlib
 import json
 import re
 from typing import Any, Callable, Optional, Union
 
-from fasthtml.common import H1, Button, Div, Li, Nav, Select, Ul
+from fasthtml.common import FT, H1, Button, Div, Li, Nav, Script, Select, Ul
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     H3,
@@ -27,7 +28,7 @@ from monsterui.franken import (  # Select: Does not work - using Select from Fas
     UkIcon,
 )
 
-from akkudoktoreos.server.dash.context import request_url_for
+from akkudoktoreos.server.dash.context import ASSETS_DIRECTORY, request_url_for
 from akkudoktoreos.server.dash.markdown import Markdown
 from akkudoktoreos.server.dash.translation import translate as tr
 
@@ -1374,41 +1375,27 @@ def DashboardFooter(*c: Any, path: str) -> Card:
     )
 
 
-# Keeps the mark of the open page in the menu. htmx changes the address before it swaps a page in,
-# and not for a page that fails to load. A page from the history brings the menu of that time.
-MARK_OPEN_TAB_JS = """
-(function () {
-    let width = 0;
-    function markOpenTab() {
-        const menu = document.getElementById("dashboard-menu");
-        if (!menu) return;
-        const tabs = [...menu.querySelectorAll("button[hx-get]")];
-        const current = tabs.find((tab) =>
-            new URL(tab.getAttribute("hx-get"), location.href).pathname === location.pathname);
-        // The start page has no tab of its own. It keeps the mark of the tab that it opens.
-        if (current) {
-            tabs.forEach((tab) => tab.removeAttribute("aria-current"));
-            current.setAttribute("aria-current", "page");
-        }
-        // On a narrow screen the menu scrolls sideways
-        const open = menu.querySelector("[aria-current]");
-        width = menu.clientWidth;
-        if (open) menu.scrollLeft = open.offsetLeft - (menu.clientWidth - open.offsetWidth) / 2;
-    }
-    for (const event of [
-        "DOMContentLoaded",
-        "htmx:pushedIntoHistory",
-        "htmx:replacedInHistory",
-        "htmx:historyRestore",
-    ]) document.addEventListener(event, markOpenTab);
-    // A phone that turns. Scrolling on a phone changes only the height. The width of the window does
-    // not tell: on a phone it can be the width of the content, the same in both directions.
-    window.addEventListener("resize", () => {
-        const menu = document.getElementById("dashboard-menu");
-        if (menu && menu.clientWidth !== width) markOpenTab();
-    });
-})();
-"""
+class AssetScript:
+    """The script element that loads a JavaScript file of EOSdash from ``dash/assets/js/``.
+
+    The page headers are created once for all requests, but the URL depends on the Ingress path of
+    the request. So the element is built when the page is rendered. The URL has a hash of the
+    content, so that browsers may keep the file and still load a changed one.
+    """
+
+    def __init__(self, filename: str) -> None:
+        """Read the file for the hash in its URL.
+
+        Args:
+            filename (str): Name of the file in ``dash/assets/js/``.
+        """
+        content = (ASSETS_DIRECTORY / "js" / filename).read_bytes()
+        version = hashlib.sha256(content).hexdigest()[:12]
+        self.path = f"/eosdash/assets/js/{filename}?v={version}"
+
+    def __ft__(self) -> FT:
+        """Build the script element for the current request."""
+        return Script(src=request_url_for(self.path))
 
 
 def DashboardTabs(dashboard_items: dict[str, str], active_path: Optional[str] = None) -> Nav:
@@ -1418,7 +1405,7 @@ def DashboardTabs(dashboard_items: dict[str, str], active_path: Optional[str] = 
         dashboard_items (dict[str, str]): A dictionary of dashboard items where keys are item names
             and values are paths for navigation.
         active_path (Optional[str]): Path of the open page. Its tab is marked. In the browser
-            ``MARK_OPEN_TAB_JS`` moves the mark.
+            ``assets/js/menu.js`` moves the mark.
 
     Returns:
         Nav: The menu. It scrolls sideways on a narrow screen.

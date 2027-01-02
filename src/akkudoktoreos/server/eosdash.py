@@ -49,7 +49,7 @@ from akkudoktoreos.server.dash.bokeh import (
     RELEASE_CHARTS_JS,
     BokehJS,
 )
-from akkudoktoreos.server.dash.components import MARK_OPEN_TAB_JS, Page, TabLoader
+from akkudoktoreos.server.dash.components import AssetScript, Page, TabLoader
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
@@ -245,7 +245,7 @@ if not favicon_filepath.exists():
 hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
-    Script(MARK_OPEN_TAB_JS),
+    AssetScript("menu.js"),
     Theme.green.headers(highlightjs=True),
     # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
     # the copy button makes the browser compute the styles again for every block. So highlight
@@ -972,6 +972,8 @@ def get_eosdash_bokehjs(filename: str) -> Response:
 def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     """Serve static assets for EOSdash safely.
 
+    Browsers may keep a file whose URL has a version, see ``AssetScript``.
+
     Args:
         request (Request): The incoming FastHTML request.
         filepath (str): Relative path of the asset under dash/assets/.
@@ -991,7 +993,12 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     if not asset_filepath.exists() or not asset_filepath.is_file():
         return JSONResponse({"error": "File not found"}, status_code=404)
 
-    return FileResponse(path=asset_filepath)
+    headers = (
+        {"Cache-Control": "public, max-age=31536000, immutable"}
+        if "v" in request.query_params
+        else None
+    )
+    return FileResponse(path=asset_filepath, headers=headers)
 
 
 # ----------------------

@@ -384,6 +384,21 @@ class TestAssets:
         assert "content-language" not in response.headers
         assert "Cookie" in client.get("/eosdash/health").headers["vary"]
 
+    @pytest.mark.parametrize("ingress", ["", INGRESS])
+    def test_scripts_are_files_that_browsers_keep(self, client: TestClient, ingress: str) -> None:
+        """The page links the scripts of EOSdash, also below the Ingress path."""
+        page = client.get("/", headers={"X-Ingress-Path": ingress} if ingress else {})
+        scripts = BeautifulSoup(page.text, "html.parser").select('script[src*="/assets/js/"]')
+        urls = [str(script["src"]) for script in scripts]
+        assert [url.partition("?v=")[0] for url in urls] == [f"{ingress}/eosdash/assets/js/menu.js"]
+        for url in urls:
+            response = client.get(url.removeprefix(ingress))
+            assert response.status_code == 200
+            assert "javascript" in response.headers["content-type"]
+            assert "immutable" in response.headers["cache-control"]
+            assert response.headers["vary"] == "Accept-Encoding"
+        assert "cache-control" not in client.get("/eosdash/assets/logo.png").headers
+
     @pytest.mark.parametrize(
         "path, status", [("missing.png", 404), ("%2e%2e/plan.py", 403), ("%2Fetc/hosts", 403)]
     )
