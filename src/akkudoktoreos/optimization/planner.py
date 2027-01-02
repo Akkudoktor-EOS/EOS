@@ -16,6 +16,7 @@ import numpy as np
 from loguru import logger
 
 from akkudoktoreos.core.emplan import PlanningRejection
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.devices.models.thermal import clip_heat_plan
 from akkudoktoreos.optimization.kernel.problem import Plan
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
@@ -37,6 +38,7 @@ from akkudoktoreos.optimization.search import (
     check_plan,
     shift_plan,
 )
+from akkudoktoreos.optimization.search.actions import held_action, held_slots
 from akkudoktoreos.optimization.solution import (
     PlanningOutcome,
     build_outcome,
@@ -154,11 +156,39 @@ def run_planning(
     Raises:
         ValueError: For an unknown device id, device ids whose results would overwrite each
             other, an electrical plan that violates the allowed control values, an objective
-            that is not finite, or a control no operation mode carries.
+            that is not finite, a control no operation mode carries, or an action a battery
+            has to take but does not support.
     """
     check_output_names(task)
+    check_supported_modes(task)
     affected = devices_of(task, changed_devices)
     return _plan(task, previous, affected, plan_ttl_seconds)
+
+
+def check_supported_modes(task: PlanningTask) -> None:
+    """Check that every battery has an action among the operation modes it supports.
+
+    Raises:
+        PlanningRejection: If a battery supports neither NON_EXPORT nor IDLE and cannot
+            discharge, or if the full charge it has to hold needs NON_EXPORT.
+    """
+    problem = task.problem
+    for battery, unit in enumerate(problem.batteries):
+        if task.search.supports(battery, BatteryOperationMode.NON_EXPORT):
+            continue
+        reason = None
+        if held_slots(problem, battery) and held_action(problem, battery).grid_charge <= 0.0:
+            reason = "holding its full charge without grid charging"
+        elif not task.search.pv_switchable_of(battery) and (
+            unit.max_discharge_power_w <= 0.0 or unit.capacity_wh <= 0.0
+        ):
+            reason = "a battery that can neither discharge nor idle"
+        if reason:
+            raise PlanningRejection(
+                f"Battery {task.battery_ids[battery]}, slot 0 ({task.grid.start.isoformat()}): "
+                f"{reason} needs the operation mode NON_EXPORT, which is not in its "
+                "supported_operation_modes."
+            )
 
 
 def _hold_valid_heat(

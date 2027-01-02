@@ -35,7 +35,7 @@ from akkudoktoreos.optimization.forecast import ForecastCoverageError
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, compare_datetimes, to_datetime
 
 if TYPE_CHECKING:
     # The device by device optimizer is imported on first use (it needs numba).
@@ -210,6 +210,54 @@ class EnergyManagement(
             Optional[EnergyManagementPlan]: The latest energy management plan or None.
         """
         return cls._plan
+
+    @classmethod
+    def _drop_unsupported_instructions(cls) -> None:
+        """Remove the instructions of the batteries that no longer support the latest plan.
+
+        Called when a run gave no new plan. A battery loses all its instructions if its running
+        or a later one needs an operation mode that ``supported_operation_modes`` does not
+        contain (any more): only the last one would otherwise stay active without an end. The
+        instructions of the other devices stay. Without another device, the plan keeps the
+        instructions to read, but is no longer valid.
+        """
+        plan = cls._plan
+        supported = {
+            battery.device_id: battery.supported_operation_modes
+            for battery in (cls.config.devices.batteries or {}).values()
+            if battery.supported_operation_modes is not None
+        }
+        if plan is None or not supported:
+            return
+        now = to_datetime(in_timezone=cls.config.general.timezone)
+        if plan.valid_until is not None and compare_datetimes(plan.valid_until, now).le:
+            return
+        remaining = plan.get_active_instructions(now) + [
+            instruction
+            for instruction in plan.instructions
+            if compare_datetimes(instruction.execution_time, now).gt
+        ]
+        dropped: set[str] = set()
+        for instruction in remaining:
+            battery_id = instruction.resource_id
+            modes = supported.get(battery_id)
+            mode = getattr(instruction, "operation_mode_id", None)
+            if modes is None or mode is None or mode in modes or battery_id in dropped:
+                continue
+            dropped.add(battery_id)
+            logger.error(
+                "The latest plan needs the operation mode {} of battery {} at {}, which is not in "
+                "its supported_operation_modes. The plan does not control it any more.",
+                mode,
+                battery_id,
+                instruction.execution_time,
+            )
+        if dropped:
+            instructions = [i for i in plan.instructions if i.resource_id not in dropped]
+            if instructions:
+                cls._plan = plan.model_copy(update={"instructions": instructions})
+            else:  # The plan would show nothing any more: end it instead.
+                cls._plan = plan.model_copy(update={"valid_until": now})
 
     @classmethod
     def optimization_solution(cls) -> Optional[OptimizationSolution]:
@@ -490,6 +538,7 @@ class EnergyManagement(
                 # A failed planning is loud: the cause goes to the caller, no plan is made up.
                 logger.exception(f"{algorithm}: Energy management optimization failed.")
                 events.append(DiagnosticEvent.OPTIMIZATION_FAILED)
+                self._drop_unsupported_instructions()
                 raise
 
             # Publish a consistent set without yielding to another coroutine.

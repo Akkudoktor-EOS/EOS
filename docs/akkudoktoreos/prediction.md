@@ -476,6 +476,9 @@ Configuration options:
 
 - `feedintariff`: Feed in tariff configuration.
 
+  - `direct_marketing_enabled`: Allows the optimization to discharge batteries into the grid, also
+    with a fixed feed-in tariff. Off by default, see
+    [Battery export to the grid](optimohmrakel42.md#battery-export-to-the-grid).
   - `provider`: Feed in tariff provider id of provider to be used. Without a provider the
     planning has no remuneration: it plans with a feed-in tariff of 0 and logs a warning once. A
     provider that delivers no values stops the planning.

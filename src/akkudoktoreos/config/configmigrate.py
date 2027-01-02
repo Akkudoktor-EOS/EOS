@@ -28,14 +28,15 @@ from typing import (
 from loguru import logger
 from pydantic import ValidationError
 
-from akkudoktoreos.config.configabc import validating_with
-from akkudoktoreos.core.pydantic import BaseModel
+from akkudoktoreos.config.configabc import validating_partial_update, validating_with
+from akkudoktoreos.core.pydantic import BaseModel, deep_merge
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DEVICE_MAP_GROUPS
 from akkudoktoreos.devices.settings.formersettings import (
     FORMER_FIELDS,
     PROFILE_KEYS,
     convert_former_device,
+    convert_former_source,
     has_former_fields,
     is_former_version,
     move_former_import_limit,
@@ -839,9 +840,16 @@ def migrate_config_data(
 
     Raises:
         ValueError: If a value is not valid and `reject_invalid` is set. The devices and the
-            planning settings are always checked.
+            planning settings are always checked, except for what depends on settings that only
+            the environment may hold.
     """
-    with validating_with(_site_settings(config_data, overrides)):
+    # The environment can hold device settings the data depends on. The setup checks them together,
+    # and for a file _check_devices_with() before the migrated one replaces it.
+    if overrides is None or any(source.get("devices") for source in overrides):
+        partial: contextlib.AbstractContextManager[None] = validating_partial_update()
+    else:
+        partial = contextlib.nullcontext()
+    with validating_with(_site_settings(config_data, overrides)), partial:
         return _migrate_config_data(config_data, reject_invalid)
 
 
@@ -1295,6 +1303,33 @@ def write_config_file(config_file: Path, content: str) -> None:
         _replace_config_file(config_file, content, backup_file)
 
 
+def _check_devices_with(settings: Dict[str, Any], overrides: List[Dict[str, Any]]) -> None:
+    """Check what the migration left out as the environment may hold what a device depends on.
+
+    Any other error of the devices is left to the setup, which checks all settings together.
+
+    Args:
+        settings: The migrated content of the file.
+        overrides: Settings that override the file, see ``migrate_config_data``.
+
+    Raises:
+        ValueError: If the devices are not valid together with the overrides.
+    """
+    from akkudoktoreos.devices.devices import DevicesCommonSettings
+
+    devices: Dict[str, Any] = {}
+    with validating_with(_site_settings(settings, overrides)):
+        try:
+            for source in (settings, *reversed(overrides)):
+                devices = deep_merge(devices, convert_former_source(source).get("devices") or {})
+            with validating_partial_update():
+                DevicesCommonSettings.model_validate(devices)
+        except ValueError:
+            return
+        with _validating_section("devices"):
+            DevicesCommonSettings.model_validate(devices)
+
+
 def migrate_file_data(
     config_data: Dict[str, Any], overrides: Optional[List[Dict[str, Any]]] = None
 ) -> Dict[str, Any]:
@@ -1313,7 +1348,10 @@ def migrate_file_data(
         new_config = migrate_config_data(
             _strip_computed_fields(config_data, SettingsEOSDefaults), overrides or []
         )
-        return remove_empty(settings_file_data(new_config))
+        settings = remove_empty(settings_file_data(new_config))
+        if overrides and any(source.get("devices") for source in overrides):
+            _check_devices_with(settings, overrides)
+        return settings
     except Exception as e:
         raise MigrationError(f"The configuration file could not be migrated: {e}") from e
 

@@ -179,10 +179,17 @@ class TestGetRequests:
 
         assert received == [shown, query]
 
+    @pytest.mark.parametrize(
+        ("page", "url"),
+        [
+            ("Prediction", "/eosdash/prediction"),
+            ("PredictionDetails", "/eosdash/prediction/details"),
+        ],
+    )
     def test_prediction_gets_only_the_dark_mode(
-        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, page: str, url: str
     ) -> None:
-        """A link gives the Prediction page only its dark mode.
+        """A link gives the Prediction page and its details only the dark mode.
 
         The page reads no action, so the test has no POST control.
         """
@@ -193,10 +200,10 @@ class TestGetRequests:
             received.append(data)
             return ""
 
-        monkeypatch.setattr(dash, "Prediction", render)
+        monkeypatch.setattr(dash, page, render)
         link = {"dark": "true", "action": "update", "key": "general.longitude", "value": "1.11"}
 
-        assert client.get("/eosdash/prediction", params=link).status_code == 200
+        assert client.get(url, params=link).status_code == 200
 
         assert received == [{"dark": "true"}]
 
@@ -292,11 +299,15 @@ class TestStartPage:
     """The start page opens the menu tab that helps the user now."""
 
     @pytest.mark.parametrize(
-        "areas, path",
+        "areas, plan_status, path",
         [
-            pytest.param({"pv": ["No provider."]}, "/eosdash/wizard", id="setup-open"),
-            pytest.param({"pv": [], "weather": ["-"], "measurements": ["-"]}, PLAN, id="optional-open"),
-            pytest.param(None, PLAN, id="eos-does-not-answer"),
+            pytest.param({"pv": ["No provider."]}, 404, "/eosdash/wizard", id="setup-open"),
+            pytest.param({"pv": ["No provider."]}, None, "/eosdash/wizard", id="plan-unknown"),
+            pytest.param({"horizon": ["DISABLED"]}, 200, PLAN, id="plan-by-rest"),
+            pytest.param(
+                {"pv": [], "weather": ["-"], "measurements": ["-"]}, 404, PLAN, id="optional-open"
+            ),
+            pytest.param(None, None, PLAN, id="eos-does-not-answer"),
         ],
     )
     def test_opens_setup_until_eos_can_plan(
@@ -305,9 +316,19 @@ class TestStartPage:
         client: TestClient,
         monkeypatch: pytest.MonkeyPatch,
         areas: Optional[dict[str, list[str]]],
+        plan_status: Optional[int],
         path: str,
     ) -> None:
         """The start page marks the tab and loads its page with the color scheme of the browser."""
+
+        def get(url: str, **kwargs: Any) -> requests.Response:
+            if plan_status is None or not url.endswith("/v1/energy-management/plan"):
+                raise requests.exceptions.ConnectionError
+            answer = requests.Response()
+            answer.status_code = plan_status
+            return answer
+
+        monkeypatch.setattr(dash.requests, "get", get)
         readiness = None if areas is None else ConfigReadiness(ready=False, areas=areas)
         monkeypatch.setattr(dash, "get_readiness", lambda *args: readiness)
 

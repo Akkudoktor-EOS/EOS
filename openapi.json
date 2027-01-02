@@ -4790,6 +4790,39 @@
               "OHMRAKEL42"
             ]
           },
+          "supported_operation_modes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "IDLE",
+                    "SELF_CONSUMPTION",
+                    "NON_EXPORT",
+                    "FORCED_CHARGE",
+                    "GRID_SUPPORT_EXPORT"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supported Operation Modes",
+            "description": "Operation modes the battery can carry out. The plan uses only these. None means all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and NON_EXPORT is required, because the other modes are not possible in every state of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with 'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with 'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left out. A periodic full charge with 'full_charge_allow_grid' and 'full_charge_completion' 'measurement' needs FORCED_CHARGE or NON_EXPORT. Stationary batteries only: leave it out for electric vehicles.",
+            "examples": [
+              null,
+              [
+                "IDLE",
+                "SELF_CONSUMPTION",
+                "FORCED_CHARGE"
+              ]
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
           "min_soc_percentage": {
             "type": "integer",
             "maximum": 100.0,
@@ -5348,6 +5381,39 @@
             "examples": [
               false,
               true
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "supported_operation_modes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "IDLE",
+                    "SELF_CONSUMPTION",
+                    "NON_EXPORT",
+                    "FORCED_CHARGE",
+                    "GRID_SUPPORT_EXPORT"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supported Operation Modes",
+            "description": "Operation modes the battery can carry out. The plan uses only these. None means all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and NON_EXPORT is required, because the other modes are not possible in every state of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with 'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with 'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left out. A periodic full charge with 'full_charge_allow_grid' and 'full_charge_completion' 'measurement' needs FORCED_CHARGE or NON_EXPORT. Stationary batteries only: leave it out for electric vehicles.",
+            "examples": [
+              null,
+              [
+                "IDLE",
+                "SELF_CONSUMPTION",
+                "FORCED_CHARGE"
+              ]
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -10210,7 +10276,7 @@
           "direct_marketing_enabled": {
             "type": "boolean",
             "title": "Direct Marketing Enabled",
-            "description": "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
+            "description": "Allow OHMRAKEL42 to discharge batteries into the grid when the sale is worth more than keeping the energy for later, also with a fixed feed-in tariff. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
             "default": false
           },
           "provider": {
@@ -10259,7 +10325,7 @@
           "direct_marketing_enabled": {
             "type": "boolean",
             "title": "Direct Marketing Enabled",
-            "description": "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
+            "description": "Allow OHMRAKEL42 to discharge batteries into the grid when the sale is worth more than keeping the energy for later, also with a fixed feed-in tariff. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
             "default": false
           },
           "provider": {

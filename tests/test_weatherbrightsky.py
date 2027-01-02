@@ -155,6 +155,7 @@ async def test_update_data(mock_get, provider, sample_brightsky_1_json, cache_st
     mock_get.return_value = mock_response
 
     cache_store.clear(clear_all=True)
+    await provider.delete_by_datetime()  # The singleton can hold records of other tests.
 
     # Call the method
     ems_eos = get_ems()

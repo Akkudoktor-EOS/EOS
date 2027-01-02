@@ -61,7 +61,7 @@ from akkudoktoreos.server.dash.context import (
 )
 from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
-from akkudoktoreos.server.dash.prediction import Prediction
+from akkudoktoreos.server.dash.prediction import Prediction, PredictionDetails
 from akkudoktoreos.server.dash.profile import Profile
 from akkudoktoreos.server.dash.translation import (
     COOKIE_NAME,
@@ -489,17 +489,39 @@ PLAN_PATH = "/eosdash/plan"
 SETUP_AREAS = ("location", "horizon", "pv", "prices", "load", "devices")
 
 
+def has_plan(eos_host: str, eos_port: Union[str, int]) -> bool:
+    """Tell whether the EOS server has a plan.
+
+    EOS can have one although its energy management is disabled: ``POST /v1/optimize`` makes a
+    plan in each mode.
+
+    Args:
+        eos_host: The hostname or IP of the EOS server.
+        eos_port: The port of the EOS server.
+
+    Returns:
+        True if EOS has a plan, False if it has none or does not answer.
+    """
+    try:
+        result = requests.get(f"http://{eos_host}:{eos_port}/v1/energy-management/plan", timeout=10)
+    except requests.exceptions.RequestException:
+        return False
+    return result.ok
+
+
 def start_path() -> str:
     """Return the path of the menu tab that the start page opens.
 
     Returns:
-        The path of the setup assistant while EOS can not make a plan with its configuration. Else
-        the path of the Plan page, also if EOS does not answer: that page shows the error.
+        The path of the setup assistant while EOS has no plan and can not make one with its
+        configuration. Else the path of the Plan page, also if EOS does not answer: that page
+        shows the error.
     """
-    readiness = get_readiness(*eos_server())
-    if readiness is not None and any(readiness.areas.get(area) for area in SETUP_AREAS):
-        return WIZARD_PATH
-    return PLAN_PATH
+    server = eos_server()
+    readiness = get_readiness(*server)
+    if readiness is None or not any(readiness.areas.get(area) for area in SETUP_AREAS):
+        return PLAN_PATH
+    return PLAN_PATH if has_plan(*server) else WIZARD_PATH
 
 
 @app.get("/")
@@ -936,6 +958,20 @@ def get_eosdash_prediction(request: Request, data: dict) -> Union[str, Dashboard
         The Prediction page for a swap of htmx, and the whole page for each other request.
     """
     return tab_page(request, Prediction(*eos_server(), display_parameters(data, "dark")))
+
+
+@app.get("/eosdash/prediction/details")
+def get_eosdash_prediction_details(request: Request, data: dict) -> tuple[Div, Div]:
+    """Serve the details of the Prediction page, which it loads when a person needs them.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Optional query data. The route gives the page only the dark mode.
+
+    Returns:
+        PredictionDetails: The charts of the weather and of the entire forecast.
+    """
+    return PredictionDetails(*eos_server(), display_parameters(data, "dark"))
 
 
 @app.get("/eosdash/health")
