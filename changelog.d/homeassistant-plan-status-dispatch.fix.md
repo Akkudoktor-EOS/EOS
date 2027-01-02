@@ -1,1 +1,1 @@
-Der Home-Assistant-Planstatus behält gültige Anweisungen ausgewählter Haushaltsgeräte, wenn ein Dispatch nur Batterie- und Fahrzeuganweisungen sendet.
+The Home Assistant plan status keeps valid appliance instructions when dispatch sends only battery and vehicle instructions.
