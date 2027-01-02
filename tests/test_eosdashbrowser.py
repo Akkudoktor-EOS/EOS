@@ -465,6 +465,47 @@ class TestEOSdashInBrowser:
             assert pv_planes() == [draft, "Edited"]
             pv_planes("First", "Edited")
 
+    def _open_new_plane(self, dash: DashPage, name: str) -> Page:
+        """Open the PV step and name a new plane there."""
+        dash.page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")
+        dash.page.get_by_text("Add PV plane", exact=True).click()
+        dash.page.fill("#pv-plane-new-name", name)
+        return dash.page
+
+    def _save_without_answer(self, page: Page, form: str) -> None:
+        """Save a plane. EOSdash stores it, but its answer does not reach the browser."""
+
+        def disconnect(route: Route) -> None:
+            if "action=save_pv_plane" in (route.request.post_data or ""):
+                route.fetch()
+            route.abort("failed")
+
+        page.route("**/eosdash/wizard", disconnect)
+        page.locator(f"{form} button[type=submit]").click()
+        page.locator("[data-pv-no-answer-warning]").wait_for()
+        page.unroute("**/eosdash/wizard", disconnect)
+
+    def test_pv_draft_is_not_saved_again_without_an_answer(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A checked draft needs a new check if EOSdash does not answer its next save either.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "Second")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane",))
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        self._save_without_answer(page, DRAFT_FORM)
+        page.fill("#pv-plane-new-name", "Edited")
+        page.locator(f"{DRAFT_FORM} button[type=submit]").click()
+        page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        assert page.locator(f"{DRAFT_FORM} button[type=submit]").is_disabled()
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        unconfirmed = page.locator(f"{DRAFT_FORM} [name=unconfirmed]").input_value()
+        assert json.loads(unconfirmed)["form"]["name"] == "Second"
+        assert pv_planes() == ["First", "Second"]
+
     def test_pv_draft_and_the_entries_of_another_plane(
         self, dash: DashPage, pv_planes: Callable[..., list[Any]]
     ) -> None:

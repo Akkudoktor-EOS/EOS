@@ -40,6 +40,8 @@ PV_DRAFT_SCRIPT = r"""
     window.eosPvDraftInstalled = true;
     // The form of the last save stays on the page if EOSdash does not answer
     let restoring = false, saving = null, sent = null, sentValues = null, unavailable = false;
+    // The draft form of a request without an answer. It must not be sent again before its check.
+    let unanswered = null;
     function wizard() { return document.getElementById('wizard'); }
     function editor() { return document.getElementById('pv-plane-editor'); }
     function draftForm() { return document.querySelector('#wizard form[data-pv-draft-form="true"]'); }
@@ -92,7 +94,7 @@ PV_DRAFT_SCRIPT = r"""
         const draft = draftForm();
         if (draft && status === 'pending') store(draft);
         // Without the editor, e.g. for a provider without planes, the draft waits
-        if (draft || saving || restoring || !editor()) return;
+        if ((draft && draft !== unanswered) || saving || restoring || !editor()) return;
         const values = stored();
         if (!values) return;
         values.action = 'restore_pv_plane';
@@ -112,14 +114,15 @@ PV_DRAFT_SCRIPT = r"""
         const form = element && element.closest('form[data-pv-plane-form]');
         if (!form) return;
         const draft = draftForm();
-        if (draft ? draft === form : !stored()) {
+        const lost = form === unanswered && !form.elements.unconfirmed;
+        if (draft ? draft === form && !lost : !stored()) {
             sent = form;
             sentValues = Object.fromEntries(new FormData(form).entries());
             store(form);
             return;
         }
         event.preventDefault();
-        if (draft) {
+        if (draft && !lost) {
             tell('existing-draft');
         } else {
             // EOSdash did not answer the last save: first show the draft with its check
@@ -134,6 +137,7 @@ PV_DRAFT_SCRIPT = r"""
     document.addEventListener('htmx:afterRequest', event => {
         if (saving && event.detail.xhr === saving) {
             saving = null;
+            unanswered = event.detail.successful ? null : draftForm();
             setTimeout(refresh, 0);
         }
     });
