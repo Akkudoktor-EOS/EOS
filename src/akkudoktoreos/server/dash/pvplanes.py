@@ -534,7 +534,7 @@ def check_planes(
     )
     draft = {**data, "unconfirmed": ""}
     index = str(data.get("plane_index", "new"))
-    if stored and original is not None:
+    if stored:
         try:
             edited = _submitted_plane(data) != sent
         except ValueError:

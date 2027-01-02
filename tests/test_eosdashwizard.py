@@ -1214,14 +1214,14 @@ class TestWizardPVOutage:
         ("index", "current", "title", "text", "saved"),
         [
             ("new", ["old"], "Add PV plane", "No additional matching plane", ["old", "draft"]),
-            ("new", ["old", "sent"], "Add PV plane", "Plane 2 has", ["old", "sent", "draft"]),
+            ("new", ["old", "sent"], "Add PV plane", "Plane 2 matches the earlier save", None),
             ("0", ["old"], "1: old", "Your entries are kept", ["draft"]),
             ("0", ["sent"], "1: sent", "Your entries are kept", ["draft"]),
             ("0", ["draft"], None, "already has these values", None),
             ("0", ["other"], "Recover unsaved plane as new", "was changed", ["other", "draft"]),
             ("0", [], "Recover unsaved plane as new", "was changed", ["draft"]),
             # Another plane was deleted meanwhile: the changed plane has another number
-            ("1", ["sent"], "Recover unsaved plane as new", "Plane 1 has", ["sent", "draft"]),
+            ("1", ["sent"], "Recover unsaved plane as new", "Plane 1 matches the earlier save", None),
         ],
     )
     def test_checking_the_planes_keeps_the_draft_of_an_uncertain_save(
@@ -1274,9 +1274,16 @@ class TestWizardPVOutage:
         online = True
         page = BeautifulSoup(to_xml(Wizard("localhost", 8503, dict(data))), "html.parser")
         assert text in page.get_text()
+        form = page.select_one("details[open] > form")
+        if "matches the earlier save" in text:
+            assert page.select_one("input[name=unconfirmed]") is not None
+            assert form is not None and form.select_one("button[type=submit][disabled]") is not None
+            attempted = to_xml(Wizard("localhost", 8503, {**data, "action": "save_pv_plane"}))
+            assert "The save result is unknown." in attempted
+            assert [entry["name"] for entry in planes] == current
+            return
         assert page.select_one("input[name=unconfirmed]") is None
         assert "check_pv_planes" not in str(page)
-        form = page.select_one("details[open] > form")
         if saved is None:
             assert form is None
             return

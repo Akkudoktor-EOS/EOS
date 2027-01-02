@@ -1,1 +1,1 @@
-EOSdash vergleicht nach einer verlorenen Antwort die ursprünglich gesendete PV-Fläche mit der Konfiguration, auch wenn der Entwurf inzwischen bearbeitet wurde.
+EOSdash prevents an edited PV draft from adding a duplicate plane when readback finds the original save after a lost response.
