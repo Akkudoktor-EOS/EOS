@@ -72,7 +72,7 @@ from akkudoktoreos.config.configmigrate import (
     write_config_file,
 )
 from akkudoktoreos.config.configsecrets import ENVIRONMENT_ONLY, overridden_secrets
-from akkudoktoreos.config.readiness import is_unused_example
+from akkudoktoreos.config.readiness import hint_pv, is_unused_example
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
 from akkudoktoreos.core.database import DatabaseCommonSettings
@@ -1319,6 +1319,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     _force_documentation_mode: ClassVar[bool] = False
     # Device profile problems logged last, see _log_device_profile_problems().
     _device_profile_problems: ClassVar[tuple[tuple[str, ...], tuple[str, ...]]] = ((), ())
+    # Adaptive PV database warning logged last, see log_adaptive_pv_database_warning().
+    # None until the EOS server has set up its logging, and always in other processes.
+    _adaptive_pv_database_warning: ClassVar[Optional[tuple[str, ...]]] = None
 
     def __hash__(self) -> int:
         # ConfigEOS is a singleton
@@ -1852,6 +1855,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     # The settings are valid and in use. An error raised here would make the
                     # caller take back the runtime settings only.
                     logger.exception(f"The change of '{path}' did not take full effect.")
+        self.log_adaptive_pv_database_warning()
 
     def _tracked_values(self) -> dict[str, Any]:
         """Return the current values somebody tracks as plain data, see `track_nested_value`."""
@@ -1933,6 +1937,31 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         ConfigEOS._device_profile_problems = problems
         for message in errors:
             logger.error(message)
+        for message in warnings:
+            logger.warning(message)
+
+    def log_adaptive_pv_database_warning(self, *, force: bool = False) -> None:
+        """Warn when adaptive PV learning runs without a persistent database.
+
+        Logged when the warning state changes, not on every settings update. The EOS server
+        reports it first, with ``force``, once its configured logger is ready at the start.
+        Before that, and in other processes such as EOSdash, nothing is logged.
+        """
+        if self.documentation_mode():
+            return
+        if not force and ConfigEOS._adaptive_pv_database_warning is None:
+            return
+        warnings = tuple(
+            hint_pv(
+                {
+                    "pvforecast": {"provider": self.pvforecast.provider},
+                    "database": {"provider": self.database.provider},
+                }
+            )
+        )
+        if not force and warnings == ConfigEOS._adaptive_pv_database_warning:
+            return
+        ConfigEOS._adaptive_pv_database_warning = warnings
         for message in warnings:
             logger.warning(message)
 
@@ -2272,6 +2301,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if keys and keys[0] in ("devices", "general"):
             # Device settings and the data folder (user profiles) affect the batteries.
             self._log_device_profile_problems()
+        if keys and keys[0] in ("pvforecast", "database"):
+            self.log_adaptive_pv_database_warning()
 
     @classmethod
     def _remember(cls, setting: dict[str, Any], groups: set[SettingPath]) -> None:
