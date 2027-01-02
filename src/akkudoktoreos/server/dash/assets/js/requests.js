@@ -13,6 +13,7 @@
 //   before, can still replace the page. The new page stays locked until the answer comes. Then it
 //   loads again, and a box above all pages shows the message of the answer.
 // - If Back fails to load its page, the browser loads the address again.
+// - If a change gets no answer of EOSdash, the box says so, as the form still shows the new value.
 (function () {
     const CONTENT = ["page-content", "config-sections"];
     const CONTROLS = ["dashboard-menu", "dashboard-controls"];
@@ -65,7 +66,7 @@
         if (content) content.toggleAttribute("inert", active.some((lock) => lock.locksPage()));
         for (const id of CONTROLS) {
             const control = document.getElementById(id);
-            if (control) control.toggleAttribute("inert", active.some((lock) => lock.isSaving));
+            if (control) control.toggleAttribute("inert", isSaving());
         }
     }
     // htmx knows the forms of a new page only after this delay. Before that, the browser would send
@@ -75,8 +76,8 @@
             setTimeout(action, htmx.config.defaultSettleDelay);
         });
     }
-    function lock(xhr, locksPage, isSaving = false) {
-        locks.set(xhr, { locksPage, isSaving });
+    function lock(xhr, locksPage, saves = false) {
+        locks.set(xhr, { locksPage, saves });
         showLock();
         afterSettle(xhr, () => {
             locks.delete(xhr);
@@ -146,6 +147,20 @@
             .find(({ textContent }) =>
                 !key || textContent.includes(key + " ") || textContent.includes(key + ":"));
     }
+    // EOSdash did not answer a change, or refused the request with a text
+    function failureOf(xhr) {
+        const template = document.getElementById(MESSAGE + "-template");
+        const alert = template.content.querySelector("[role=alert]").cloneNode(true);
+        if (xhr.status === 403) alert.querySelector("pre").textContent = xhr.responseText;
+        return alert;
+    }
+    function isSaving() {
+        return [...locks.values()].some((lock) => lock.saves);
+    }
+    // Another document would not get the answer. The browser asks whether to leave.
+    window.addEventListener("beforeunload", (event) => {
+        if (isSaving()) event.preventDefault();
+    });
     // The message has to survive that the browser loads the page
     function reloadAddress() {
         const box = document.getElementById(MESSAGE);
@@ -239,15 +254,19 @@
         if (request.isTab) lock(xhr, () => request.order > shown);
         if (!request.isChange && !request.isReload) return;
         const focused = document.activeElement;
-        const isSaving = saves(requestConfig);
-        lock(xhr, () => isSaving || request.page === page, isSaving);
+        const isSave = saves(requestConfig);
+        lock(xhr, () => isSave || request.page === page, isSave);
         keepFocus(xhr, focused);
         if (!request.isChange) return;
         xhr.addEventListener("loadend", () => {
             forgetSavedPages();
-            if (!isSaving) return;
+            if (!isSave) return;
             saved = ++count;
-            if (request.page === page && !restoring && !backFailed) return;
+            const hasLeft = request.page !== page || restoring || backFailed;
+            const hasFailed = xhr.status < 200 || xhr.status >= 300;
+            // EOSdash shows the text of a 403 itself while the page is the same
+            if (hasFailed && (hasLeft || xhr.status !== 403)) showMessage(failureOf(xhr));
+            if (!hasLeft) return;
             const message = messageOf(xhr.responseText, requestConfig.parameters.key);
             if (message) showMessage(message);
             setTimeout(reload, htmx.config.defaultSettleDelay);
@@ -266,7 +285,7 @@
             restoring = null;
             backFailed = true;
             // Otherwise the answer of the change would get lost. reload() follows it.
-            if (![...locks.values()].some((lock) => lock.isSaving)) reloadAddress();
+            if (!isSaving()) reloadAddress();
         });
     });
     document.addEventListener("htmx:historyRestore", (event) => {

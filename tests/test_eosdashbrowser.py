@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         APIResponse,
         Browser,
         ConsoleMessage,
+        Dialog,
         Page,
         Request,
         Route,
@@ -1177,7 +1178,7 @@ class TestEOSdashInBrowser:
     def test_a_changed_value_is_not_lost(self, dash: DashPage, servers: dict[str, Any]) -> None:
         """EOSdash is locked while it saves a value, and then it shows the value or the error (#2062).
 
-        The case needs about 12 seconds. It loads the Config and the Setup page several times, and a
+        The case needs about 14 seconds. It loads the Config and the Setup page several times, and a
         late answer needs time to show that it changes nothing.
         """
         page = dash.page
@@ -1211,8 +1212,10 @@ class TestEOSdashInBrowser:
             message = page.locator("#dashboard-message")
             message.wait_for()
             assert text in message.inner_text()
-            bounds = message.bounding_box()
-            assert bounds and bounds["y"] >= 0
+            page.set_viewport_size({"width": 390, "height": 844})
+            button = message.get_by_role("button").bounding_box()
+            assert button and button["x"] + button["width"] <= 390 and button["y"] >= 0
+            page.set_viewport_size({"width": 1400, "height": 1000})
             message.get_by_role("button").click()
             assert message.count() == 0
 
@@ -1247,6 +1250,24 @@ class TestEOSdashInBrowser:
         route.fetch()
         route.fulfill(status=504)
         assert_shown("12.22")
+        assert_message("did not answer")
+
+        # The same without Back. The browser asks before it leaves the page meanwhile.
+        search_longitude()
+        change("12.23")
+        questions: list[str] = []
+
+        def stay(dialog: Dialog) -> None:
+            questions.append(dialog.type)
+            dialog.dismiss()
+
+        page.once("dialog", stay)
+        page.evaluate("() => { location.href = '/eosdash/about' }")
+        page.wait_for_timeout(100)
+        assert questions == ["beforeunload"]
+        puts.pop().fulfill(status=502)
+        assert_message("did not answer")
+        dash.errors.clear()
 
         # Back loads a page that was built before the change, and fails the second time. The browser
         # then loads the address, and the message of a change that EOS refuses still shows.
@@ -1332,6 +1353,17 @@ class TestEOSdashInBrowser:
         page.wait_for_load_state("networkidle")
         assert "less than or equal to 180" in dash.page_text()
         dash.errors.clear()
+
+        # Nor does a search that hides the setting
+        assert dash.open_tab("/eosdash/configuration") == 200
+        page.fill(SEARCH_BOX, "general.latitude")
+        change("999")
+        dash.swap(lambda: puts.pop().continue_())
+        page.wait_for_function("() => !document.querySelector('[inert]')")
+        assert box.count() == 0
+        assert "Can not set general.longitude" in str(
+            page.locator("#page-content [role=alert]").first.text_content()
+        )
 
         # Nor does this error show as the message of another change
         assert dash.open_tab("/eosdash/configuration") == 200

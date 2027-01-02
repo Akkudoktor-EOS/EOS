@@ -1059,11 +1059,20 @@ def Configuration(
 
         section_components.append(ConfigSection(category, *cards, open=open_section))
 
+    # The search can hide the card that shows the error of this change
+    changed_key = str(data.get("key")) if data and data.get("action") else ""
+    hidden_error = config_update_latest.get(changed_key, {}).get("error")
+    if any(
+        f"{changed_key}.".startswith(f"{name}.") for cards in sections.values() for name in cards
+    ):
+        hidden_error = None
+
     return Div(
         Grid(
             ConfigMenu,
             SearchBar,
         ),
+        UpdateError(str(hidden_error)) if hidden_error else None,
         Div(*section_components, id="config-sections", cls="space-y-4"),
         cls="space-y-4",
     )

@@ -1497,6 +1497,8 @@ def DashboardContent(content: Any) -> Card:
 def MessageBox() -> Template:
     """Creates the template of the box for a message that has to stay when the page changes.
 
+    It also has the message for a change that gets no answer.
+
     Returns:
         Template: The box with a button that closes it. ``assets/js/requests.js`` fills and shows it.
     """
@@ -1513,9 +1515,12 @@ def MessageBox() -> Template:
             # At the bottom it does not cover the menu
             style=(
                 "position: fixed; bottom: 1rem; left: 0; right: 0; margin: auto; "
-                "z-index: 1000; width: fit-content; max-width: 90vw; max-height: 50vh; overflow: auto;"
+                "z-index: 1000; width: fit-content; max-width: 90vw; max-height: 50vh; overflow: auto; "
+                # An error can have long words, such as addresses
+                "overflow-wrap: anywhere;"
             ),
         ),
+        Error(tr("EOSdash did not answer. Check whether the change was saved.")),
         id="dashboard-message-template",
     )
 
