@@ -70,7 +70,7 @@ PV_DRAFT_SCRIPT = r"""
             values.browser_draft = 'true';
             if (!values.unconfirmed) {
                 values.unconfirmed = form === sent && sentValues
-                    ? JSON.stringify({form: sentValues}) : 'pending';
+                    ? JSON.stringify({form: sentValues}) : values.submission || 'pending';
             }
             memory = JSON.stringify(values);
             sessionStorage.setItem(key(), memory);
@@ -129,6 +129,7 @@ PV_DRAFT_SCRIPT = r"""
             sentValues = Object.fromEntries(new FormData(form).entries());
             // An equal plane from before the save does not prove that it succeeded
             sentValues.known = editor().dataset.pvPlanes;
+            delete sentValues.submission;  // Of an earlier save
             store(form);
             return;
         }
@@ -574,7 +575,8 @@ def check_planes(
     unknown = P(
         tr("The previous save may have succeeded. Check the current planes before saving again.")
     )
-    draft = {**data, "unconfirmed": ""}
+    # A later check, e.g. after a reload, compares with the planes from before the same save
+    draft = {**data, "unconfirmed": "", "submission": str(data.get("unconfirmed") or "")}
     index = str(data.get("plane_index", "new"))
     if stored:
         try:
@@ -709,6 +711,9 @@ def _plane_form(
         ),
         Input(type="hidden", name="unconfirmed", value=str(submitted["unconfirmed"]))
         if submitted and submitted.get("unconfirmed")
+        else None,
+        Input(type="hidden", name="submission", value=str(submitted["submission"]))
+        if submitted and submitted.get("submission")
         else None,
         Div(
             *(_field(name, values.get(name), index) for name in PRIMARY_FIELDS),

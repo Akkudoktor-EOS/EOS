@@ -1343,6 +1343,16 @@ class TestWizardPVOutage:
             assert "may still have succeeded" in to_xml(message)
         assert draft is not None
 
+        # The browser keeps the draft. A check after a reload gives the same answer.
+        html = to_xml(pvplanes.PVPlanesEditor([plane] * stored, message, draft))
+        field = BeautifulSoup(html, "html.parser").select_one("input[name=submission]")
+        assert field is not None
+        again, second = pvplanes.check_planes(
+            [plane] * stored, {**draft, "unconfirmed": str(field["value"])}
+        )
+        assert to_xml(again) == to_xml(message)
+        assert second == draft
+
     def test_checking_the_planes_keeps_an_invalid_draft(self) -> None:
         plane = PVForecastPlaneSetting().model_dump(mode="json")
         data: dict[str, Any] = dict(_plane_form_data(plane))

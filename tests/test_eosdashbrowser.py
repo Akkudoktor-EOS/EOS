@@ -580,6 +580,26 @@ class TestEOSdashInBrowser:
         dash.swap(lambda: page.locator(f"{DRAFT_FORM} button[type=submit]").click())
         assert pv_planes() == ["First", "Second"]
 
+    def test_pv_draft_is_compared_with_the_same_planes_after_a_reload(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A second check does not take an equal plane from before for the lost save either.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "First")
+        page.fill("#pv-plane-new-peakpower", "1")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane",))
+        for check in range(2):
+            if check:
+                page.reload(wait_until="networkidle")
+                page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+            dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+            assert page.locator(f"{DRAFT_FORM} [name=plane_index]").input_value() == "new"
+            assert "has the values you sent" not in page.inner_text(DRAFT_FORM)
+        assert pv_planes() == ["First"]
+
     def test_pv_draft_and_the_entries_of_another_plane(
         self, dash: DashPage, pv_planes: Callable[..., list[Any]]
     ) -> None:
