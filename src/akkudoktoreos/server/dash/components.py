@@ -1,4 +1,3 @@
-import hashlib
 import json
 import re
 from typing import Any, Callable, Optional, Union
@@ -28,7 +27,11 @@ from monsterui.franken import (  # Select: Does not work - using Select from Fas
     UkIcon,
 )
 
-from akkudoktoreos.server.dash.context import ASSETS_DIRECTORY, request_url_for
+from akkudoktoreos.server.dash.context import (
+    asset_version,
+    request_url_for,
+    safe_asset_path,
+)
 from akkudoktoreos.server.dash.markdown import Markdown
 from akkudoktoreos.server.dash.translation import translate as tr
 
@@ -1384,18 +1387,18 @@ class AssetScript:
     """
 
     def __init__(self, filename: str) -> None:
-        """Read the file for the hash in its URL.
+        """Select the file.
 
         Args:
             filename (str): Name of the file in ``dash/assets/js/``.
         """
-        content = (ASSETS_DIRECTORY / "js" / filename).read_bytes()
-        version = hashlib.sha256(content).hexdigest()[:12]
-        self.path = f"/eosdash/assets/js/{filename}?v={version}"
+        self.filepath = f"js/{filename}"
 
     def __ft__(self) -> FT:
         """Build the script element for the current request."""
-        return Script(src=request_url_for(self.path))
+        version = asset_version(safe_asset_path(self.filepath))
+        # Without a leading slash, as the prefix of the request can be /eosdash/assets, too
+        return Script(src=request_url_for(f"eosdash/assets/{self.filepath}?v={version}"))
 
 
 def DashboardTabs(dashboard_items: dict[str, str], active_path: Optional[str] = None) -> Nav:

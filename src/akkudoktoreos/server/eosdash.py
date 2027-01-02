@@ -53,6 +53,7 @@ from akkudoktoreos.server.dash.components import AssetScript, Page, TabLoader
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
+    asset_version,
     display_parameters,
     request_url_for,
     safe_asset_path,
@@ -972,7 +973,7 @@ def get_eosdash_bokehjs(filename: str) -> Response:
 def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     """Serve static assets for EOSdash safely.
 
-    Browsers may keep a file whose URL has a version, see ``AssetScript``.
+    Browsers may keep a file whose URL has its current version, see ``AssetScript``.
 
     Args:
         request (Request): The incoming FastHTML request.
@@ -995,7 +996,7 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
 
     headers = (
         {"Cache-Control": "public, max-age=31536000, immutable"}
-        if "v" in request.query_params
+        if request.query_params.get("v") == asset_version(asset_filepath)
         else None
     )
     return FileResponse(path=asset_filepath, headers=headers)
