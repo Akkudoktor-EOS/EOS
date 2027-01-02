@@ -40,6 +40,8 @@ PV_DRAFT_SCRIPT = r"""
     window.eosPvDraftInstalled = true;
     // The form of the last save stays on the page if EOSdash does not answer
     let restoring = false, saving = null, sent = null, sentValues = null, unavailable = false;
+    // The draft as in the storage of the browser, which can be unavailable
+    let memory = null;
     // The draft form of a request without an answer. It must not be sent again before its check.
     let unanswered = null;
     function wizard() { return document.getElementById('wizard'); }
@@ -68,12 +70,13 @@ PV_DRAFT_SCRIPT = r"""
                 values.unconfirmed = form === sent && sentValues
                     ? JSON.stringify({form: sentValues}) : 'pending';
             }
-            sessionStorage.setItem(key(), JSON.stringify(values));
+            memory = JSON.stringify(values);
+            sessionStorage.setItem(key(), memory);
         } catch (error) { warn(); }
     }
     function stored() {
         try {
-            const raw = sessionStorage.getItem(key());
+            const raw = unavailable ? memory : sessionStorage.getItem(key());
             let values = null;
             try { values = JSON.parse(raw); } catch (error) { /* Not a draft */ }
             if (values && typeof values === 'object') return values;
@@ -82,6 +85,7 @@ PV_DRAFT_SCRIPT = r"""
         return null;
     }
     function forget() {
+        memory = null;
         try { sessionStorage.removeItem(key()); } catch (error) { warn(); }
     }
     function refresh() {

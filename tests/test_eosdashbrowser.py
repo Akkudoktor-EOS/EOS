@@ -506,6 +506,27 @@ class TestEOSdashInBrowser:
         assert json.loads(unconfirmed)["form"]["name"] == "Second"
         assert pv_planes() == ["First", "Second"]
 
+    def test_pv_plane_is_stored_once_without_storage_in_the_browser(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """Without the storage of the browser, a save without an answer needs the check, too.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        dash.page.add_init_script(
+            "for (const name of ['getItem', 'setItem', 'removeItem'])"
+            " Storage.prototype[name] = () => { throw new Error('no storage') }"
+        )
+        page = self._open_new_plane(dash, "Second")
+        self._save_without_answer(page, NEW_PLANE_FORM)
+        assert page.locator("[data-pv-storage-warning]").is_visible()
+        page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        assert pv_planes() == ["First", "Second"]
+        page.get_by_role("button", name="Discard draft").click()
+        page.locator(DRAFT_FORM).wait_for(state="detached")
+
     def test_pv_draft_and_the_entries_of_another_plane(
         self, dash: DashPage, pv_planes: Callable[..., list[Any]]
     ) -> None:
