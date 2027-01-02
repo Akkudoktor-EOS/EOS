@@ -129,7 +129,7 @@ _REPORTED_CONFIG_FIELDS = {
         "ac_charge_limits_total_charge ac_to_dc_efficiency dc_to_ac_efficiency "
         "dc_to_ac_efficiency_curve max_ac_charge_power_w max_power_w nominal_power_w"
     ),
-    "LoadAkkudoktorCommonSettings": "loadakkudoktor_year_energy_kwh",
+    "LoadAkkudoktorCommonSettings": "loadakkudoktor_adjustment_days loadakkudoktor_year_energy_kwh",
     "LoadCommonSettings": "loadakkudoktor loadimport provider vrm",
     "LoggingCommonSettings": "api_level console_level file_level",
     "MQTTAdapterCommonSettings": "device_ids homeassistant_discovery solution_keys",
