@@ -76,6 +76,7 @@ from akkudoktoreos.server.dash.pvplanes import (
     PVPlaneDraft,
     PVPlanesEditor,
     check_planes,
+    plane_has_submitted_values,
     save_plane,
 )
 from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
@@ -1391,6 +1392,15 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
                 plane_status, plane_submitted = check_planes(planes, plane_submitted)
                 if plane_submitted is None:
                     plane_draft_status = "resolved"
+            if (
+                action == "save_pv_plane"
+                and plane_submitted is not None
+                and not plane_submitted.get("unconfirmed")
+                and plane_has_submitted_values(planes, plane_submitted)
+            ):
+                plane_status = Success(tr("The plane already has these values."))
+                plane_submitted = None
+                plane_draft_status = "resolved"
             content.append(PVPlanesEditor(planes, plane_status, plane_submitted))
             if card is not None:
                 helper = (

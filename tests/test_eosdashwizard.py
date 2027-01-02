@@ -886,14 +886,32 @@ class TestPVPlanesEditor:
         assert json.loads(str(shown["value"])) == original
         assert "Recover unsaved plane as new" in html
 
-    def test_matching_edit_does_not_prove_a_conflicted_save_succeeded(self) -> None:
+    def test_matching_edit_resolves_conflict_without_offering_a_duplicate(
+        self, monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+    ) -> None:
         original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")
         saved = {**original, "peakpower": 4.0}
+        config["pvforecast"].update(provider="PVForecastAkkudoktor", planes=[saved])
+        get = Mock(status_code=200, headers={"ETag": '"current"'}, json=lambda: [saved])
+        put = Mock()
+        monkeypatch.setattr(configuration.requests, "get", lambda *args, **kwargs: get)
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "get_config", lambda *args: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda *args: None)
         data = _plane_form_data(saved)
-        data.update(plane_index="0", shown=json.dumps(original))
-        html = to_xml(pvplanes.PVPlanesEditor([saved], "EOS did not answer", data))
-        assert "Recover unsaved plane as new" in html
+        data.update(
+            wizard_step="pv",
+            action="save_pv_plane",
+            plane_index="0",
+            shown=json.dumps(original),
+            browser_draft="true",
+        )
+        html = to_xml(Wizard("localhost", 8503, data))
+        put.assert_not_called()
+        assert "Recover unsaved plane as new" not in html
         assert "PV plane saved." not in html
+        assert "The plane already has these values." in html
+        assert 'data-pv-draft-status="resolved"' in html
 
     def test_uncertain_edit_does_not_offer_to_save_as_new(self) -> None:
         original = PVForecastPlaneSetting(peakpower=3).model_dump(mode="json")

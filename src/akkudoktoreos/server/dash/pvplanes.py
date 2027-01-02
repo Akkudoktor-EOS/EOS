@@ -491,6 +491,19 @@ def save_plane(eos_host: str, eos_port: Union[str, int], data: dict[str, Any]) -
     return Success(tr("PV plane saved.")), True
 
 
+def plane_has_submitted_values(planes: list[dict[str, Any]], data: dict[str, Any]) -> bool:
+    """Check whether the existing plane at the submitted index matches the draft."""
+    index = str(data.get("plane_index", "new"))
+    try:
+        return (
+            index.isdecimal()
+            and int(index) < len(planes)
+            and planes[int(index)] == _submitted_plane(data)
+        )
+    except ValueError:
+        return False
+
+
 def check_planes(
     planes: list[dict[str, Any]], data: dict[str, Any]
 ) -> tuple[Any, dict[str, Any] | None]:
