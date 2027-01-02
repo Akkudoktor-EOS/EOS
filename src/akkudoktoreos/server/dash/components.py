@@ -1468,10 +1468,17 @@ ORDER_ANSWERS_JS = """
         const content = document.getElementById("page-content");
         if (content) content.toggleAttribute("inert", [...locks.values()].some((on) => on()));
     }
+    // htmx knows the forms of a new page only after this delay. Before that, the browser would send
+    // a form itself. htmx starts its delay before the event loadend, so it ends first.
+    function afterSettle(xhr, action) {
+        xhr.addEventListener("loadend", () => {
+            setTimeout(action, htmx.config.defaultSettleDelay);
+        });
+    }
     function lock(xhr, locksThisPage) {
         locks.set(xhr, locksThisPage);
         showLock();
-        xhr.addEventListener("loadend", () => {
+        afterSettle(xhr, () => {
             locks.delete(xhr);
             showLock();
         });
@@ -1492,7 +1499,7 @@ ORDER_ANSWERS_JS = """
         const vals = field.getAttribute("hx-vals");
         const { tagName, selectionStart, selectionEnd } = field;
         const before = page;
-        xhr.addEventListener("loadend", () => {
+        afterSettle(xhr, () => {
             if (page !== before || document.activeElement !== document.body) return;
             let same = field.isConnected ? [field]
                 : [...document.querySelectorAll("#page-content " + tagName)]
@@ -1553,14 +1560,15 @@ ORDER_ANSWERS_JS = """
             detail.shouldSwap = false;
             // A newer page took the place of the old one. htmx saved that for Back.
             if (request.isReload) forgetSavedPages();
-            if (request.isChange) setTimeout(reloadConfig);
+            if (request.isChange) afterSettle(detail.xhr, reloadConfig);
             return;
         }
         // The history can have replaced the content area since the click
         if (!detail.target.isConnected) {
             detail.target = document.getElementById(detail.target.id) || detail.target;
         }
-        if (request.sentAt < changed) setTimeout(reloadConfig);
+        // After keepFocus(), so that it can keep the focus again
+        if (request.sentAt < changed) afterSettle(detail.xhr, reloadConfig);
         if (request.isChange) setTimeout(nameSearch);
         if (request.isChange || request.isReload) return;
         shown = request.order;

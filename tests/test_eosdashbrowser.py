@@ -1351,6 +1351,10 @@ class TestEOSdashInBrowser:
         value_input = "#general-latitude-update-form input[type='text']"
         dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
         dash.page.fill(value_input, "48.137")
+        # A second Enter must not reach the new form before htmx knows it
+        dash.page.evaluate("""() => document.addEventListener('htmx:afterSwap', () => setTimeout(
+            () => { window.lockedAfterSwap = !!document.querySelector('#page-content[inert]') }
+        ), { once: true })""")
         with dash.page.expect_response(
             lambda response: (
                 urlsplit(response.url).path == "/eosdash/configuration"
@@ -1361,6 +1365,8 @@ class TestEOSdashInBrowser:
         assert response_info.value.ok
         assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
         assert dash.page.locator("#page-content summary").count() == cards
+        assert dash.page.evaluate("() => window.lockedAfterSwap")
+        dash.page.wait_for_function("() => !document.querySelector('#page-content[inert]')")
         focused = dash.page.locator(value_input)
         assert focused.evaluate("field => field === document.activeElement")
         dash.page.keyboard.type("5")
