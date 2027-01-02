@@ -112,6 +112,8 @@ record lies in the future, as with predictions, the limit counts from the curren
 
 **Set this** to match your actual analysis needs. If your forecast models only look back 7 days,
 keeping 14 days (`336`) gives a comfortable safety margin without accumulating indefinitely.
+`LoadAkkudoktorAdjusted` looks back 28 days by default. With only 14 days it has about four weekend
+readings per hour, too few to drop outliers, so keep at least 28 days (`672`) plus a margin for it.
 
 **Leave as `None`** only if you have a strong archival requirement and understand that the
 database will grow without bound. Even with compaction reducing resolution, old data is not

@@ -18,12 +18,36 @@ from akkudoktoreos.utils.datetimeutil import (
 # The load adjustment ignores meters whose common period ended longer ago than this.
 LOAD_ADJUSTMENT_STALE_DAYS = 7
 
+# Measurement history the load adjustment uses by default.
+LOAD_ADJUSTMENT_DEFAULT_DAYS = 28
+
+# The load adjustment drops the lowest and the highest difference from this many on.
+LOAD_ADJUSTMENT_TRIM_MIN_COUNT = 5
+
+
+def robust_mean_difference(differences: list[tuple[float, float]]) -> float:
+    """Return the weighted mean difference, without the extremes if there are enough values.
+
+    Args:
+        differences (list[tuple[float, float]]): Difference and weight of every measured hour.
+
+    Returns:
+        float: The weighted mean, 0 without values.
+    """
+    if len(differences) >= LOAD_ADJUSTMENT_TRIM_MIN_COUNT:
+        differences = sorted(differences, key=lambda sample: sample[0])[1:-1]
+    if not differences:
+        return 0.0
+    return sum(value * weight for value, weight in differences) / sum(
+        weight for _, weight in differences
+    )
+
 
 class LoadAkkudoktorCommonSettings(SettingsBaseModel):
     """Common settings for load data import from file."""
 
     loadakkudoktor_adjustment_days: int = Field(
-        default=28,
+        default=LOAD_ADJUSTMENT_DEFAULT_DAYS,
         gt=0,
         description="Maximum measurement history in days used by LoadAkkudoktorAdjusted.",
     )
@@ -223,12 +247,7 @@ class LoadAkkudoktorAdjusted(LoadAkkudoktor):
             (weekend_samples, weekend_adjust),
         ):
             for hour, observations in enumerate(samples):
-                if len(observations) >= 5:
-                    observations = sorted(observations, key=lambda sample: sample[0])[1:-1]
-                if observations:
-                    adjustment[hour] = sum(value * w for value, w in observations) / sum(
-                        w for _, w in observations
-                    )
+                adjustment[hour] = robust_mean_difference(observations)
 
         return (weekday_adjust, weekend_adjust)
 
