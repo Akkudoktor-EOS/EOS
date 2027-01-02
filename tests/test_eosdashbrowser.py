@@ -26,7 +26,7 @@ from fasthtml.core import htmxsrc
 from starlette.testclient import TestClient
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.server.dash import components
+from akkudoktoreos.server.dash import components, prediction
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, ConsoleMessage, Page, Request, Route
@@ -698,6 +698,42 @@ class TestEOSdashInBrowser:
         assert [copy_value(number) for number in range(2)] == values
         assert dash.errors == []
 
+    def test_charts_show_once_after_back_and_forward(self, dash: DashPage) -> None:
+        """**Forward** to a page that htmx saved with its charts shows each chart once.
+
+        The browser keeps only the charts of the page that shows in its memory.
+
+        The search adds an entry to the history of the browser, and the click on **Profiles**
+        puts that page into the entry. The case needs about 2 seconds, because it loads the Config
+        page and draws the charts twice.
+        """
+        figures = dash.page.locator("#page-content .bk-Figure")
+        drawn = (
+            "() => { const roots = [...document.querySelectorAll('#page-content [data-root-id]')];"
+            " return roots.length > 0 && roots.every(root => root.querySelector('.bk-Figure')) }"
+        )
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.open_tab("/eosdash/profile") == 200
+        dash.page.wait_for_function(drawn)
+        charts = figures.count()
+        assert charts == dash.page.locator("#page-content [data-root-id]").count()
+
+        dash.go_back()
+        dash.page.evaluate(ARM_RESTORE)
+        dash.page.go_forward()
+        dash.page.wait_for_function(RESTORED)
+        assert dash.page.evaluate(CACHE_MISS) is False, "htmx no longer had the page"
+        dash.page.wait_for_function(drawn)
+        assert figures.count() == charts
+        assert dash.page.evaluate("() => Bokeh.documents.length") == charts
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
+        assert dash.errors == []
+
     def test_config_search_back_without_a_cached_page_shows_the_whole_page(
         self, dash: DashPage
     ) -> None:
@@ -781,6 +817,64 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_url(f"{dash.base_url}{address}", wait_until="networkidle")
         assert dash.page.locator("#page-content summary").count() == all_cards
         assert dash.page.locator(SEARCH_BOX).input_value() == ""
+        assert dash.errors == []
+
+    def test_prediction_shows_the_selected_day_after_back(self, dash: DashPage) -> None:
+        """The browser does not select **Tomorrow** again while the page shows today.
+
+        Loading two pages and going back takes about two seconds in Chrome.
+        """
+        address = f"{dash.base_url}/eosdash/prediction"
+        dash.page.goto(address, wait_until="networkidle")
+        tomorrow = dash.page.locator("input[name=prediction-day][value='1']")
+        tomorrow.check(force=True)
+        assert dash.page.locator("[data-forecast-day='1']").is_visible()
+        dash.page.goto(f"{dash.base_url}/eosdash/about", wait_until="networkidle")
+        dash.page.go_back(wait_until="networkidle")
+
+        assert dash.page.url == address
+        assert dash.page.locator("[data-forecast-day='0']").is_visible()
+        assert not tomorrow.is_checked()
+        assert dash.errors == []
+
+    def test_prediction_charts_leave_the_memory_with_the_page(self, dash: DashPage) -> None:
+        """The browser keeps no chart of the Prediction page after another tab opens.
+
+        The case needs about 1 second, because it opens 2 tabs and draws the charts once.
+        """
+        assert dash.open_tab("/eosdash/prediction") == 200
+        dash.page.wait_for_function(
+            "() => Bokeh.documents.length > 0"
+            " && Bokeh.documents.every(doc => doc.views_manager?.roots.length)"
+        )
+        assert dash.page.locator("body > [class^='bk-']").count() == 0
+        assert dash.open_tab("/eosdash/about") == 200
+        assert dash.page.evaluate("() => Bokeh.documents.length") == 0
+        assert dash.errors == []
+
+    def test_prediction_shows_the_selected_day_after_forward(self, dash: DashPage) -> None:
+        """**Back** to a search and **Forward** show the selected day, and each chart once.
+
+        The case needs about 3 seconds, because it loads the Config and the Prediction page twice.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/prediction']"))
+        charts = dash.page.locator("[data-forecast-day] .bk-Figure")
+        charts.first.wait_for(state="attached")
+        count = charts.count()
+        dash.page.locator("input[name=prediction-day][value='1']").check(force=True)
+        dash.go_back()
+        dash.page.evaluate(ARM_RESTORE)
+        dash.page.go_forward()
+        dash.page.wait_for_function(RESTORED)
+        dash.page.wait_for_load_state("networkidle")
+
+        selected = dash.page.locator("input[name=prediction-day]:checked").get_attribute("value")
+        assert dash.page.locator(f"[data-forecast-day='{selected}']").is_visible()
+        charts.first.wait_for(state="attached")
+        assert charts.count() == count
         assert dash.errors == []
 
     def test_back_from_the_cache_of_the_browser_loads_the_page_again(
@@ -1143,5 +1237,91 @@ class TestFrameAncestorsInBrowser:
                 page.goto(f"{outer}/?{frame}")
                 assert (page.frames[1].url == frame) is shown, (outer, page.frames[1].url)
                 assert ("alive" in page.frames[1].content()) is shown
+        finally:
+            context.close()
+
+
+class TestPredictionDetailsInBrowser:
+    """The details of the Prediction page with htmx, without servers."""
+
+    URL = "http://eosdash.test/"
+
+    @pytest.mark.parametrize("opened_by", ["section", "entire forecast", "failed overview"])
+    def test_details_load_again_until_there_is_a_chart(
+        self, chromium: Browser, monkeypatch: pytest.MonkeyPatch, opened_by: str
+    ) -> None:
+        """A failed request shows a message, and the next opening or choice tries again.
+
+        One request fills the section and the entire forecast.
+        """
+        monkeypatch.setattr(prediction, "request_url_for", lambda path: self.URL + path[1:])
+        overview = requests.Response()
+        overview.status_code = 500 if opened_by == "failed overview" else 200
+        overview._content = b'{"timezone": "Europe/Berlin", "today": 0, "generated_at": 0}'
+        monkeypatch.setattr(prediction.requests, "get", lambda url, **kwargs: overview)
+        page_content = to_xml(prediction.Prediction("localhost", 8503, {"dark": "true"}))
+        html = f"<html><head>{to_xml(htmxsrc)}</head><body>{page_content}</body></html>"
+        failed = "Could not load the forecast"
+        entire = "<div id='prediction-entire' hx-swap-oob='innerHTML'>{}</div>"
+        no_answer = "<p>EOS does not answer</p>"
+        # HTTP status (None: no connection), body and the text that both places show then
+        answers = [
+            (502, "", failed),
+            (None, "", failed),
+            (200, no_answer + entire.format(no_answer), "EOS does not answer"),
+            (200, "Chart" + entire.format("<div data-root-id='p1'>Chart</div>"), "Chart"),
+        ]
+        sent: list[Route] = []
+
+        def answer(route: Route) -> None:
+            if route.request.url.startswith(f"{self.URL}eosdash/"):
+                sent.append(route)
+            else:
+                route.fulfill(body=html, content_type="text/html; charset=utf-8")
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route(f"{self.URL}**", answer)
+            section = page.locator("summary")
+            choice = page.locator(".prediction-days label", has_text="Entire forecast")
+
+            def load(count: int) -> None:
+                """Open the section or choose the entire forecast, the first time or again."""
+                if count == 1:
+                    page.goto(self.URL)
+                    if opened_by == "failed overview":
+                        return
+                    page.wait_for_timeout(300)
+                    assert sent == []
+                elif opened_by != "entire forecast" and page.locator("details[open]").count():
+                    section.click()
+                (choice if opened_by == "entire forecast" else section).click()
+
+            def wait_for_text(text: str) -> None:
+                """Wait until both places show the text."""
+                for place in ("#prediction-weather", "#prediction-entire"):
+                    page.locator(place, has_text=text).wait_for(state="attached")
+
+            for count, (status, body, text) in enumerate(answers, start=1):
+                with page.expect_request("**/eosdash/prediction/details?dark=true"):
+                    load(count)
+                wait_for_text("Loading …")
+                if opened_by != "failed overview":
+                    # The request under way also answers this choice
+                    choice.click()
+                if status is None:
+                    sent[-1].abort()
+                else:
+                    sent[-1].fulfill(status=status, body=body, content_type="text/html")
+                wait_for_text(text)
+                assert len(sent) == count
+            # Both are there now, so neither the one nor the other loads them again
+            for _ in range(2):
+                section.click()
+                if opened_by != "failed overview":
+                    choice.click()
+            page.wait_for_timeout(300)
+            assert len(sent) == len(answers)
         finally:
             context.close()

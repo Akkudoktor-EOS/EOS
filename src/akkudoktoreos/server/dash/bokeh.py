@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Callable, Optional, cast
 
 from bokeh import __version__ as bokeh_version
+from bokeh.document import Document
 from bokeh.embed import components
 from bokeh.models import Plot
 from bokeh.models.annotations import Title
@@ -35,6 +36,31 @@ class BokehJS:
     def __ft__(self) -> FT:
         """Build the script element for the current request."""
         return Script(src=request_url_for(f"/eosdash/bokeh/{BOKEHJS_FILENAME}"))
+
+
+# BokehJS keeps each chart in the memory of the browser until its document is cleared. htmx only
+# takes the elements of the chart out of the page. So release the charts that are no longer there.
+# A document without a manager is a chart that BokehJS could not draw, because its page was already
+# gone. A manager without a view means that BokehJS is still drawing the chart.
+RELEASE_CHARTS_JS = """
+(function () {
+    function releaseCharts() {
+        if (!window.Bokeh) return;
+        for (const doc of [...Bokeh.documents]) {
+            const manager = doc.views_manager;
+            if (manager) {
+                const views = manager.roots;
+                if (!views.length || views.some(view => view.el.isConnected)) continue;
+                manager.clear();
+            }
+            doc.clear();
+            Bokeh.documents.splice(Bokeh.documents.indexOf(doc), 1);
+        }
+    }
+    document.addEventListener('htmx:afterSwap', releaseCharts);
+    document.addEventListener('htmx:historyRestore', releaseCharts);
+})();
+"""
 
 
 def bokey_apply_theme_to_plot(plot: Plot, dark: bool) -> None:
@@ -86,6 +112,11 @@ def bokey_apply_theme_to_plot(plot: Plot, dark: bool) -> None:
 
 def Bokeh(plot: Plot, header: Optional[str] = None) -> Card:
     """Convert a Bokeh plot to a FastHTML FT component."""
+    # BokehJS would add an empty element for messages about a Bokeh server to the page for each
+    # plot, and never remove it. EOSdash has no Bokeh server.
+    document = Document()
+    document.config.notifications = None
+    document.add_root(plot)
     script, div = components(plot)
     if header:
         header = H4(header, cls="mt-2")
@@ -94,6 +125,12 @@ def Bokeh(plot: Plot, header: Optional[str] = None) -> Card:
     height = getattr(plot, "height", None)
     return Card(
         Div(NotStr(div), style=f"min-height: {height}px") if height else NotStr(div),
+        # htmx saves a page with its drawn plot for **Back** and **Forward**, and runs the scripts
+        # again when it brings the page back. So remove the saved plot before BokehJS draws it.
+        Script(
+            "document.currentScript.parentElement.querySelectorAll('[data-root-id]')"
+            ".forEach(root => root.replaceChildren());"
+        ),
         NotStr(script),
         header=header,
     )

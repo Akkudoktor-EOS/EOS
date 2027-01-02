@@ -57,6 +57,7 @@ from akkudoktoreos.config.configabc import (
     ConfigSaveMode,
     SettingsBaseModel,
     is_home_assistant_addon,
+    validating_partial_update,
     validating_with,
 )
 from akkudoktoreos.config.configmigrate import (
@@ -1057,7 +1058,10 @@ class SettingsEOS(pydantic_settings.BaseSettings, PydanticModelNestedValueMixin)
             }
             general = in_use.model_copy(update=given)
         with validating_with(general):
-            return handler(value)
+            if issubclass(cls, SettingsEOSDefaults):
+                return handler(value)
+            with validating_partial_update():
+                return handler(value)
 
     @classmethod
     def settings_customise_sources(

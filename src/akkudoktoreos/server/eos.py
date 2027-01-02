@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import importlib
 import json
 import math
 import os
@@ -27,6 +28,27 @@ from typing import (
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
+# NumPy can fail before EOS logging is configured, including via pandas below.
+try:
+    importlib.import_module("numpy")
+except RuntimeError as exc:
+    if "NumPy was built with baseline optimizations" in str(exc):
+        try:
+            print(
+                "EOS cannot start: NumPy requires CPU instructions that are not available. "
+                "If running in a virtual machine, shut it down and configure a compatible CPU "
+                "model (for example x86-64-v2 in Proxmox or CPU passthrough in QNAP "
+                "Virtualization Station), if supported by the host. Then restart the VM. "
+                "If the physical CPU lacks the required instructions, use a compatible host. "
+                "See the error below for the missing instructions and the installation guide: "
+                "https://akkudoktor-eos.readthedocs.io/en/latest/develop/install.html"
+                "#numpy-x86-v2-startup-error",
+                file=sys.stderr,
+            )
+        except (OSError, ValueError):
+            pass  # Preserve the original NumPy error if stderr is unavailable.
+    raise
+
 import pandas as pd
 import psutil
 import uvicorn
@@ -50,7 +72,10 @@ from akkudoktoreos.config.config import (
     SettingsEOS,
     configuration_change,
 )
-from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configabc import (
+    is_home_assistant_addon,
+    validating_partial_update,
+)
 from akkudoktoreos.config.configencrypt import (
     PASSWORD_MIN_LENGTH,
     decrypt_config,
@@ -1325,7 +1350,8 @@ def fastapi_config_put(
                 direct_marketing=uses_direct_marketing(body, config.feedintariff),
             )
             if converted is not devices:
-                settings.devices = DevicesCommonSettings.model_validate(converted)
+                with validating_partial_update():
+                    settings.devices = DevicesCommonSettings.model_validate(converted)
         if settings.optimization and isinstance(body.get("optimization"), dict):
             settings.optimization = OptimizationCommonSettings.model_validate(
                 client_optimization_settings(body["optimization"])
