@@ -1497,7 +1497,7 @@ def DashboardContent(content: Any) -> Card:
 def MessageBox() -> Template:
     """Creates the template of the box for a message that has to stay when the page changes.
 
-    It also has the message for a change that gets no answer.
+    It also has the message for a change that EOSdash does not confirm.
 
     Returns:
         Template: The box with a button that closes it. ``assets/js/requests.js`` fills and shows it.
@@ -1520,7 +1520,7 @@ def MessageBox() -> Template:
                 "overflow-wrap: anywhere;"
             ),
         ),
-        Error(tr("EOSdash did not answer. Check whether the change was saved.")),
+        Error(tr("The change was not confirmed. Check whether it was saved.")),
         id="dashboard-message-template",
     )
 

@@ -1250,7 +1250,7 @@ class TestEOSdashInBrowser:
         route.fetch()
         route.fulfill(status=504)
         assert_shown("12.22")
-        assert_message("did not answer")
+        assert_message("was not confirmed")
 
         # The same without Back. The browser asks before it leaves the page meanwhile.
         search_longitude()
@@ -1266,7 +1266,7 @@ class TestEOSdashInBrowser:
         page.wait_for_timeout(100)
         assert questions == ["beforeunload"]
         puts.pop().fulfill(status=502)
-        assert_message("did not answer")
+        assert_message("was not confirmed")
         dash.errors.clear()
 
         # Back loads a page that was built before the change, and fails the second time. The browser

@@ -13,7 +13,8 @@
 //   before, can still replace the page. The new page stays locked until the answer comes. Then it
 //   loads again, and a box above all pages shows the message of the answer.
 // - If Back fails to load its page, the browser loads the address again.
-// - If a change gets no answer of EOSdash, the box says so, as the form still shows the new value.
+// - If EOSdash does not confirm a change, e.g. as the connection is lost, the box says so. The form
+//   still shows the new value.
 (function () {
     const CONTENT = ["page-content", "config-sections"];
     const CONTROLS = ["dashboard-menu", "dashboard-controls"];
@@ -147,7 +148,7 @@
             .find(({ textContent }) =>
                 !key || textContent.includes(key + " ") || textContent.includes(key + ":"));
     }
-    // EOSdash did not answer a change, or refused the request with a text
+    // For a change that failed without a page as its answer. A 403 has a text of its own.
     function failureOf(xhr) {
         const template = document.getElementById(MESSAGE + "-template");
         const alert = template.content.querySelector("[role=alert]").cloneNode(true);

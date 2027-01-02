@@ -96,7 +96,7 @@
   "Charge temperature": "Ladetemperatur",
   "Chemistry": "Zellchemie",
   "Close": "Schließen",
-  "EOSdash did not answer. Check whether the change was saved.": "EOSdash hat nicht geantwortet. Prüfe, ob die Änderung gespeichert wurde.",
+  "The change was not confirmed. Check whether it was saved.": "Die Änderung wurde nicht bestätigt. Prüfe, ob sie gespeichert ist.",
   "Close editor": "Editor schließen",
   "Colors: the limit EOS uses at each SoC and temperature (both maps share the color scale). Gray: the direction is inhibited (hard temperature cutoff). Circles: the breakpoints of the profile document.": "Farben: die von EOS verwendete Grenze je Ladezustand und Temperatur (gemeinsame Farbskala). Grau: die Richtung ist durch eine feste Temperaturgrenze gesperrt. Kreise: Stützpunkte des Profils.",
   "DC→AC (discharge)": "DC→AC (Entladen)",

@@ -922,7 +922,7 @@ def Configuration(
             # So the write follows an answer. Then Back shows the text that fits the cards.
             # htmx triggers `htmx:afterOnLoad` also for an answer with the status 400 or more. It
             # swaps nothing then, nor for an answer that is out of date. The address names the
-            # search only if its cards show. So the box writes the attribute only then.
+            # search only if its cards show. So the box compares the address first.
             **{
                 "hx-on::after-on-load": (
                     "const text = event.detail.requestConfig.parameters.search; "
