@@ -249,9 +249,9 @@ hdrs = (
     Script(RELEASE_CHARTS_JS),
     AssetScript("menu.js"),
     AssetScript("requests.js"),
-    # The script locks the page content and the menu with `inert`. Only a longer wait shows.
+    # The script locks these parts of the page with `inert`. Only a longer wait shows.
     Style(
-        "#page-content[inert], #dashboard-menu[inert] "
+        "#page-content[inert], #dashboard-menu[inert], #dashboard-controls[inert] "
         "{ opacity: 0.6; transition: opacity 0.2s 0.3s; }"
     ),
     Theme.green.headers(highlightjs=True),
@@ -578,6 +578,7 @@ def dashboard(
                 ),
                 action=request_url_for("/eosdash/language"),
                 method="post",
+                id="dashboard-controls",
                 cls="flex items-center justify-end gap-2",
             ),
         ),

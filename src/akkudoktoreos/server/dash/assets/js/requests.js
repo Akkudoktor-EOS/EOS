@@ -8,12 +8,15 @@
 // - The page content is locked while its change, a tab or a page of the history is on the way, as the
 //   answer replaces it. Otherwise htmx would drop a second change, and the user would lose what they
 //   type.
-// - The menu is locked, too, while EOSdash saves. So the user sees the answer, e.g. an error, and no
-//   page opens that EOS built before the change. Only Back, or a step clicked before, can still
-//   replace the page. The new page stays locked until the answer comes. Then it loads again and
-//   shows the message of the answer.
+// - The menu and the language form are locked, too, while EOSdash saves. So the user sees the answer,
+//   e.g. an error, and no page opens that EOS built before the change. Only Back, or a step clicked
+//   before, can still replace the page. The new page stays locked until the answer comes. Then it
+//   loads again, and a box above all pages shows the message of the answer.
+// - If Back fails to load its page, the browser loads the address again.
 (function () {
     const CONTENT = ["page-content", "config-sections"];
+    const CONTROLS = ["dashboard-menu", "dashboard-controls"];
+    const MESSAGE = "dashboard-message";
     const orders = new WeakMap();  // event of the user -> its place in the order of all events
     const sent = new WeakMap();    // request -> what was known when it was sent
     const locks = new Map();       // request -> what it locks
@@ -22,10 +25,7 @@
     let page = 0;          // changes when another page shows
     let saved = 0;         // place of the last answer to a request that saves
     let restoring = null;  // request of htmx for a page of the history
-    let restoringSince = 0;  // place of that request
-    let shownBefore = 0;   // `shown` before that request
-    let blockedTab = null;  // tab whose answer did not show because of that request
-    let message = null;    // message of an answer that came after the user left its page
+    let backFailed = false;  // whether the browser has to load the address again
     let reloader = null;   // element that sends the request of reload()
 
     function orderOf(event) {
@@ -37,7 +37,6 @@
         // It keeps the place of the page that it loads again
         const isReload = elt === reloader;
         return {
-            elt: elt,
             order: isReload ? shown : orderOf(event),
             page: page,
             path: location.pathname,
@@ -60,17 +59,14 @@
     function onConfigPage() {
         return location.pathname.endsWith("/eosdash/configuration");
     }
-    // A tab, a step or a change is the newest that shows
-    function setShown(order) {
-        shown = Math.max(shown, order);
-        shownBefore = Math.max(shownBefore, order);
-    }
     function showLock() {
         const active = [...locks.values()];
         const content = document.getElementById("page-content");
-        const menu = document.getElementById("dashboard-menu");
         if (content) content.toggleAttribute("inert", active.some((lock) => lock.locksPage()));
-        if (menu) menu.toggleAttribute("inert", active.some((lock) => lock.locksMenu));
+        for (const id of CONTROLS) {
+            const control = document.getElementById(id);
+            if (control) control.toggleAttribute("inert", active.some((lock) => lock.isSaving));
+        }
     }
     // htmx knows the forms of a new page only after this delay. Before that, the browser would send
     // a form itself. htmx starts its delay before the event loadend, so it ends first.
@@ -79,8 +75,8 @@
             setTimeout(action, htmx.config.defaultSettleDelay);
         });
     }
-    function lock(xhr, locksPage, locksMenu = false) {
-        locks.set(xhr, { locksPage, locksMenu });
+    function lock(xhr, locksPage, isSaving = false) {
+        locks.set(xhr, { locksPage, isSaving });
         showLock();
         afterSettle(xhr, () => {
             locks.delete(xhr);
@@ -95,7 +91,8 @@
     function keepFocus(xhr, field) {
         if (!field || !field.closest("#page-content")) return;
         const nameOf = (item) => JSON.stringify([
-            item.id, item.name, item.type === "button" || item.type === "submit" ? item.textContent : "",
+            item.id, item.name,
+            !item.id && (item.type === "button" || item.type === "submit") ? item.textContent : "",
             item.parentElement.closest("[id]").id,
             item.form && item.form.elements.key && item.form.elements.key.value,
         ]);
@@ -131,14 +128,47 @@
         restoring = null;
         if (xhr) xhr.abort();
     }
-    function showMessage() {
-        const content = document.getElementById("page-content");
-        if (message && content) content.prepend(message);
-        message = null;
+    // Shows a message until the user closes it. It is outside of the body, as Back replaces that.
+    function showMessage(content) {
+        const old = document.getElementById(MESSAGE);
+        if (old) old.remove();
+        const template = document.getElementById(MESSAGE + "-template");
+        const box = template.content.firstElementChild.cloneNode(true);
+        box.id = MESSAGE;
+        box.prepend(content);
+        box.querySelector("[data-close]").addEventListener("click", () => box.remove());
+        document.documentElement.append(box);
     }
+    // The Config page also has the errors of older changes. An error names its setting.
+    function messageOf(answer, key) {
+        const page = new DOMParser().parseFromString(answer, "text/html");
+        return [...page.querySelectorAll("[role=alert]")]
+            .find(({ textContent }) =>
+                !key || textContent.includes(key + " ") || textContent.includes(key + ":"));
+    }
+    // The message has to survive that the browser loads the page
+    function reloadAddress() {
+        const box = document.getElementById(MESSAGE);
+        try {
+            if (box) sessionStorage.setItem(MESSAGE, box.firstElementChild.outerHTML);
+        } catch (error) {
+            // The browser refuses the storage
+        }
+        location.reload();
+    }
+    document.addEventListener("DOMContentLoaded", () => {
+        try {
+            const message = sessionStorage.getItem(MESSAGE);
+            sessionStorage.removeItem(MESSAGE);
+            if (message) showMessage(messageOf(message));
+        } catch (error) {
+            // The browser refuses the storage
+        }
+    });
     function reload() {
         // That page loads again itself
         if (restoring) return;
+        if (backFailed) return reloadAddress();
         const address = new URL(location.href);
         // The start page has no tab of its own. It shows the page of the marked tab.
         const tab = document.querySelector("#dashboard-menu [aria-current]");
@@ -146,9 +176,7 @@
         const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
         address.searchParams.set("dark", dark);
         reloader = document.getElementById("page-content").firstElementChild;
-        if (!reloader) return;
-        htmx.ajax("GET", address.href, { source: reloader, target: "#page-content" })
-            .then(showMessage, showMessage);
+        if (reloader) htmx.ajax("GET", address.href, { source: reloader, target: "#page-content" });
     }
     // A change can answer before a search that the user typed before it. Its answer shows the cards
     // of that search, and the swap drops the search. So the address has to name it.
@@ -177,7 +205,6 @@
             detail.shouldSwap = false;
             // A newer page took the place of the old one. htmx saved that for Back.
             if (request.isReload) forgetSavedPages();
-            if (request.isTab && restoring) blockedTab = request.elt;
             return;
         }
         // The history can have replaced the content area since the click
@@ -186,7 +213,7 @@
         }
         if (request.isChange) setTimeout(nameSearch);
         if (request.isReload) return;
-        setShown(request.order);
+        shown = Math.max(shown, request.order);
         if (request.isChange) return;
         if (request.setsAddress) stopRestoring();
         if (detail.target.id === "page-content") showOtherPage();
@@ -220,41 +247,32 @@
             forgetSavedPages();
             if (!isSaving) return;
             saved = ++count;
-            if (request.page === page && !restoring) return;
-            const answer = new DOMParser().parseFromString(xhr.responseText, "text/html");
-            message = answer.querySelector("[role=alert]");
+            if (request.page === page && !restoring && !backFailed) return;
+            const message = messageOf(xhr.responseText, requestConfig.parameters.key);
+            if (message) showMessage(message);
             setTimeout(reload, htmx.config.defaultSettleDelay);
         });
     });
-    // The page of the history shows, or the page before it still shows
-    function endRestoring() {
-        const isOlder = restoringSince < saved;
-        restoring = null;
-        setTimeout(isOlder ? reload : showMessage);
-    }
     // The browser changes the address before htmx has the page
     document.addEventListener("htmx:historyCacheMiss", (event) => {
         const xhr = event.detail.xhr;
-        // After a second Back, the page before the first one still shows
-        if (!restoring) {
-            shownBefore = shown;
-            blockedTab = null;
-        }
         stopRestoring();
         restoring = xhr;
-        restoringSince = shown = ++count;
+        shown = ++count;
         lock(xhr, () => true);
         xhr.addEventListener("loadend", () => {
             // It failed, as htmx:historyRestore did not come
             if (restoring !== xhr) return;
-            shown = shownBefore;
-            endRestoring();
-            if (blockedTab) blockedTab.click();
+            restoring = null;
+            backFailed = true;
+            // Otherwise the answer of the change would get lost. reload() follows it.
+            if (![...locks.values()].some((lock) => lock.isSaving)) reloadAddress();
         });
     });
     document.addEventListener("htmx:historyRestore", (event) => {
         if (event.detail.cacheMiss) {
-            endRestoring();
+            restoring = null;
+            if (shown < saved) setTimeout(reload);
         } else {
             stopRestoring();
             shown = ++count;

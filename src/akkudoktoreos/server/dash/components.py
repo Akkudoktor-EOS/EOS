@@ -2,7 +2,7 @@ import json
 import re
 from typing import Any, Callable, Optional, Union
 
-from fasthtml.common import FT, H1, Button, Div, Li, Nav, Script, Select, Ul
+from fasthtml.common import FT, H1, Button, Div, Li, Nav, Script, Select, Template, Ul
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     H3,
@@ -1494,6 +1494,32 @@ def DashboardContent(content: Any) -> Card:
     )
 
 
+def MessageBox() -> Template:
+    """Creates the template of the box for a message that has to stay when the page changes.
+
+    Returns:
+        Template: The box with a button that closes it. ``assets/js/requests.js`` fills and shows it.
+    """
+    return Template(
+        Div(
+            Button(
+                "×",
+                type="button",
+                data_close=True,
+                aria_label=tr("Close"),
+                cls="sticky top-0 min-h-11 min-w-11 text-xl",
+            ),
+            cls="bg-background text-foreground rounded-lg shadow-lg flex items-start",
+            # At the bottom it does not cover the menu
+            style=(
+                "position: fixed; bottom: 1rem; left: 0; right: 0; margin: auto; "
+                "z-index: 1000; width: fit-content; max-width: 90vw; max-height: 50vh; overflow: auto;"
+            ),
+        ),
+        id="dashboard-message-template",
+    )
+
+
 def Page(
     title: Optional[str],
     dashboard_items: dict[str, str],
@@ -1524,5 +1550,6 @@ def Page(
         DashboardTabs(dashboard_items, active_path),
         DashboardContent(content),
         DashboardFooter(footer_content, path=footer_path),
+        MessageBox(),
         cls=("bg-background text-foreground p-4 space-y-4", ContainerT.xl),
     )
