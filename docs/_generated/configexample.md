@@ -17,6 +17,7 @@
                "pv_production_emr_entity_ids": null,
                "device_measurement_entity_ids": null,
                "device_instruction_entity_ids": null,
+               "publish_plan_status": false,
                "solution_entity_ids": null
            },
            "nodered": {

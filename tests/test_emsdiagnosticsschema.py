@@ -106,6 +106,7 @@ _REPORTED_CONFIG_FIELDS = {
         "profile_id provenance thermal_max_points thermal_min_points"
     ),
     "HeatPumpProvenance": "electric_power_basis quality",
+    "HomeAssistantAdapterCommonSettings": "publish_plan_status",
     "HeatSourceSettings": (
         "comfort_penalty_eur_per_kh device_id electric_power_measurement_key enabled heat_pump "
         "idle_power_tolerance_w kind max_electric_power_w min_electric_power_w "

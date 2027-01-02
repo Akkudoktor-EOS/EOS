@@ -630,10 +630,13 @@ After each run EOS **writes** to Home Assistant:
   `operation_mode_factor` says how much, from `0.0` to `1.0`.
 - `solution_entity_ids` - optional values of the current plan for dashboards and debugging,
   named `sensor.eos_<solution key>`, e.g. `sensor.eos_battery1_soc_factor`.
+- `publish_plan_status` - optionally writes `sensor.akkudoktor_eos_plan_status` with the active
+  instructions for selected devices. Automations must check the snapshot age and validity.
+  Without selected device instructions, the snapshot contains no device commands.
 
-EOS only writes the entities you list. The **Config** page shows read-only lists to pick
-from: `adapter.homeassistant.homeassistant_entity_ids` has the entities of Home Assistant,
-`adapter.homeassistant.eos_device_instruction_entity_ids` and
+EOS only writes the entities you list and, if enabled, the plan status sensor. The **Config**
+page shows read-only lists to pick from: `adapter.homeassistant.homeassistant_entity_ids` has the
+entities of Home Assistant, `adapter.homeassistant.eos_device_instruction_entity_ids` and
 `adapter.homeassistant.eos_solution_entity_ids` have the names EOS can write. The
 instruction names appear after the first optimization.
 
@@ -758,6 +761,7 @@ send new instructions, e.g. because it is stopped.
             "adapter.homeassistant.config_entity_ids",
             "adapter.homeassistant.device_instruction_entity_ids",
             "adapter.homeassistant.solution_entity_ids",
+            "adapter.homeassistant.publish_plan_status",
         ),
         checked=True,
     ),

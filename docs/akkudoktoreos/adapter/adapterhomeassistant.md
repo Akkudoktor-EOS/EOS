@@ -62,7 +62,30 @@ Keep the token out of the configuration file by passing it in the environment
 variable `EOS_ADAPTER__HOMEASSISTANT__TOKEN`. EOS can only write the entities the
 token's user may write: a user without administrator rights can read states but
 not write them, which is enough when no `solution_entity_ids` and
-`device_instruction_entity_ids` are set.
+`device_instruction_entity_ids` are set and `publish_plan_status` is off.
+
+If another integration also feeds EOS or controls the same devices, decide which system owns
+each measurement, plan and control action. Avoid sending the same measurement twice or allowing
+two controllers to command the same device. The optional EOS Energiezentrale integration can
+read an independently supplied plan in its external-planning mode; availability of that option
+depends on the installed integration version.
+
+For automations, `adapter.homeassistant.publish_plan_status` optionally publishes
+`sensor.akkudoktor_eos_plan_status`. Its attributes include the plan ID, generation and dispatch
+times, plan bounds and the active instructions of the explicitly selected device
+instruction entities. Each instruction carries its own exclusive end time, capped by
+the next instruction and by the plan end. Only a bounded, currently valid plan has
+instructions in this snapshot. This single entity lets an automation evaluate the
+instruction and its plan together; do not combine its status with a separately updated
+instruction entity. A consumer must check `last_dispatch_at`, both validity intervals,
+and the expected resource before acting. It must also check these periodically when
+updates stop and put devices into their appropriate safe state. The snapshot is disabled
+by default. Its name is separate from the `sensor.eos_*` outputs used by the adapter and MQTT.
+Before writing, EOS checks that the entity is absent or carries the ownership attribute
+`eos_plan_status_source: akkudoktoreos`; if another entity occupies the name, EOS does not
+overwrite it. The HA REST API does not provide an atomic reservation: do not configure another
+publisher to create or rename an entity to this name concurrently, and use only one EOS instance
+to publish this status to a Home Assistant installation.
 
 #### 2. Define source entity IDs
 
@@ -169,6 +192,62 @@ EOS can publish solution-level details to dedicated Home Assistant entities for:
 EOS updates these entities **after each energy management run**. An entity becomes `unknown` if the
 solution has no value for it, e.g. a PV charge limit that does not apply. If no solution since the
 start of EOS contained the value, EOS also logs one warning: check the name of the entity.
+
+### 2.3 Plan status
+
+With `adapter.homeassistant.publish_plan_status`, EOS writes `sensor.akkudoktor_eos_plan_status`
+after each energy optimisation run. Its state was true at `last_dispatch_at`:
+
+| State | Meaning |
+|---|---|
+| `active` | The plan is valid. `instructions` has the active instruction of each selected device. |
+| `no_plan` | There is no plan. |
+| `empty` | The plan has no instructions. |
+| `pending` | The plan starts later. |
+| `expired` | The plan has ended. |
+| `unbounded` | The plan has no end. |
+| `invalid` | The plan is newer than the clock of EOS, e.g. after the clock was set back. |
+
+The state does not change by itself. It stays `active` if EOS stops, a run fails or the option is
+switched off. After a restart of Home Assistant the entity is missing until the next run.
+
+The `selected_resources` attribute lists the configured device instructions. An empty list means no
+devices were selected. If devices are listed but `instructions` is empty, the plan has no active
+instruction for those devices at the time of the snapshot.
+
+An instruction can end before the next run, e.g. with a long `ems.interval`. Until that run there
+is no valid instruction in the snapshot.
+
+The snapshot describes the active plan. The `next_instruction_at` attribute shows the next start of a
+selected instruction within the plan, if any. It is informational. Use only currently valid
+instructions to control devices, and check the age and expiry as shown below.
+
+This template sensor shows the mode of `battery1` only while it is valid, otherwise `expired`. Home
+Assistant updates it every minute. Check the plan generation time as well as dispatch time,
+because dispatch can continue even when new optimisation runs fail. Set the 90 minutes to more
+than the time between two runs:
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - sensor:
+      - name: "Battery1 Plan Mode"
+        unique_id: "battery1_plan_mode"
+        state: >
+          {% set status = 'sensor.akkudoktor_eos_plan_status' -%}
+          {% set item = (state_attr(status, 'instructions') or {}).get('battery1') -%}
+          {% set generated = state_attr(status, 'generated_at') | as_datetime(none) -%}
+          {% set sent = state_attr(status, 'last_dispatch_at') | as_datetime(none) -%}
+          {% set t = now() -%}
+          {% if item and generated and sent and t - timedelta(minutes=90) < generated <= t
+                and t - timedelta(minutes=90) < sent <= t
+                and as_datetime(item.valid_from) <= t < as_datetime(item.valid_until) -%}
+            {{ item.mode }}
+          {%- else -%}
+            expired
+          {%- endif %}
+```
+<!-- pyml enable line-length -->
 
 ## 3. Data read by EOS from Home Assistant
 

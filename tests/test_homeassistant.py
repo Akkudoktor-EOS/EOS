@@ -9,14 +9,23 @@ import pytest
 import yaml
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
+from akkudoktoreos.adapter.dispatch import active_instruction_states
 from akkudoktoreos.adapter.homeassistant import (
     HomeAssistantAdapter,
     convert_to_expected_unit,
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
+from akkudoktoreos.adapter.nodered import NodeREDAdapter
 from akkudoktoreos.config.configsecrets import SETTING_NAME
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementInstruction,
+    EnergyManagementPlan,
+    FRBCInstruction,
+)
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.measurement.measurement import MeasurementChannelSettings
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
 class TestHomeAssistantAddon:
@@ -1197,6 +1206,20 @@ class TestHomeAssistantApiAccess:
         assert HomeAssistantAdapter.get_entity_state_and_unit(adapter, "sensor.p") == ("1.2", "kW")
         get.assert_called_once()
 
+    def test_the_list_of_input_entities_has_no_output_of_eos(self, monkeypatch) -> None:
+        response = Mock(ok=True)
+        response.json.return_value = [
+            {"entity_id": entity_id}
+            for entity_id in (
+                "sensor.pv",
+                "sensor.eos_battery1",
+                "sensor.akkudoktor_eos_plan_status",
+            )
+        ]
+        monkeypatch.setattr(homeassistant_module.requests, "get", Mock(return_value=response))
+        adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
+        assert HomeAssistantAdapter.get_homeassistant_entity_ids(adapter) == ["sensor.pv"]
+
     def test_set_entity_state_posts_to_base_url(self, monkeypatch) -> None:
         monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
         post = Mock(return_value=Mock(status_code=200))
@@ -1229,9 +1252,233 @@ class TestHomeAssistantAdapterDispatch:
                     "ev11": ("idle", {"operation_mode_factor": 0.0}),
                 },
             ),
+            patch.object(
+                HomeAssistantAdapter, "_api_base_and_headers", return_value=("http://ha/api", {})
+            ),
+            patch.object(homeassistant_module.requests, "get", return_value=Mock(status_code=404)),
             patch.object(HomeAssistantAdapter, "set_entity_state") as set_state,
         ):
             yield ad, set_state
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("foreign", [True, False])
+    async def test_plan_status_does_not_overwrite_an_existing_foreign_entity(
+        self, adapter, config_eos, foreign
+    ):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        response = Mock(status_code=200)
+        response.json.return_value = {"state": "existing", "attributes": {"friendly_name": "Other"}}
+        if not foreign:
+            response.raise_for_status.side_effect = RuntimeError("401 Unauthorized")
+        with (
+            patch.object(HomeAssistantAdapter, "_api_base_and_headers", return_value=("http://ha/api", {})),
+            patch.object(homeassistant_module.requests, "get", return_value=response),
+            patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})),
+            patch.object(homeassistant_module.logger, "error") as log_error,
+        ):
+            await ad.update_data()
+        reason = "belongs to another entity" if foreign else "401 Unauthorized"
+        message, *args = log_error.call_args.args
+        assert reason in message.format(*args)
+        assert all(
+            call_.args[0] not in {"sensor.eos_plan_status", "sensor.akkudoktor_eos_plan_status"}
+            for call_ in set_state.call_args_list
+        )
+
+    @pytest.mark.asyncio
+    async def test_publishes_plan_status_only_when_enabled(self, adapter, config_eos):
+        """The status is sent last: a slow status request must not delay the other entities."""
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        attributes = {"last_dispatch_at": "2026-01-01T10:00:00Z"}
+
+        def active_states(_ems, _now=None):
+            # As without the option: read after the solution values, right before they are sent.
+            assert [item.args[0] for item in set_state.call_args_list] == ["sensor.eos_costs_amt"]
+            return {"battery1": ("idle", {})}
+
+        with (
+            patch(
+                "akkudoktoreos.adapter.homeassistant.plan_status",
+                return_value=("no_plan", attributes),
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_instruction_states", active_states
+            ),
+        ):
+            await ad.update_data()
+        assert set_state.call_args_list[1:] == [
+            call("sensor.eos_battery1", "idle", {}),
+            call("sensor.akkudoktor_eos_plan_status", "no_plan", attributes),
+        ]
+        assert attributes["eos_plan_status_source"] == "akkudoktoreos"
+
+        set_state.reset_mock()
+        config_eos.adapter.homeassistant.publish_plan_status = False
+        with patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})):
+            await ad.update_data()
+        assert [item.args[0] for item in set_state.call_args_list] == [
+            "sensor.eos_costs_amt", "sensor.eos_battery1",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_plan_status_keeps_dispatch_time_across_slow_ownership_check(
+        self, adapter, config_eos
+    ):
+        ad, set_state = adapter
+        settings = config_eos.adapter.homeassistant
+        settings.publish_plan_status = True
+        settings.device_instruction_entity_ids = ["sensor.eos_dish"]
+        transition = to_datetime("2027-01-02T10:00:00Z")
+        dispatched_at = transition.subtract(seconds=1)
+        clock = dispatched_at
+        ad.ems.plan.return_value = EnergyManagementPlan(
+            id="p",
+            generated_at=transition.subtract(minutes=5),
+            valid_until=transition.add(minutes=5),
+            instructions=[
+                DDBCInstruction(
+                    id="dish@run", actuator_id="a", execution_time=transition.subtract(minutes=1),
+                    operation_mode_id="RUN", operation_mode_factor=1,
+                ),
+                DDBCInstruction(
+                    id="dish@off", actuator_id="a", execution_time=transition,
+                    operation_mode_id="OFF", operation_mode_factor=0,
+                ),
+            ],
+        )
+
+        def ownership_check(*args, **kwargs):
+            nonlocal clock
+            clock = transition.add(seconds=1)
+            return Mock(status_code=404)
+
+        with (
+            patch.object(homeassistant_module, "active_instruction_states", active_instruction_states),
+            patch.object(homeassistant_module, "to_datetime", side_effect=lambda **_: clock),
+            patch("akkudoktoreos.core.emplan.to_datetime", side_effect=lambda **_: clock),
+            patch.object(homeassistant_module.requests, "get", side_effect=ownership_check),
+        ):
+            await ad.update_data()
+
+        device, snapshot = set_state.call_args_list[-2:]
+        assert device.args[:2] == ("sensor.eos_dish", "run")
+        assert to_datetime(snapshot.args[2]["last_dispatch_at"]) == dispatched_at
+        instruction = snapshot.args[2]["instructions"]["dish"]
+        assert instruction["mode"] == "run"
+        assert to_datetime(instruction["valid_until"]) == transition
+
+    @pytest.mark.asyncio
+    async def test_status_ownership_check_runs_after_other_adapters(self, adapter, config_eos):
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        nodered_update = AsyncMock()
+        mqtt_update = AsyncMock()
+        ownership = Mock(return_value=Mock(status_code=404))
+
+        def ownership_check(*args, **kwargs):
+            nodered_update.assert_awaited_once()
+            mqtt_update.assert_awaited_once()
+            return ownership(*args, **kwargs)
+
+        with (
+            patch.object(NodeREDAdapter, "update_data", nodered_update),
+            patch.object(MQTTAdapter, "update_data", mqtt_update),
+            patch.object(homeassistant_module.requests, "get", side_effect=ownership_check),
+            patch.object(homeassistant_module, "plan_status", return_value=("no_plan", {})),
+        ):
+            await homeassistant_module.get_adapter().update_data()
+        ownership.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_plan_status_has_a_separate_name_from_configured_output(self, adapter, config_eos):
+        ad, _ = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_plan_status"]
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})
+        ) as snapshot:
+            await ad.update_data()
+        snapshot.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("collision", ["solution", "device"])
+    async def test_plan_status_has_a_separate_name_from_mqtt(self, adapter, config_eos, collision):
+        ad, _ = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        ad.ems.plan.return_value.get_resources.return_value = (
+            ["plan_status"] if collision == "device" else []
+        )
+        with (
+            patch.object(
+                MQTTAdapter,
+                "publishes_to_homeassistant",
+                side_effect=lambda key, device=False: key == "plan_status"
+                and device == (collision == "device"),
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_solution_values",
+                return_value={"plan_status": 1} if collision == "solution" else {},
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.plan_status", return_value=("active", {})
+            ) as snapshot,
+        ):
+            await ad.update_data()
+        snapshot.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_plan_status_can_update_its_own_entity(self, adapter, config_eos):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "attributes": {"eos_plan_status_source": "akkudoktoreos"}
+        }
+        with (
+            patch.object(homeassistant_module.requests, "get", return_value=response),
+            patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})),
+        ):
+            await ad.update_data()
+        assert any(
+            item.args[0] == "sensor.akkudoktor_eos_plan_status"
+            for item in set_state.call_args_list
+        )
+
+    @pytest.mark.asyncio
+    async def test_plan_status_keeps_appliances_filtered_from_dispatch(self, adapter, config_eos):
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.publish_plan_status = True
+        config_eos.adapter.homeassistant.device_instruction_entity_ids = [
+            "sensor.eos_battery1", "sensor.eos_appliance1"
+        ]
+        now = to_datetime(in_timezone="UTC")
+        instructions: list[EnergyManagementInstruction] = [
+            FRBCInstruction(
+                id="battery1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
+                operation_mode_id="IDLE", operation_mode_factor=0,
+            ),
+            DDBCInstruction(
+                id="appliance1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
+                operation_mode_id="RUN", operation_mode_factor=1,
+            ),
+        ]
+        ad.ems.plan.return_value = EnergyManagementPlan(
+            id="p", generated_at=now.subtract(minutes=1), valid_until=now.add(minutes=5),
+            instructions=instructions,
+        )
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.active_instruction_states",
+            return_value={"battery1": ("idle", {"operation_mode_factor": 0})},
+        ):
+            await ad.update_data()
+        status = next(
+            item for item in set_state.call_args_list
+            if item.args[0] == "sensor.akkudoktor_eos_plan_status"
+        )
+        assert set(status.args[2]["instructions"]) == {"battery1", "appliance1"}
+        assert status.args[2]["instructions"]["appliance1"]["mode"] == "run"
+        assert not any(item.args[0] == "sensor.eos_appliance1" for item in set_state.call_args_list)
 
     @pytest.mark.asyncio
     async def test_writes_configured_entities(self, adapter):
