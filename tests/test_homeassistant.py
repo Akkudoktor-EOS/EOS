@@ -1312,6 +1312,14 @@ class TestHomeAssistantAdapterDispatch:
         ]
         assert attributes["eos_plan_status_source"] == "akkudoktoreos"
 
+        set_state.reset_mock()
+        config_eos.adapter.homeassistant.publish_plan_status = False
+        with patch("akkudoktoreos.adapter.homeassistant.plan_status", return_value=("no_plan", {})):
+            await ad.update_data()
+        assert [item.args[0] for item in set_state.call_args_list] == [
+            "sensor.eos_costs_amt", "sensor.eos_battery1",
+        ]
+
     @pytest.mark.asyncio
     async def test_plan_status_has_a_separate_name_from_configured_output(self, adapter, config_eos):
         ad, _ = adapter
