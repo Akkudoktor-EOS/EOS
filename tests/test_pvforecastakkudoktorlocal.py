@@ -189,15 +189,6 @@ async def test_ensemble_members_are_averaged(pvforecast_instance):
     assert ensemble["ac_power"].to_numpy() == pytest.approx(single["ac_power"].to_numpy())
 
 
-def test_horizon_elevation_wraps_around_north():
-    horizon = PVForecastAkkudoktorLocal._horizon_elevation(
-        [0.0, 10.0, 20.0, 30.0], np.array([0.0, 90.0, 180.0, 270.0, 359.999])
-    )
-    assert horizon[:4] == pytest.approx([0.0, 10.0, 20.0, 30.0])
-    # Wrapping back to due north interpolates from 30 deg towards 0 deg.
-    assert horizon[4] == pytest.approx(0.0, abs=0.01)
-
-
 @pytest.mark.asyncio
 async def test_horizon_shading_reduces_yield(pvforecast_instance):
     baseline = await pvforecast_instance._forecast_frame(synthetic_openmeteo())

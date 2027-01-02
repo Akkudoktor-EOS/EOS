@@ -20,6 +20,7 @@ from pydantic import PrivateAttr
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import PredictionMixin, get_config
 from akkudoktoreos.prediction.pvforecastabc import PVForecastProvider
+from akkudoktoreos.prediction.pvhorizon import irradiance_above_horizon
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     compare_datetimes,
@@ -363,6 +364,7 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         from pvlib.location import Location
         from pvlib.modelchain import ModelChain
         from pvlib.pvsystem import PVSystem
+        from pvlib.solarposition import get_solarposition
         from pvlib.temperature import TEMPERATURE_MODEL_PARAMETERS
 
         # Validate weather data
@@ -381,6 +383,9 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         location = Location(
             latitude=self.config.general.latitude, longitude=self.config.general.longitude
         )
+        solar_position = get_solarposition(
+            df_weather.index, self.config.general.latitude, self.config.general.longitude
+        )
         temp_params = TEMPERATURE_MODEL_PARAMETERS["sapm"]["close_mount_glass_glass"]
 
         def run_single_config(plane_idx: int) -> pd.DataFrame:
@@ -395,11 +400,6 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
 
             # Check configuration
             # - warnings
-            if plane.userhorizon is not None:
-                self._warn_once(
-                    "userhorizon",
-                    f"userhorizon is currently not supported by the {self.provider_id()} provider.",
-                )
             if plane.optimalangles:
                 self._warn_once(
                     "optimalangles",
@@ -473,7 +473,14 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
             # print(mc.results.aoi)
             # print(mc.results.effective_irradiance)
 
-            mc.run_model(df_weather)
+            ghi, dni = irradiance_above_horizon(
+                plane.userhorizon,
+                solar_position,
+                ghi=df_weather["ghi"],
+                dni=df_weather["dni"],
+                dhi=df_weather["dhi"],
+            )
+            mc.run_model(df_weather.assign(ghi=ghi, dni=dni))
 
             return mc.results
 
