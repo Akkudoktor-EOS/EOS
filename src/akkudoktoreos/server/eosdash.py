@@ -51,14 +51,15 @@ from akkudoktoreos.server.dash.bokeh import (
     BokehJS,
 )
 from akkudoktoreos.server.dash.components import (
-    MARK_OPEN_TAB_JS,
     ORDER_ANSWERS_JS,
+    AssetScript,
     Page,
     TabLoader,
 )
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
+    asset_version,
     display_parameters,
     request_url_for,
     safe_asset_path,
@@ -251,7 +252,7 @@ if not favicon_filepath.exists():
 hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
-    Script(MARK_OPEN_TAB_JS),
+    AssetScript("menu.js"),
     Script(ORDER_ANSWERS_JS),
     # The script locks the page content with `inert`. Only a longer wait shows.
     Style("#page-content[inert] { opacity: 0.6; transition: opacity 0.2s 0.3s; }"),
@@ -982,6 +983,8 @@ def get_eosdash_bokehjs(filename: str) -> Response:
 def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     """Serve static assets for EOSdash safely.
 
+    Browsers may keep a file whose URL has its current version, see ``AssetScript``.
+
     Args:
         request (Request): The incoming FastHTML request.
         filepath (str): Relative path of the asset under dash/assets/.
@@ -1001,7 +1004,12 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     if not asset_filepath.exists() or not asset_filepath.is_file():
         return JSONResponse({"error": "File not found"}, status_code=404)
 
-    return FileResponse(path=asset_filepath)
+    headers = (
+        {"Cache-Control": "public, max-age=31536000, immutable"}
+        if request.query_params.get("v") == asset_version(asset_filepath)
+        else None
+    )
+    return FileResponse(path=asset_filepath, headers=headers)
 
 
 # ----------------------
