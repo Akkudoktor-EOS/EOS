@@ -8,8 +8,8 @@ looks like, what electricity costs and which devices it may plan for. The **setu
 EOSdash takes you through these settings step by step.
 
 Open EOSdash - by default at [http://localhost:8504](http://localhost:8504), or with **Open Web UI**
-in the Home Assistant add-on. As long as EOS lacks settings it needs for a plan, EOSdash starts with
-the assistant. Later, select **Setup** in the menu.
+in the Home Assistant add-on. As long as EOS has no plan and lacks settings it needs for one, EOSdash
+starts with the assistant. Later, select **Setup** in the menu.
 
 Choose **English** or **Deutsch** in the EOSdash language selector. On the first visit,
 EOSdash uses a supported language from the browser's preferences and otherwise defaults to
