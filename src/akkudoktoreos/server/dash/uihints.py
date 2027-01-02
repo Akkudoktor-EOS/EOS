@@ -231,6 +231,11 @@ UI_HINTS: dict[str, UiHint] = {
         form="map_items",
         item_path="devices.inverters",
     ),
+    # - measured grid connections of the grid load index
+    "gridload.connections": UiHint(
+        form="map_items",
+        item_path="gridload.connections",
+    ),
     # Sub-field hint for the load_power_w_key field inside each inverter entry
     "devices.inverters.load_power_w_key": UiHint(
         form="select", options=["loadforecast_power_w", "null"]
@@ -396,6 +401,11 @@ def _ensure_item_models() -> None:
         )
 
         UI_HINTS["devices.inverters"].item_model = InverterCommonSettings
+
+    if UI_HINTS["gridload.connections"].item_model is None:
+        from akkudoktoreos.gridload.gridloadsettings import MeasuredConnectionSettings
+
+        UI_HINTS["gridload.connections"].item_model = MeasuredConnectionSettings
 
 
 def resolve_item_model(hint: UiHint) -> Optional[Any]:

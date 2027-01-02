@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.5.2.dev2612302124421405`
+**Version**: `v0.5.2.dev2701012363623541`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -1208,6 +1208,110 @@ Each plan holds the room temperature target and limits per slot. The planned hea
 electric power are forecast columns of the optimization solution
 (`<source id>_planned_heat_w`, `<source id>_planned_electric_w`), not set points.
 The list is empty when the latest run planned no heat source.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## GET /v1/gridload/forecast
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_gridload_forecast_v1_gridload_forecast_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_gridload_forecast_v1_gridload_forecast_get)
+<!-- pyml enable line-length -->
+
+Get Gridload Forecast
+
+<!-- pyml disable line-length -->
+```python
+"""
+Expected transformer load per quarter hour of the next two days, or of the planning horizon.
+
+The list is empty without a reliable model learned from a measurement at the transformer.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## GET /v1/gridload/history
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_gridload_history_v1_gridload_history_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_gridload_history_v1_gridload_history_get)
+<!-- pyml enable line-length -->
+
+Get Gridload History
+
+<!-- pyml disable line-length -->
+```python
+"""
+Range of the transformer load per quarter hour of the last hours.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `hours` (query, optional): Hours back from the last evaluation.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
+## POST /v1/gridload/rebuild
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/post_gridload_rebuild_v1_gridload_rebuild_post), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/post_gridload_rebuild_v1_gridload_rebuild_post)
+<!-- pyml enable line-length -->
+
+Post Gridload Rebuild
+
+<!-- pyml disable line-length -->
+```python
+"""
+Evaluate all stored measurements again, for example after a later import of readings.
+
+The work starts after the answer. With more than two weeks of measurements the next periodic
+runs go on with it.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **202**: Successful Response
+
+---
+
+## GET /v1/gridload/status
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_gridload_status_v1_gridload_status_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_gridload_status_v1_gridload_status_get)
+<!-- pyml enable line-length -->
+
+Get Gridload Status
+
+<!-- pyml disable line-length -->
+```python
+"""
+Diagnosis of each grid connection and the present load of the transformer as a range.
+
+Loads are in percent of the rated power, positive towards the houses and negative for
+feedback. ``basis`` tells whether the range was ``learned`` from a measurement at the
+transformer or is ``assumed`` from your settings. Only a learned range gives an
+``assessment``.
 """
 ```
 <!-- pyml enable line-length -->

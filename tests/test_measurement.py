@@ -699,6 +699,24 @@ class TestMeasurement:
             "load_silent_mr": [],
         }
 
+    async def test_valid_readings(self, measurement_eos):
+        """Times and values of valid readings in [start, end), ascending, as arrays."""
+        stamp = to_datetime("2023-01-01T02:00:00")
+        record = await measurement_eos.db_get_record(DatabaseTimestamp.from_datetime(stamp))
+        record.sample_quality["load0_mr"] = SampleQuality(status="invalid")
+        await measurement_eos.db_mark_dirty_record(record)
+        first, last = to_datetime("2023-01-01T01:00:00"), to_datetime("2023-01-01T03:00:00")
+
+        found = await measurement_eos.valid_readings(
+            ["load0_mr", "load_silent_mr"], first, to_datetime("2023-01-01T04:00:00")
+        )
+
+        times, values = found["load0_mr"]
+        assert times.tolist() == [first.timestamp(), last.timestamp()]
+        expected = [await measurement_eos.key_to_value("load0_mr", at) for at in (first, last)]
+        assert values.tolist() == expected
+        assert [len(part) for part in found["load_silent_mr"]] == [0, 0]
+
     async def test_load_total_kwh_warns_once_about_a_silent_meter(self, measurement_eos, caplog):
         """A configured meter that never reports is a warning once, not on every run."""
         measurement_eos.config.measurement.load_emr_keys = ["load0_mr", "load_silent_mr"]
@@ -1086,6 +1104,8 @@ class TestMeasurementChannels:
             dict(quantity="temperature", unit="degC", max_gap_seconds=60),
             dict(quantity="presence", unit="degC"),
             dict(quantity="presence", unit="1", interval_seconds=900, timestamp_reference="start"),
+            dict(quantity="voltage", unit="W"),
+            dict(quantity="voltage", unit="V", max_gap_seconds=60),
         ],
     )
     def test_nonenergy_units_and_time_semantics_are_explicit(self, definition):

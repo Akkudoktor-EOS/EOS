@@ -99,6 +99,7 @@ from akkudoktoreos.devices.settings.formersettings import (
     move_former_import_limit,
     uses_direct_marketing,
 )
+from akkudoktoreos.gridload.gridloadsettings import GridLoadCommonSettings
 from akkudoktoreos.measurement.measurement import MeasurementCommonSettings
 from akkudoktoreos.optimization.optimization import (
     FORMER_PLANNING_FIELDS,
@@ -987,6 +988,10 @@ class SettingsEOS(pydantic_settings.BaseSettings, PydanticModelNestedValueMixin)
             "description": "Optional thermal planning settings; disabled by default."
         },
     )
+    gridload: Optional[GridLoadCommonSettings] = Field(
+        default=None,
+        json_schema_extra={"description": "Grid load index settings; disabled by default."},
+    )
     measurement: Optional[MeasurementCommonSettings] = Field(
         default=None, json_schema_extra={"description": "Measurement Settings"}
     )
@@ -1094,6 +1099,7 @@ class SettingsEOSDefaults(SettingsEOS):
     logging: LoggingCommonSettings = Field(default_factory=LoggingCommonSettings)
     devices: DevicesCommonSettings = Field(default_factory=DevicesCommonSettings)
     thermal: ThermalCommonSettings = Field(default_factory=ThermalCommonSettings)
+    gridload: GridLoadCommonSettings = Field(default_factory=GridLoadCommonSettings)
     measurement: MeasurementCommonSettings = Field(default_factory=MeasurementCommonSettings)
     optimization: OptimizationCommonSettings = Field(default_factory=OptimizationCommonSettings)
     prediction: PredictionCommonSettings = Field(default_factory=PredictionCommonSettings)

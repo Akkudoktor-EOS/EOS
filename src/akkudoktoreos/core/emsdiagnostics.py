@@ -114,6 +114,7 @@ _CONFIG_SNAPSHOT_EXCLUDE: dict[str, IncEx] = {
         "feedintarifffixed": {"feed_in_tariff_amt_kwh": _SCHEDULE_WINDOW_EXCLUDE},
     },
     "eosdash": {"plan": {"alias", "device_alias"}},
+    "gridload": {"connections"},
     "load": {"loadimport": _IMPORT_FIELDS, "vrm": {"site_id"}},
     "presence": {"absences"},
     "pvforecast": {

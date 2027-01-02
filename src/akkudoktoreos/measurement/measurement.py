@@ -71,11 +71,17 @@ class MeterPeriod:
     last_key: str
 
 
+# Units of the quantities that describe a state and no power or energy.
+STATE_UNITS = {"temperature": "degC", "presence": "1", "voltage": "V"}
+
+
 class MeasurementChannelSettings(SettingsBaseModel):
     """Meaning of a raw measurement channel; no conversion is performed on storage."""
 
-    quantity: Literal["power", "cumulative_energy", "interval_energy", "temperature", "presence"]
-    unit: Literal["W", "kW", "Wh", "kWh", "degC", "1"]
+    quantity: Literal[
+        "power", "cumulative_energy", "interval_energy", "temperature", "presence", "voltage"
+    ]
+    unit: Literal["W", "kW", "Wh", "kWh", "degC", "1", "V"]
     integration_method: Optional[Literal["hold", "linear"]] = None
     max_gap_seconds: Optional[int] = Field(default=None, gt=0, strict=True)
     interval_seconds: Optional[int] = Field(default=None, gt=0, strict=True)
@@ -84,8 +90,8 @@ class MeasurementChannelSettings(SettingsBaseModel):
     @model_validator(mode="after")
     def validate_semantics(self) -> "MeasurementChannelSettings":
         """Reject ambiguous units and time semantics before accepting a channel."""
-        if self.quantity in ("temperature", "presence"):
-            expected_unit = "degC" if self.quantity == "temperature" else "1"
+        if self.quantity in STATE_UNITS:
+            expected_unit = STATE_UNITS[self.quantity]
             if self.unit != expected_unit:
                 raise ValueError(f"{self.quantity} channels require unit {expected_unit}.")
             if any(
@@ -98,7 +104,7 @@ class MeasurementChannelSettings(SettingsBaseModel):
                 )
             ):
                 raise ValueError(
-                    "Temperature and presence channels do not define energy integration."
+                    "Temperature, presence and voltage channels do not define energy integration."
                 )
             return self
         if self.quantity == "power":
@@ -129,13 +135,13 @@ SENSOR_POWER_MAX_GAP_SECONDS = 600
 
 
 def sensor_channel(
-    quantity: Literal["temperature", "presence", "power"],
+    quantity: Literal["temperature", "presence", "power", "voltage"],
 ) -> MeasurementChannelSettings:
-    """Return the channel of a heat-source or thermal-zone sensor without own channel entry.
+    """Return the channel of a sensor without own channel entry.
 
     The setting that names the sensor says what it measures: temperatures are in degC,
-    presence is 0 or 1, and powers are in W. A power reading holds until the next one, for
-    at most `SENSOR_POWER_MAX_GAP_SECONDS`.
+    presence is 0 or 1, voltages are in V, and powers are in W. A power reading holds until
+    the next one, for at most `SENSOR_POWER_MAX_GAP_SECONDS`.
 
     Args:
         quantity: What the sensor measures.
@@ -152,6 +158,8 @@ def sensor_channel(
         )
     if quantity == "presence":
         return MeasurementChannelSettings(quantity="presence", unit="1")
+    if quantity == "voltage":
+        return MeasurementChannelSettings(quantity="voltage", unit="V")
     return MeasurementChannelSettings(quantity="temperature", unit="degC")
 
 
@@ -341,6 +349,9 @@ class MeasurementDataRecord(DataRecord):
         # The zones of the thermal planning read their sensors from the measurements too.
         if cls.config.thermal is not None:
             keys.extend(cls.config.thermal.measurement_keys)
+        # The grid load index reads voltages and powers from the measurements.
+        if cls.config.gridload is not None:
+            keys.extend(cls.config.gridload.measurement_keys)
         # A sensor that also has a `channels` entry, or is used twice, is one key.
         return list(dict.fromkeys(keys))
 
@@ -613,8 +624,8 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         """Resolve the typed raw channel of a measurement key.
 
         A `channels` entry comes first. A legacy `*_emr_keys` meter is a cumulative kWh
-        meter. A sensor of a heat source or thermal zone gets the channel of what its
-        setting measures (see `sensor_channel`).
+        meter. A sensor of a heat source, a thermal zone or the grid load index gets the
+        channel of what its setting measures (see `sensor_channel`).
 
         Args:
             key: Measurement key.
@@ -643,6 +654,10 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             source_quantity = source.measurement_quantities.get(key)
             if source_quantity is not None:
                 return sensor_channel(source_quantity)
+        if self.config.gridload is not None:
+            grid_quantity = self.config.gridload.measurement_quantities.get(key)
+            if grid_quantity is not None:
+                return sensor_channel(grid_quantity)
         raise ValueError(f"No measurement channel definition for {key!r}.")
 
     def _energy_channel(self, key: str) -> MeasurementChannelSettings:
@@ -1044,6 +1059,44 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             if value is not None:
                 latest = value
         return latest
+
+    async def valid_readings(
+        self, keys: list[str], start_datetime: DateTime, end_datetime: DateTime
+    ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """Times and values of the valid readings per key in a period, read in one pass.
+
+        Args:
+            keys: Measurement keys.
+            start_datetime: Start of the period (inclusive).
+            end_datetime: End of the period (exclusive).
+
+        Returns:
+            Per key the times in seconds since the epoch, ascending, and the values in the unit
+            of the channel.
+        """
+        found: dict[str, tuple[list[float], list[float]]] = {key: ([], []) for key in keys}
+        async for record in self.db_iterate_records(
+            DatabaseTimestamp.from_datetime(to_datetime(start_datetime)),
+            DatabaseTimestamp.from_datetime(to_datetime(end_datetime)),
+        ):
+            if record.date_time is None:
+                continue
+            values, quality = record.configured_data, record.sample_quality
+            time_s: Optional[float] = None
+            for key, (times, readings) in found.items():
+                if key not in values:
+                    continue
+                value = valid_reading(values[key], quality.get(key))
+                if value is None:
+                    continue
+                if time_s is None:
+                    time_s = record.date_time.timestamp()
+                times.append(time_s)
+                readings.append(value)
+        return {
+            key: (np.array(times, dtype=float), np.array(readings, dtype=float))
+            for key, (times, readings) in found.items()
+        }
 
     async def keys_valid_datetimes(
         self, keys: list[str], start_datetime: DateTime, end_datetime: DateTime

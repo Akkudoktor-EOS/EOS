@@ -319,6 +319,46 @@
            "longitude": 13.405,
            "timezone_override": null
        },
+       "gridload": {
+           "enabled": false,
+           "interval_sec": 900,
+           "history_days": 730,
+           "max_gap_seconds": 300,
+           "connections": {
+               "home": {
+                   "voltage_keys": [
+                       "grid_voltage_l1",
+                       "grid_voltage_l2",
+                       "grid_voltage_l3"
+                   ],
+                   "voltage_reference": "phase_neutral",
+                   "import_power_keys": [
+                       "grid_power"
+                   ],
+                   "export_power_keys": []
+               }
+           },
+           "transformer": {
+               "rated_power_kva": null,
+               "households": 0,
+               "pv_kwp": 0.0,
+               "household_peak_kw": 30.0,
+               "other_load_kw": 0.0,
+               "impedance_voltage_pct": 4.0,
+               "copper_loss_pct": 1.2,
+               "supply_voltage_pct": null,
+               "supply_tolerance_pct": 3.0,
+               "load_power_keys": [],
+               "feedback_power_keys": []
+           },
+           "planning": {
+               "enabled": false,
+               "load_threshold_pct": 80.0,
+               "feedback_threshold_pct": 50.0,
+               "import_surcharge_eur_per_kwh": 0.05,
+               "export_surcharge_eur_per_kwh": 0.05
+           }
+       },
        "load": {
            "provider": "LoadAkkudoktor",
            "loadakkudoktor": {

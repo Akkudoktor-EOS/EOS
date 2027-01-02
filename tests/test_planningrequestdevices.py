@@ -36,6 +36,8 @@ from akkudoktoreos.optimization.planner import run_planning, warm_start_of
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.request import request as request_module
 from akkudoktoreos.optimization.request.devices import pooled_charge_rates
+from akkudoktoreos.optimization.request.grid import TimeGrid
+from akkudoktoreos.optimization.request.task import GridSurcharge
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
 from akkudoktoreos.server.rest.optimizecompat import (
     ConfiguredCompatibilityPlanningRequest,
@@ -172,6 +174,38 @@ async def test_vehicle_plug_in_times_are_taken_from_the_request(
             forecasts=RuntimeForecasts(**series),
             vehicle_available={"ev2": [True] * 5},
         ).resolve()
+
+
+@pytest.mark.asyncio
+async def test_surcharges_reach_up_to_the_end_of_the_tail(
+    config_eos: ConfigEOS, fake_measurement: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def surcharge(grid: TimeGrid, slots: int) -> GridSurcharge:
+        return GridSurcharge(np.ones(slots), np.zeros(slots))
+
+    monkeypatch.setattr(request_module, "_grid_surcharge", surcharge)
+    config_eos.merge_settings_from_dict(
+        {
+            "prediction": {"hours": 48},
+            "devices": {k: MANY_DEVICES[k] for k in ("batteries", "inverters")},
+            "optimization": {"horizon_hours": 24, "tail_horizon_hours": 12},
+        }
+    )
+    ems_eos.set_start_datetime(
+        to_datetime("2026-09-16T10:00:00+02:00", in_timezone="Europe/Berlin"), 3600
+    )
+    series = forecast_series("optimize_input_1.json", 3600)
+
+    task = await PlanningRequest(
+        soc={"bat1": 50, "bat2": 50}, forecasts=RuntimeForecasts(**series)
+    ).resolve()
+
+    assert task.surcharge is not None
+    applied = task.surcharge.applied_to(task.problem)
+    assert len(applied.tail_import_price_per_wh) == 12
+    np.testing.assert_allclose(
+        applied.tail_import_price_per_wh, task.problem.tail_import_price_per_wh + 1.0
+    )
 
 
 def configuration_error(name: str) -> Any:

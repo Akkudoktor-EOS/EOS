@@ -91,6 +91,7 @@ The snapshot omits the following settings.
   `pvforecast.solcast.site_id`, `pvforecast.homeassistant.base_url`,
   `pvforecast.homeassistant.entity_id` and each `pvforecast.planes` entry's `name` and
   `userhorizon`.
+- `gridload.connections` (the names and measurement keys of the measured houses).
 - `presence.absences` (reported absence times, areas and labels).
 - `eosdash.plan.alias` and `eosdash.plan.device_alias`.
 - `import_file_path` and `import_json` under `elecfee.elecfeeimport`, `elecprice.elecpriceimport`,

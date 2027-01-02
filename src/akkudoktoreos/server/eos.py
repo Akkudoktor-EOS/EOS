@@ -18,6 +18,7 @@ from typing import (
     Annotated,
     Any,
     AsyncGenerator,
+    Awaitable,
     Callable,
     Dict,
     List,
@@ -133,6 +134,7 @@ from akkudoktoreos.devices.settings.formersettings import (
     is_former_version,
     uses_direct_marketing,
 )
+from akkudoktoreos.gridload.gridload import GridLoad
 from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
 from akkudoktoreos.optimization.optimization import (
     OptimizationCommonSettings,
@@ -159,6 +161,7 @@ from akkudoktoreos.server.rest.error import (
     register_problem_handlers,
     validation_detail,
 )
+from akkudoktoreos.server.rest.gridloadrest import router as gridload_router
 from akkudoktoreos.server.rest.homeassistant import router as homeassistant_router
 from akkudoktoreos.server.rest.legacyload import legacy_load_forecast
 from akkudoktoreos.server.rest.legacysolution import (
@@ -222,12 +225,31 @@ from akkudoktoreos.utils.datetimeutil import (
 # (EOSDASH_STOP_TIMEOUT) they stay below the 60 s that docker-compose.yaml and config.yaml grant.
 GRACEFUL_SHUTDOWN_SECONDS = 30  # Running requests
 JOBS_SHUTDOWN_SECONDS = 10  # Background jobs
-SAVE_TIMEOUT_SECONDS = 5  # Save of the measurements, then again of the predictions
+SAVE_TIMEOUT_SECONDS = 5  # Save of the measurements, then again of everything else
 
 
 def _database_configured() -> bool:
     """Return whether EOS has a database, which a write during a backup could damage in the copy."""
     return get_config().database.provider not in (None, "NoDB")
+
+
+async def _save_part(name: str, save: Callable[[], Awaitable[Any]]) -> None:
+    """Save a part of the state; log it if that fails or takes too long."""
+    task = asyncio.ensure_future(save())
+    # Not wait_for(): it would wait for the end of a cancelled save, and the save of the
+    # measurement file ends only when its thread has written.
+    done, _ = await asyncio.wait({task}, timeout=SAVE_TIMEOUT_SECONDS)
+    if not done:
+        task.cancel()
+        logger.error(
+            f"The save of the {name} did not end within {SAVE_TIMEOUT_SECONDS} s, "
+            "EOS goes on without waiting for it"
+        )
+        return
+    try:
+        await task
+    except Exception:
+        logger.exception(f"Could not save EOS {name} before shutdown or restart")
 
 
 async def save_eos_state() -> None:
@@ -247,22 +269,11 @@ async def save_eos_state() -> None:
     except Exception:
         # The remaining state must be saved nevertheless.
         logger.exception("Cannot save the configuration")
-    for name, save in (("measurements", save_measurements), ("predictions", save_predictions)):
-        task = asyncio.create_task(save())
-        # Not wait_for(): it would wait for the end of a cancelled save, and the save of the
-        # measurement file ends only when its thread has written.
-        done, _ = await asyncio.wait({task}, timeout=SAVE_TIMEOUT_SECONDS)
-        if not done:
-            task.cancel()
-            logger.error(
-                f"The save of the {name} did not end within {SAVE_TIMEOUT_SECONDS} s, "
-                "EOS goes on without waiting for it"
-            )
-            continue
-        try:
-            await task
-        except Exception:
-            logger.exception(f"Could not save EOS {name} before shutdown or restart")
+    await _save_part("measurements", save_measurements)
+    # Together, so that the stop does not take longer.
+    await asyncio.gather(
+        _save_part("predictions", save_predictions), _save_part("grid load", GridLoad().save)
+    )
     try:
         cache_save()  # keep last
     except Exception:
@@ -319,6 +330,11 @@ async def save_predictions() -> None:
         await get_prediction().save()
     finally:  # If a provider fails, the others are saved.
         await flush_eos_database()
+
+
+async def update_grid_load() -> None:
+    """Evaluate the new measurements of the grid connections (no-op if switched off)."""
+    await GridLoad().update()
 
 
 async def compact_eos_database() -> None:
@@ -498,6 +514,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         interval_attr="ems/interval",
         startup_delay_attr="ems/startup_delay",
     )
+    manager.register(
+        "update_grid_load",
+        update_grid_load,
+        interval_attr="gridload/interval_sec",
+        startup_delay_attr="ems/startup_delay",
+    )
 
     # Start the manager an by this all EOS repeated tasks
     retention_manager_task = asyncio.create_task(manager.run(activation_condition=config_eos_ready))
@@ -599,6 +621,7 @@ app.add_middleware(FrameAncestorsMiddleware, settings=lambda: get_config().serve
 # Application generic exception handling
 # ----------------------
 
+app.include_router(gridload_router)
 app.include_router(homeassistant_router)
 app.include_router(measurement_router)
 app.include_router(presence_router)

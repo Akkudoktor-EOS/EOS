@@ -8,9 +8,139 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.5.2.dev2612302124421405"
+    "version": "v0.5.2.dev2701012363623541"
   },
   "paths": {
+    "/v1/gridload/status": {
+      "get": {
+        "tags": [
+          "gridload"
+        ],
+        "summary": "Get Gridload Status",
+        "description": "Diagnosis of each grid connection and the present load of the transformer as a range.\n\nLoads are in percent of the rated power, positive towards the houses and negative for\nfeedback. ``basis`` tells whether the range was ``learned`` from a measurement at the\ntransformer or is ``assumed`` from your settings. Only a learned range gives an\n``assessment``.",
+        "operationId": "get_gridload_status_v1_gridload_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Gridload Status V1 Gridload Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/gridload/history": {
+      "get": {
+        "tags": [
+          "gridload"
+        ],
+        "summary": "Get Gridload History",
+        "description": "Range of the transformer load per quarter hour of the last hours.",
+        "operationId": "get_gridload_history_v1_gridload_history_get",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 744,
+              "minimum": 1,
+              "description": "Hours back from the last evaluation.",
+              "default": 48,
+              "title": "Hours"
+            },
+            "description": "Hours back from the last evaluation."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Get Gridload History V1 Gridload History Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/gridload/forecast": {
+      "get": {
+        "tags": [
+          "gridload"
+        ],
+        "summary": "Get Gridload Forecast",
+        "description": "Expected transformer load per quarter hour of the next two days, or of the planning horizon.\n\nThe list is empty without a reliable model learned from a measurement at the transformer.",
+        "operationId": "get_gridload_forecast_v1_gridload_forecast_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Get Gridload Forecast V1 Gridload Forecast Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/gridload/rebuild": {
+      "post": {
+        "tags": [
+          "gridload"
+        ],
+        "summary": "Post Gridload Rebuild",
+        "description": "Evaluate all stored measurements again, for example after a later import of readings.\n\nThe work starts after the answer. With more than two weeks of measurements the next periodic\nruns go on with it.",
+        "operationId": "post_gridload_rebuild_v1_gridload_rebuild_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Post Gridload Rebuild V1 Gridload Rebuild Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/homeassistant/location": {
       "get": {
         "tags": [
@@ -6772,6 +6902,9 @@
           "thermal": {
             "$ref": "#/components/schemas/ThermalCommonSettings"
           },
+          "gridload": {
+            "$ref": "#/components/schemas/GridLoadCommonSettings"
+          },
           "measurement": {
             "$ref": "#/components/schemas/MeasurementCommonSettings-Output"
           },
@@ -11220,6 +11353,143 @@
         "title": "GridInterpolatorBackend",
         "description": "How the self-consumption tables are evaluated."
       },
+      "GridLoadCommonSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Switch the grid load index on.",
+            "default": false,
+            "examples": [
+              false
+            ]
+          },
+          "interval_sec": {
+            "type": "integer",
+            "minimum": 60.0,
+            "title": "Interval Sec",
+            "description": "Time between two evaluations of the measurements [s].",
+            "default": 900,
+            "examples": [
+              900
+            ]
+          },
+          "history_days": {
+            "type": "integer",
+            "maximum": 3660.0,
+            "minimum": 30.0,
+            "title": "History Days",
+            "description": "Days the quarter-hour values are kept. At least one year is useful: a learned model only holds for the seasons it has seen.",
+            "default": 730,
+            "examples": [
+              730
+            ]
+          },
+          "max_gap_seconds": {
+            "type": "integer",
+            "maximum": 900.0,
+            "minimum": 10.0,
+            "title": "Max Gap Seconds",
+            "description": "Longest time a reading holds until the next one [s]. A source that only sends changes has to repeat its value within this time. A reading of the meter at the transformer always holds for 900 s.",
+            "default": 300,
+            "examples": [
+              300
+            ]
+          },
+          "connections": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MeasuredConnectionSettings"
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Connections",
+            "description": "Measured grid connections by name: your own, and those of other houses behind the same transformer whose owners agree.",
+            "examples": [
+              {
+                "home": {
+                  "import_power_keys": [
+                    "grid_power"
+                  ],
+                  "voltage_keys": [
+                    "grid_voltage_l1",
+                    "grid_voltage_l2",
+                    "grid_voltage_l3"
+                  ]
+                }
+              }
+            ]
+          },
+          "transformer": {
+            "$ref": "#/components/schemas/LocalTransformerSettings",
+            "description": "The local transformer and the houses behind it."
+          },
+          "planning": {
+            "$ref": "#/components/schemas/GridLoadPlanningSettings",
+            "description": "Use of the expected load in the planning."
+          }
+        },
+        "type": "object",
+        "title": "GridLoadCommonSettings",
+        "description": "Grid load index: diagnosis of grid connections and load of the local transformer."
+      },
+      "GridLoadPlanningSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Let the planner avoid hours with a high expected load or feedback of the transformer. It needs a model learned from a measurement at the transformer, and the plan can become more expensive for you.",
+            "default": false,
+            "examples": [
+              false
+            ]
+          },
+          "load_threshold_pct": {
+            "type": "number",
+            "exclusiveMaximum": 100.0,
+            "minimum": 0.0,
+            "title": "Load Threshold Pct",
+            "description": "Load from which on it counts as high [% of the rated power]: for the verdict on the page Grid load, and for a surcharge on drawing power in the planning. It rises up to the full surcharge at 100 %.",
+            "default": 80.0,
+            "examples": [
+              80.0
+            ]
+          },
+          "feedback_threshold_pct": {
+            "type": "number",
+            "exclusiveMaximum": 100.0,
+            "minimum": 0.0,
+            "title": "Feedback Threshold Pct",
+            "description": "Feedback from which on it counts as high [% of the rated power]: for the verdict on the page Grid load, and for a surcharge on feeding in in the planning. It rises up to the full surcharge at 100 %.",
+            "default": 50.0,
+            "examples": [
+              50.0
+            ]
+          },
+          "import_surcharge_eur_per_kwh": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Import Surcharge Eur Per Kwh",
+            "description": "Full surcharge on power drawn from the grid [EUR/kWh]. Only the search for the plan uses it, the reported costs stay those of your tariff.",
+            "default": 0.05,
+            "examples": [
+              0.05
+            ]
+          },
+          "export_surcharge_eur_per_kwh": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Export Surcharge Eur Per Kwh",
+            "description": "Full surcharge on power fed into the grid [EUR/kWh]. Only the search for the plan uses it. It never turns a positive feed-in tariff negative, and it has no effect with a tariff of 0 or below.",
+            "default": 0.05,
+            "examples": [
+              0.05
+            ]
+          }
+        },
+        "type": "object",
+        "title": "GridLoadPlanningSettings",
+        "description": "How the planner takes the expected load of the transformer into account."
+      },
       "HeatPumpCOPPoint": {
         "properties": {
           "outdoor_temperature_c": {
@@ -14919,6 +15189,151 @@
         "title": "LoadVrmCommonSettings",
         "description": "Common settings for load forecast VRM API."
       },
+      "LocalTransformerSettings": {
+        "properties": {
+          "rated_power_kva": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rated Power Kva",
+            "description": "Rated power of the local transformer [kVA]. It is written on the type plate and in the grid plan of the network operator. Without it there is no load index.",
+            "examples": [
+              null,
+              400
+            ]
+          },
+          "households": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Households",
+            "description": "Number of households behind the transformer.",
+            "default": 0,
+            "examples": [
+              0,
+              60
+            ]
+          },
+          "pv_kwp": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Pv Kwp",
+            "description": "PV power installed behind the transformer on the low voltage side [kWp], your own included. Public registers of generators list it.",
+            "default": 0.0,
+            "examples": [
+              0.0,
+              250.0
+            ]
+          },
+          "household_peak_kw": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Household Peak Kw",
+            "description": "Highest load of one household alone [kW]. Many houses do not reach it at the same time; EOS takes that into account. The default covers houses with a heat pump or a wallbox.",
+            "default": 30.0,
+            "examples": [
+              30.0,
+              14.5
+            ]
+          },
+          "other_load_kw": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Other Load Kw",
+            "description": "Highest load of farms, shops and other consumers behind it [kW].",
+            "default": 0.0,
+            "examples": [
+              0.0,
+              50.0
+            ]
+          },
+          "impedance_voltage_pct": {
+            "type": "number",
+            "maximum": 20.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Impedance Voltage Pct",
+            "description": "Short-circuit voltage u_k of the transformer [%], see its type plate. Only used with 'supply_voltage_pct'.",
+            "default": 4.0,
+            "examples": [
+              4.0,
+              6.0
+            ]
+          },
+          "copper_loss_pct": {
+            "type": "number",
+            "maximum": 10.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Copper Loss Pct",
+            "description": "Short-circuit losses in percent of the rated power, at most 'impedance_voltage_pct'. Only used with 'supply_voltage_pct'.",
+            "default": 1.2,
+            "examples": [
+              1.2
+            ]
+          },
+          "supply_voltage_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 120.0,
+                "minimum": 80.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supply Voltage Pct",
+            "description": "Mean voltage in front of the transformer, referred to the low voltage side without load, in percent of 230 V. Set it only if you know it: it narrows the range, and a wrong value makes the range wrong.",
+            "examples": [
+              null,
+              102.0
+            ]
+          },
+          "supply_tolerance_pct": {
+            "type": "number",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Supply Tolerance Pct",
+            "description": "How far 'supply_voltage_pct' is exceeded or missed at most [%].",
+            "default": 3.0,
+            "examples": [
+              3.0
+            ]
+          },
+          "load_power_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Load Power Keys",
+            "description": "Measurement keys of the power at the transformer towards the houses [W]; they are added up. EOS learns from it how the load depends on the time, the sun and the houses measured. The measurement may end after the learning.",
+            "examples": [
+              [],
+              [
+                "transformer_power"
+              ]
+            ]
+          },
+          "feedback_power_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Feedback Power Keys",
+            "description": "Measurement keys of the power from the houses back through the transformer [W], as positive values. Empty for a meter with one signed value.",
+            "examples": [
+              []
+            ]
+          }
+        },
+        "type": "object",
+        "title": "LocalTransformerSettings",
+        "description": "What is known about the local transformer and the houses behind it."
+      },
       "LocationCoordinates": {
         "properties": {
           "latitude": {
@@ -15229,6 +15644,66 @@
         "title": "MQTTAdapterCommonSettings",
         "description": "Common settings for the MQTT adapter."
       },
+      "MeasuredConnectionSettings": {
+        "properties": {
+          "voltage_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Voltage Keys",
+            "description": "Measurement keys of the voltage at the grid connection [V], one key per phase. One key is enough, three are better: they tell a tap change of the grid from the load of a neighbour. Readings every 5 to 60 seconds are needed.",
+            "examples": [
+              [
+                "grid_voltage_l1",
+                "grid_voltage_l2",
+                "grid_voltage_l3"
+              ]
+            ]
+          },
+          "voltage_reference": {
+            "type": "string",
+            "enum": [
+              "phase_neutral",
+              "phase_phase"
+            ],
+            "title": "Voltage Reference",
+            "description": "What the voltage is measured against: 'phase_neutral' (about 230 V) or 'phase_phase' (about 400 V).",
+            "default": "phase_neutral",
+            "examples": [
+              "phase_neutral"
+            ]
+          },
+          "import_power_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Import Power Keys",
+            "description": "Measurement keys of the power drawn from the grid [W]; they are added up. A meter with one signed value (import positive) belongs here.",
+            "examples": [
+              [
+                "grid_power"
+              ]
+            ]
+          },
+          "export_power_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Export Power Keys",
+            "description": "Measurement keys of the power fed into the grid [W], as positive values; they are added up and subtracted. Empty for a meter with one signed value. A signed meter that counts feeding in as positive belongs here, without an import key.",
+            "examples": [
+              []
+            ]
+          }
+        },
+        "type": "object",
+        "title": "MeasuredConnectionSettings",
+        "description": "Measurements of one house at its grid connection."
+      },
       "MeasurementChannelSettings": {
         "properties": {
           "quantity": {
@@ -15238,7 +15713,8 @@
               "cumulative_energy",
               "interval_energy",
               "temperature",
-              "presence"
+              "presence",
+              "voltage"
             ],
             "title": "Quantity"
           },
@@ -15250,7 +15726,8 @@
               "Wh",
               "kWh",
               "degC",
-              "1"
+              "1",
+              "V"
             ],
             "title": "Unit"
           },
@@ -21199,6 +21676,17 @@
             ],
             "description": "Optional thermal planning settings; disabled by default."
           },
+          "gridload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GridLoadCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Grid load index settings; disabled by default."
+          },
           "measurement": {
             "anyOf": [
               {
@@ -21437,6 +21925,17 @@
               }
             ],
             "description": "Optional thermal planning settings; disabled by default."
+          },
+          "gridload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GridLoadCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Grid load index settings; disabled by default."
           },
           "measurement": {
             "anyOf": [

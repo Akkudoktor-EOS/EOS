@@ -23,6 +23,7 @@ from akkudoktoreos.core.coreabc import (
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
+from akkudoktoreos.gridload.gridload import GridLoad
 from akkudoktoreos.optimization.kernel.problem import GridConnection, PlanningProblem
 from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
@@ -37,7 +38,7 @@ from akkudoktoreos.optimization.request.grid import (
     read_series,
     slice_forecasts,
 )
-from akkudoktoreos.optimization.request.task import PlanningTask
+from akkudoktoreos.optimization.request.task import GridSurcharge, PlanningTask
 from akkudoktoreos.optimization.request.thermal import (
     ThermalDeviceInfo,
     ThermalResolver,
@@ -90,6 +91,24 @@ class BlockedInterval(PydanticBaseModel):
 
     start: datetime
     end: datetime
+
+
+async def _grid_surcharge(grid: TimeGrid, slots: int) -> Optional[GridSurcharge]:
+    """Return the surcharges for hours with a loaded transformer, None if there are none.
+
+    An error of the index never stops the planning.
+
+    Args:
+        grid: Time grid of the planning.
+        slots: Number of slots with those of the tail.
+    """
+    starts_s = grid.start.timestamp() + np.arange(slots) * float(grid.interval_seconds)
+    try:
+        found = await GridLoad().planning_surcharges(starts_s, float(grid.interval_seconds))
+    except Exception as ex:
+        logger.exception("Planning without the grid load index: {}", ex)
+        return None
+    return None if found is None else GridSurcharge(*found)
 
 
 def _without_remuneration(tariffs: np.ndarray) -> np.ndarray:
@@ -216,6 +235,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             thermal=tuple(thermal),
             appliance_inputs=tuple(devices.appliance_inputs),
             warnings=tuple(forecast_warnings) + tuple(devices.warnings) + tuple(warnings),
+            surcharge=await _grid_surcharge(grid, problem.slots + len(problem.tail_load_wh)),
         )
 
     async def _forecasts(

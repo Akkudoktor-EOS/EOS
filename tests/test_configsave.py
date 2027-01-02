@@ -42,11 +42,16 @@ def state(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [ConfigSaveMode.AUTOMATIC, ConfigSaveMode.MANUAL])
 async def test_stop_saves_the_configuration(
-    mode: ConfigSaveMode, config_eos: ConfigEOS, state: AsyncMock
+    mode: ConfigSaveMode,
+    config_eos: ConfigEOS,
+    state: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config_eos.merge_settings_from_dict({"general": {"config_save_mode": mode, "latitude": 48.1}})
     path = config_eos.general.config_file_path
     assert path is not None
+    grid_load = AsyncMock()
+    monkeypatch.setattr(eos.GridLoad, "save", grid_load)
 
     await eos.save_eos_state()
 
@@ -54,6 +59,7 @@ async def test_stop_saves_the_configuration(
     automatic = mode == ConfigSaveMode.AUTOMATIC
     assert (saved.get("general", {}).get("latitude") == 48.1) is automatic
     state.assert_awaited_once()
+    grid_load.assert_awaited_once()
 
 
 @pytest.mark.asyncio

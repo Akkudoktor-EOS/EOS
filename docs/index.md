@@ -61,6 +61,7 @@ akkudoktoreos/resource.md
 akkudoktoreos/prediction.md
 akkudoktoreos/pvakkuadapt.md
 akkudoktoreos/measurement.md
+akkudoktoreos/gridload.md
 akkudoktoreos/integration.md
 akkudoktoreos/logging.md
 akkudoktoreos/database.md
@@ -78,6 +79,7 @@ develop/develop.md
 develop/ai.md
 develop/release.md
 develop/async.md
+develop/gridloadfindings.md
 adr/index.md
 develop/CHANGELOG.md
 
