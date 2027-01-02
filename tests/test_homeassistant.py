@@ -16,6 +16,7 @@ from akkudoktoreos.adapter.homeassistant import (
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
     EnergyManagementInstruction,
     EnergyManagementPlan,
     FRBCInstruction,
@@ -1365,7 +1366,7 @@ class TestHomeAssistantAdapterDispatch:
         )
 
     @pytest.mark.asyncio
-    async def test_plan_status_omits_instructions_filtered_from_dispatch(self, adapter, config_eos):
+    async def test_plan_status_keeps_appliances_filtered_from_dispatch(self, adapter, config_eos):
         ad, set_state = adapter
         config_eos.adapter.homeassistant.publish_plan_status = True
         config_eos.adapter.homeassistant.device_instruction_entity_ids = [
@@ -1374,10 +1375,13 @@ class TestHomeAssistantAdapterDispatch:
         now = to_datetime(in_timezone="UTC")
         instructions: list[EnergyManagementInstruction] = [
             FRBCInstruction(
-                id=f"{device}@start", actuator_id="a", execution_time=now.subtract(minutes=1),
+                id="battery1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
                 operation_mode_id="IDLE", operation_mode_factor=0,
-            )
-            for device in ("battery1", "appliance1")
+            ),
+            DDBCInstruction(
+                id="appliance1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
+                operation_mode_id="RUN", operation_mode_factor=1,
+            ),
         ]
         ad.ems.plan.return_value = EnergyManagementPlan(
             id="p", generated_at=now.subtract(minutes=1), valid_until=now.add(minutes=5),
@@ -1392,7 +1396,9 @@ class TestHomeAssistantAdapterDispatch:
             item for item in set_state.call_args_list
             if item.args[0] == "sensor.akkudoktor_eos_plan_status"
         )
-        assert set(status.args[2]["instructions"]) == {"battery1"}
+        assert set(status.args[2]["instructions"]) == {"battery1", "appliance1"}
+        assert status.args[2]["instructions"]["appliance1"]["mode"] == "run"
+        assert not any(item.args[0] == "sensor.eos_appliance1" for item in set_state.call_args_list)
 
     @pytest.mark.asyncio
     async def test_writes_configured_entities(self, adapter):

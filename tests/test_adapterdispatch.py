@@ -117,6 +117,8 @@ class TestPlanStatus:
         )
         state, attrs = plan_status(plan, now, {"battery1"})
         assert state == "active"
+        assert attrs["selected_resources"] == ["battery1"]
+        assert to_datetime(attrs["next_instruction_at"], in_timezone="UTC") == now.add(minutes=10)
         assert list(attrs["instructions"]) == ["battery1"]
         published = attrs["instructions"]["battery1"]
         assert published["mode"] == "charge"

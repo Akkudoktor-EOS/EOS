@@ -37,6 +37,8 @@ def plan_status(
     attributes: dict[str, Any] = {
         "last_dispatch_at": to_datetime(now, as_string=True, in_timezone="UTC"),
         "instructions": {},
+        "selected_resources": sorted(resources),
+        "next_instruction_at": None,
     }
     if plan is None:
         return "no_plan", attributes
@@ -64,6 +66,18 @@ def plan_status(
         return "expired", attributes
     if plan.valid_from is not None and _before(now, plan.valid_from):
         return "pending", attributes
+    upcoming = [
+        item.execution_time
+        for item in plan.instructions
+        if item.resource_id in resources
+        and _before(now, item.execution_time)
+        and _before(item.execution_time, plan.valid_until)
+        and instruction_payload(item) is not None
+    ]
+    if upcoming:
+        attributes["next_instruction_at"] = to_datetime(
+            min(upcoming, key=lambda date: date.timestamp()), as_string=True, in_timezone="UTC"
+        )
     for instruction in plan.get_active_instructions(now):
         if instruction.resource_id not in resources:
             continue

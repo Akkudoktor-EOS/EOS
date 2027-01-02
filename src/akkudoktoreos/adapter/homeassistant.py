@@ -1056,7 +1056,8 @@ class HomeAssistantAdapter(AdapterProvider):
                         entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
                         for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
                         or []
-                    } & instruction_states.keys()
+                    }
+                    # The snapshot describes the plan, even when dispatch sends only some of it.
                     state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
                     attributes[PLAN_STATUS_OWNER_KEY] = PLAN_STATUS_OWNER_VALUE
                     await self._request(

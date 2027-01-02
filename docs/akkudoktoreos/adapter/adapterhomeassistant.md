@@ -211,8 +211,15 @@ after each energy optimisation run. Its state was true at `last_dispatch_at`:
 The state does not change by itself. It stays `active` if EOS stops, a run fails or the option is
 switched off. After a restart of Home Assistant the entity is missing until the next run.
 
-An instruction can end before the next run, e.g. with a long `ems.interval`. Until that run there
-is no valid instruction in the snapshot.
+The `selected_resources` attribute lists the configured device instructions. An empty list means no
+devices were selected. If devices are listed but `instructions` is empty, the plan has no active
+instruction for those devices at the time of the snapshot.
+
+The snapshot describes the active plan. A scheduled appliance remains in it during a dispatch
+that only sends battery and EV instructions. This does not confirm that a physical appliance is
+running. The `next_instruction_at` attribute shows the next start of a selected instruction
+within the plan, if any. It is informational. Use only currently valid instructions to control
+devices, and check the age and expiry as shown below.
 
 This template sensor shows the mode of `battery1` only while it is valid, otherwise `expired`. Home
 Assistant updates it every minute. Set the 90 minutes to more than the time between two runs:
