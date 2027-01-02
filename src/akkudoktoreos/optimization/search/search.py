@@ -386,9 +386,12 @@ class DeviceSearch:
                 candidates = [self._finished(outcome, deadline) for outcome in candidates]
                 if warm_outcome is not None:
                     warm_outcome = self._finished(warm_outcome, deadline)
+            # A release can lower the objective too, so it comes before the comparison as well.
+            candidates = [
+                self._without_free_holds(outcome, deadline) if outcome.further else outcome
+                for outcome in candidates
+            ]
             best, best_valid = self._cheapest_valid(candidates, FURTHER_MARGIN_EUR)
-            if best.further:
-                best = self._without_free_holds(best, deadline)
         winner = "cold"
         if warm_outcome is not None:
             if not cold_outcomes:

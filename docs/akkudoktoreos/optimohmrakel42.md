@@ -127,10 +127,10 @@ charge all the time, the search from scratch therefore has two more starts:
 
 If one of them leads, the best plan of the other starts is refined as well, so the result is never
 worse than without them, unless `time_budget_seconds` ends the search early. A battery that is held
-does not cover unplanned consumption. Therefore they only win if their plan is cheaper by more than
-1 ct, and then EOS lets the batteries charge from PV and cover the house again where it finds that
-this costs nothing, as long as `time_budget_seconds` is not over. A plan of another start, also the
-one of the last run, can hold a battery without a gain. A single battery sees the whole surplus and
+does not cover unplanned consumption. Therefore EOS lets the batteries of their plans charge from PV
+and cover the house again where it finds that this costs nothing, as long as `time_budget_seconds`
+is not over, and they only win if their plan is then cheaper by more than 1 ct. A plan of another
+start, also the one of the last run, can hold a battery without a gain. A single battery sees the whole surplus and
 needs no further start.
 
 The starts run in parallel. Planning takes up to about twice as long, and longer on a computer with

@@ -779,6 +779,17 @@ class TestStartsForSeveralBatteries:
         assert found.objective.total_eur == pytest.approx(-0.20)
         assert (found.plan.battery_discharge_limit[:, 2:] > 0.0).all()
 
+    def test_a_further_start_is_compared_after_its_release(self) -> None:
+        """Held, the batteries sell PV but do not cover the house: a gain of 0.5 ct, released 15.5."""
+        problem = two_battery_house([0.0, 2000.0], [500.0, 0.0], [0.0, 7.75], (50.0, 50.0))
+        objective = Objective(problem, ObjectiveSettings())
+        settings = replace(self.SETTINGS, max_passes=0, refine_factor=1)
+
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.objective.total_eur == pytest.approx(-0.155)
+        assert found.trace[-1] == pytest.approx(found.objective.total_eur)
+
     def test_a_release_that_lowers_the_objective_is_in_the_trace(self) -> None:
         """Out of time the held batteries do not cover the house, the release still does."""
         problem = two_battery_house([0.0], [1000.0], [0.0], (100.0, 100.0))
