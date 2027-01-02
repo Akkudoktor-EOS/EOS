@@ -79,6 +79,9 @@ ARM_SETTLE = """() => {
     }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
+# The page of a tab took the place of the element that loads it.
+START_PAGE_LOADED = """() => document.querySelector('#page-content')
+    && !document.querySelector('#page-content > [hx-trigger=load]')"""
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
 # Its ``cacheMiss`` is true when htmx loaded that page from the server, because its history
 # cache no longer had the page.
@@ -143,8 +146,13 @@ class DashPage:
         self.errors.append(f"console: {message.text}")
 
     def open(self) -> None:
-        """Open the EOSdash start page and wait until it is loaded."""
+        """Open the EOSdash start page and wait until the page of its tab is loaded.
+
+        On a busy computer the network can be idle while the scripts of the head still run. The
+        page has no content area then, or the start page did not yet ask for its tab.
+        """
         self.page.goto(f"{self.base_url}/", wait_until="networkidle")
+        self.page.wait_for_function(START_PAGE_LOADED)
 
     def tab_paths(self) -> list[str]:
         """Return the paths of the menu tabs."""
@@ -442,6 +450,35 @@ class TestEOSdashInBrowser:
             )
         finally:
             context.close()
+
+    def test_a_mouse_reaches_the_tabs_in_a_narrow_window(
+        self, chromium: "Browser", servers: dict[str, Any]
+    ) -> None:
+        """The menu has a scrollbar if its tabs do not fit, and a mouse can move it to the last tab.
+
+        Playwright hides all scrollbars. So the case starts its own browser.
+        """
+        browser = chromium.browser_type.launch(ignore_default_args=["--hide-scrollbars"])
+        try:
+            page = browser.new_page(viewport={"width": 480, "height": 800})
+            page.goto(f"{servers['eosdash_server']}/eosdash/plan", wait_until="networkidle")
+            box = page.locator("#dashboard-menu").bounding_box()
+            assert box
+            page.mouse.move(box["x"] + 30, box["y"] + box["height"] - 4)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"], box["y"] + box["height"] - 4)
+            page.mouse.up()
+            # A click would scroll the menu itself. The browser scrolls after the mouse event
+            page.wait_for_function(
+                """() => {
+                    const menu = document.getElementById("dashboard-menu");
+                    const last = menu.querySelector("li:last-child").getBoundingClientRect();
+                    return last.right <= menu.getBoundingClientRect().right + 1;
+                }""",
+                timeout=5000,
+            )
+        finally:
+            browser.close()
 
     def test_start_page_that_fails_to_load_keeps_the_mark(self, dash: DashPage) -> None:
         """Without its page, the start page shows an error, and its tab stays marked.

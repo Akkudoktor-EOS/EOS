@@ -1008,7 +1008,9 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
         if request.query_params.get("v") == asset_version(asset_filepath)
         else None
     )
-    return FileResponse(path=asset_filepath, headers=headers)
+    # Windows can have another type for .js in its registry
+    media_type = "text/javascript" if asset_filepath.suffix == ".js" else None
+    return FileResponse(path=asset_filepath, media_type=media_type, headers=headers)
 
 
 # ----------------------
