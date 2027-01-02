@@ -2,11 +2,14 @@
 
 import asyncio
 import http.client
+import os
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
+import numpy as np
 import pandas as pd
 import pytest
 import requests
@@ -627,6 +630,107 @@ class TestMeasurementFileSave:
         assert "123.5" in path.read_text(encoding="utf-8")
 
     @pytest.mark.asyncio
+    async def test_autosave_skips_only_a_current_snapshot(
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing file or changed reading must still reach disk."""
+        when = to_datetime("2026-09-16T08:00:00Z")
+        await measurement.update_value(when, "meter", np.float32(123.5))
+        assert await measurement.save()
+        path = measurement._measurement_file_path()
+        assert path is not None
+        assert "123.5" in path.read_text(encoding="utf-8")
+        with monkeypatch.context() as patch:
+            dump = Mock(side_effect=AssertionError("serialized an unchanged snapshot"))
+            patch.setattr(Measurement, "model_dump_json", dump)
+            assert await measurement.save(only_if_changed=True)
+            dump.assert_not_called()
+
+        record = await measurement.get_by_datetime(when)
+        assert record is not None
+        record["meter"] = 234.5
+        assert await measurement.save(only_if_changed=True)
+        assert "234.5" in path.read_text(encoding="utf-8")
+
+        before = path.stat()
+        path.write_text(path.read_text(encoding="utf-8").replace("234.5", "345.5"), encoding="utf-8")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert await measurement.save(only_if_changed=True)
+        assert "234.5" in path.read_text(encoding="utf-8")
+        path.unlink()
+        assert await measurement.save(only_if_changed=True)
+        assert path.exists()
+        if os.name == "posix":
+            path.unlink()
+            path.symlink_to(path.name)
+            assert await measurement.save(only_if_changed=True)
+            assert path.is_file() and not path.is_symlink()
+        await measurement.delete_by_datetime(None, None)
+        assert await measurement.save(only_if_changed=True)
+        assert path.read_text(encoding="utf-8") == measurement.model_dump_json(indent=4)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("in_place", [False, True])
+    async def test_external_replacement_after_rename(
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch, in_place: bool
+    ) -> None:
+        """A concurrent replacement must not be cached as EOS's own file."""
+        await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 123.5)
+        path = measurement._measurement_file_path()
+        assert path is not None
+        replace = Path.replace
+
+        def concurrent_replace(source: Path, target: Path) -> Path:
+            result = replace(source, target)
+            if target == path and in_place:
+                before = path.stat()
+                path.write_bytes(path.read_bytes().replace(b"123.5", b"345.5"))
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            elif target == path:
+                other = path.with_suffix(".other")
+                other.write_text("{}", encoding="utf-8")
+                replace(other, target)
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", concurrent_replace)
+            await eos.autosave_measurements()
+        if in_place:
+            assert "345.5" in path.read_text(encoding="utf-8")
+        else:
+            assert path.read_text(encoding="utf-8") == "{}"
+        await eos.autosave_measurements()
+        assert "123.5" in path.read_text(encoding="utf-8")
+
+    @pytest.mark.asyncio
+    async def test_a_reading_changed_during_the_file_check_is_saved(
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A reading that changes during the check and then back must reach the file again."""
+        when = to_datetime("2026-09-16T08:00:00Z")
+        await measurement.update_value(when, "meter", 1.0)
+        assert await measurement.save()
+        path = measurement._measurement_file_path()
+        assert path is not None
+        path.unlink()
+        loop = asyncio.get_running_loop()
+        signature = measurement_module._file_signature
+
+        def changing_signature(path: Path) -> tuple[int, int, int, int] | None:
+            change = measurement.update_value(when, "meter", 2.0)
+            asyncio.run_coroutine_threadsafe(change, loop).result(timeout=5)
+            return signature(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(measurement_module, "_file_signature", changing_signature)
+            assert await measurement.save(only_if_changed=True)
+        assert '"meter": 2.0' in path.read_text(encoding="utf-8")
+
+        await measurement.update_value(when, "meter", 1.0)
+        assert await measurement.save(only_if_changed=True)
+        assert '"meter": 1.0' in path.read_text(encoding="utf-8")
+
+    @pytest.mark.asyncio
     async def test_concurrent_saves_write_one_after_the_other(self, measurement, monkeypatch):
         active = [0]
         overlaps: list[int] = []
@@ -634,21 +738,23 @@ class TestMeasurementFileSave:
         release_first_write = threading.Event()
         write = measurement_module._write_replacing
 
-        def blocking_write(*args) -> None:
+        def blocking_write(*args: Any) -> tuple[int, int, int, int] | None:
             active[0] += 1
             overlaps.append(active[0])
             if not first_write_started.is_set():
                 first_write_started.set()
                 release_first_write.wait(timeout=5)
-            write(*args)
+            signature = write(*args)
             active[0] -= 1
+            return signature
 
         monkeypatch.setattr(measurement_module, "_write_replacing", blocking_write)
         await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 1.0)
 
         first = asyncio.create_task(measurement.save())
         await asyncio.to_thread(first_write_started.wait, 5)
-        second = asyncio.create_task(measurement.save())
+        await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 2.0)
+        second = asyncio.create_task(measurement.save(only_if_changed=True))
         # Give the second save the chance to start writing while the first one writes.
         for _ in range(5):
             await asyncio.sleep(0)

@@ -27,7 +27,7 @@ schedules and supervises all periodic and asynchronous work.
   | `supervise_eosdash` | `supervise_eosdash` | `server/eosdash_supervise_interval_sec` | Monitors and restarts the EOSdash UI process if needed. |
   | `autosave_config` | `autosave_config` | `general/config_save_interval_sec` | Saves the current configuration to disk automatically. |
   | `cache_clear` | `cache_clear` | `cache/cleanup_interval` | Removes expired entries from the cache. |
-  | `save_measurements` | `save_measurements` | `database/autosave_interval_sec` | Persists in‑memory measurement data to the database. |
+  | `save_measurements` | `autosave_measurements` | `database/autosave_interval_sec` | Persists in‑memory measurement data to the database, or to `measurement.json` if it changed. |
   | `save_predictions` | `save_predictions` | `database/autosave_interval_sec` | Persists in‑memory prediction data to the database. Waits while a prediction update runs. |
   | `compact_eos_database` | `compact_eos_database` | `database/compaction_interval_sec` | Compacts and vacuums the database to reclaim space and improve performance. |
   | `manage_energy` | `ems_manage_energy` | `ems/interval` | Core energy management loop: triggers predictions, optimisation, and device control. |

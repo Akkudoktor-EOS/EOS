@@ -9,6 +9,7 @@ The measurements can be added programmatically or imported from a file or JSON s
 import asyncio
 import json
 import math
+import stat
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ import pandas as pd
 from loguru import logger
 from numpydantic import NDArray, Shape
 from pydantic import Field, computed_field, model_validator
+from pydantic_core import to_json
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import SingletonMixin
@@ -47,13 +49,42 @@ ENERGY_QUERY_MAX_SECONDS = 31 * 86400
 ENERGY_QUERY_MAX_INTERVALS = 10000
 
 
-def _write_replacing(temporary_path: Path, path: Path, payload: str) -> None:
+def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _write_replacing(
+    temporary_path: Path, path: Path, payload: str
+) -> tuple[int, int, int, int] | None:
     """Write ``payload`` to ``temporary_path``, then replace ``path`` with it.
 
     The previous file stays intact until the new one is completely written.
     """
     temporary_path.write_text(payload, encoding="utf-8", newline="\n")
     temporary_path.replace(path)
+    # An external writer can edit the installed file before stat, even keeping its
+    # size and mtime. Verify the contents after stat before trusting that signature.
+    # Limit the extra memory to one block regardless of the history length.
+    try:
+        signature = _file_signature(path)
+        if signature is None:
+            return None
+        with path.open(encoding="utf-8", newline="") as stream:
+            offset = 0
+            while block := stream.read(64 * 1024):
+                if not payload.startswith(block, offset):
+                    return None
+                offset += len(block)
+            return signature if offset == len(payload) else None
+    except (OSError, UnicodeError):
+        # The write succeeded. If we cannot verify it, retry on the next save.
+        return None
 
 
 @dataclass(frozen=True)
@@ -1369,8 +1400,11 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             return None
         return to_datetime().subtract(hours=historic_hours)
 
-    async def save(self) -> bool:
+    async def save(self, *, only_if_changed: bool = False) -> bool:
         """Save the measurements to persistent storage.
+
+        Args:
+            only_if_changed: Allow periodic saves to reuse a current measurement file.
 
         Returns:
             True in case the measurements were saved, False otherwise.
@@ -1390,6 +1424,40 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             # Write a new file first: a failed write must not damage the previous snapshot.
             temporary_path = measurement_file_path.with_suffix(".json.tmp")
             try:
+                # Look the file up before the snapshot: the records can change during this
+                # await, and the snapshot has to describe the payload that is written.
+                signature = (
+                    await asyncio.to_thread(_file_signature, measurement_file_path)
+                    if only_if_changed
+                    else None
+                )
+                # Records are mutable even outside the sequence methods. Capture their
+                # values before the write, without formatting every timestamp or keeping
+                # a second copy of the indented file. Dates themselves are immutable.
+                dates = tuple(record.date_time for record in self.records)
+                snapshot = (
+                    measurement_file_path,
+                    self.record_keys,
+                    # Match PydanticBaseModel.model_dump_json for arbitrary channel
+                    # values such as NumPy scalars that need the str fallback.
+                    json.dumps(
+                        [record.configured_data for record in self.records],
+                        default=str,
+                        separators=(",", ":"),
+                    ),
+                    to_json([record.sample_quality for record in self.records]),
+                )
+                # Equal instants can have different offsets in the file.
+                previous_dates = getattr(self, "_saved_dates", ())
+                if (
+                    signature is not None
+                    and signature == getattr(self, "_saved_signature", None)
+                    and snapshot == getattr(self, "_saved_snapshot", None)
+                    and len(dates) == len(previous_dates)
+                    and all(a is b for a, b in zip(dates, previous_dates))
+                ):
+                    return True
+
                 # Serialize on the event loop, where the records change; write in a worker
                 # thread, so a slow disk does not stop the REST API meanwhile.
                 payload = self.model_dump_json(indent=4)
@@ -1399,7 +1467,9 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                     )
                 )
                 try:
-                    await asyncio.shield(write)
+                    self._saved_signature = await asyncio.shield(write)
+                    self._saved_snapshot = snapshot
+                    self._saved_dates = dates
                 except asyncio.CancelledError:
                     # The thread cannot be stopped: hold the lock until it has written, so a
                     # next save does not write the temporary file at the same time.

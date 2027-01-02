@@ -309,6 +309,12 @@ async def save_measurements() -> None:
     await flush_eos_database()
 
 
+async def autosave_measurements() -> None:
+    """Save changed measurements and flush the active database."""
+    await get_measurement().save(only_if_changed=True)
+    await flush_eos_database()
+
+
 async def save_predictions() -> None:
     """Save the predictions, then flush the active database.
 
@@ -482,7 +488,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     manager.register("cache_clear", cache_clear, interval_attr="cache/cleanup_interval")
     # Two jobs: the manager does not start a job again that still waits for a prediction update.
     manager.register(
-        "save_measurements", save_measurements, interval_attr="database/autosave_interval_sec"
+        "save_measurements", autosave_measurements, interval_attr="database/autosave_interval_sec"
     )
     manager.register(
         "save_predictions", save_predictions, interval_attr="database/autosave_interval_sec"
