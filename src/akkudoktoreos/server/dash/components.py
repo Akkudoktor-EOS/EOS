@@ -1446,7 +1446,8 @@ def DashboardTabs(dashboard_items: dict[str, str], active_path: Optional[str] = 
         aria_label=tr("Main menu"),
         # relative: the script measures the position of a tab from the menu
         cls="relative overflow-x-auto border-b border-border",
-        style="scrollbar-width: none;",
+        # A mouse needs the scrollbar to reach the tabs that do not fit. A phone hides it itself
+        style="scrollbar-width: thin;",
     )
 
 
