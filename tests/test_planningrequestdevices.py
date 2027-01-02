@@ -28,6 +28,7 @@ from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
+from akkudoktoreos.devices.settings import batterymeasurement
 from akkudoktoreos.devices.settings.batteryresolution import BatterySocRangeError
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, simulate
@@ -172,6 +173,70 @@ async def test_vehicle_plug_in_times_are_taken_from_the_request(
             forecasts=RuntimeForecasts(**series),
             vehicle_available={"ev2": [True] * 5},
         ).resolve()
+
+
+@pytest.mark.parametrize("modes", [None, ["IDLE", "SELF_CONSUMPTION"]])
+@pytest.mark.asyncio
+async def test_a_battery_that_is_too_cold_to_discharge_is_planned(
+    config_eos: ConfigEOS,
+    fake_measurement: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    modes: list[str] | None,
+) -> None:
+    """With three batteries, of which one can not discharge now, the further starts win."""
+
+    async def measured(key: str, when: Any) -> float | None:
+        return -10.0 if key == "cold-temperature-degc" else None
+
+    monkeypatch.setattr(batterymeasurement, "get_measured_value", measured)
+    battery = {
+        "profile_adjustment": {
+            "nominal_capacity_wh": 4000,
+            "max_charge_power_w": 2000,
+            "max_discharge_power_w": 2000,
+        },
+        "min_soc_percentage": 0,
+        "pv_charge_switchable": True,
+        "charge_rates": [0.0, 1.0],
+        "levelized_cost_of_storage_amt_kwh": 0.0,
+    }
+    batteries = {
+        "one": battery,
+        "two": battery,
+        "cold": {**battery, "supported_operation_modes": modes},
+    }
+    pv, load, tariff = np.zeros(48), np.zeros(48), np.full(48, 2e-5)
+    load[10], pv[11], tariff[11] = 1000.0, 2000.0, 10e-5
+    forecasts = {
+        "pv_forecast_wh": pv.tolist(),
+        "total_load": load.tolist(),
+        "electricity_price_per_wh": [30e-5] * 48,
+        "feed_in_tariff_per_wh": tariff.tolist(),
+    }
+    task = await resolve_task(
+        config_eos,
+        {
+            "batteries": batteries,
+            "electric_vehicles": {},
+            "home_appliances": {},
+            "inverters": {
+                f"inverter-{name}": {
+                    "battery_id": name,
+                    "profile_adjustment": {"nominal_power_w": 5000},
+                }
+                for name in batteries
+            },
+        },
+        {name: 100 for name in batteries},
+        horizon=12,
+        forecasts=forecasts,
+    )
+    assert task.problem.batteries[2].max_discharge_power_w == 0.0
+
+    outcome = run_planning(task)
+
+    assert (outcome.plan.battery_discharge_limit[2] == 0.0).all()
+    assert (outcome.plan.battery_discharge_limit[:2] > 0.0).any()
 
 
 def configuration_error(name: str) -> Any:

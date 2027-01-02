@@ -18,7 +18,9 @@ device by device:
 2. For one device at a time it computes the best control values over the whole horizon with
    dynamic programming over the state of the device (a heat pump: the exact solution of a
    linear program over its heat power), against the current plans of all other devices. Two orders
-   of the devices are tried from scratch, the better result counts. With a
+   of the devices are tried from scratch, the better result counts. With two or more batteries
+   whose PV charging may be switched off (`pv_charge_switchable`), two more starts are tried, see
+   [Several batteries](#several-batteries). With a
    warm start the plan of the last run is one start next to the full set of searches from
    scratch (`warm_start_compare`, default on): it is kept, which keeps the plan calm, unless a
    search from scratch is cheaper by more than `warm_start_keep_margin_eur` (default 0.01 EUR).
@@ -106,6 +108,34 @@ A discharge level is an **upper limit**: the battery covers at most this share o
 discharge power, never more than the load that is left. `discharge_rates: []` or `[1.0]` gives
 plain on/off discharging. Charging from PV surplus is always on unless `pv_charge_switchable` or
 `adapter_supports_pv_charge_limit` is set for the battery.
+
+### Several batteries
+
+The search plans one battery at a time. From the empty plan, in which every battery charges from
+PV surplus, two batteries can block each other: one that leaves the surplus to the feed-in gains
+nothing while the other one takes it, and the search takes no step that gains nothing. With two or
+more batteries that have `pv_charge_switchable`, can be off (mode `IDLE`) and do not hold a full
+charge all the time, the search from scratch therefore has two more starts:
+
+- All these batteries are off, so the first one plans freely. Only a battery that charges from the
+  grid to be full before its deadline keeps its actions, and a full charge is held to its end.
+- A first search switches the PV charging of a battery off only while it exports, or where its PV
+  charge limit is 0 (`adapter_supports_pv_charge_limit`). A battery that can neither hold its energy
+  (mode `NON_EXPORT`) nor discharge may also be off. The second search continues from this plan
+  with all controls. Without it, the search more often misses plans in which the batteries always
+  charge from PV, although they are allowed.
+
+If one of them leads, the best plan of the other starts is refined as well, so the result is never
+worse than without them, unless `time_budget_seconds` ends the search early. A battery that is held
+does not cover unplanned consumption. Therefore EOS lets the batteries of their plans charge from PV
+and cover the house again where it finds that this costs nothing, as long as `time_budget_seconds`
+is not over. A PV charge limit that feeds PV in stays, the battery covers the house beside it. These
+plans only win if they are then cheaper by more than 1 ct. A plan of another start, also the one of
+the last run, can hold a battery without a gain. A single battery sees the whole surplus and needs
+no further start.
+
+The starts run in parallel. Planning takes up to about twice as long, and longer on a computer with
+few cores.
 
 ### PV charging under an export limit
 

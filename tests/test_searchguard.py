@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from typing import Any
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from akkudoktoreos.optimization.objective import (
     FullChargeTarget,
     Objective,
     ObjectiveSettings,
+    TerminalValueSettings,
     VehicleTarget,
 )
 from akkudoktoreos.optimization.search import (
@@ -32,16 +34,25 @@ from akkudoktoreos.optimization.search import (
     check_plan,
     empty_plan,
     repair_plan,
+)
+from akkudoktoreos.optimization.search import search as search_module
+from akkudoktoreos.optimization.search import (
     shift_plan,
 )
 from akkudoktoreos.optimization.search.actions import (
     battery_actions,
+    has_to_idle,
     normalize_discharge,
+    release_free_holds,
+    resting_plan,
 )
+from akkudoktoreos.optimization.search.search import SearchStats
 from akkudoktoreos.optimization.search.warmstart import (
     secure_full_charge,
     vehicle_rule_plan,
 )
+
+TOLERANCE_EUR = 1e-9
 
 PLANTS = [
     ("A", "winter_clear"),
@@ -224,9 +235,7 @@ def test_fill_the_grid_limit_uses_the_grid_energy_of_the_simulation(
         first_slot_fraction=0.4,
     )
     plan = empty_plan(problem)
-    table = battery_actions(
-        problem, Objective(problem), SearchSettings(), plan, 0, levels_count=2
-    )
+    table = battery_actions(problem, Objective(problem), SearchSettings(), plan, 0, levels_count=2)
     fill = table.values.shape[1] - 1
     filled = np.nonzero(table.valid[:, fill] == 1)[0]
     assert filled.size > 0
@@ -445,6 +454,576 @@ def test_the_start_variants_never_beat_the_guard() -> None:
         settings=SearchSettings(rule_starts=False, vehicle_frozen_view=False),
     )
     assert full.objective.total_eur <= plain.objective.total_eur + 1e-9
+
+
+def two_battery_house(
+    pv_wh: list[float],
+    load_wh: list[float],
+    tariff_ct: list[float],
+    soc_pct: tuple[float, ...],
+    **options: Any,
+) -> PlanningProblem:
+    """Return hourly slots with lossless batteries (4 kWh, 2 kW); grid energy costs 30 ct/kWh."""
+    return PlanningProblem(
+        slot_duration_h=1.0,
+        pv_wh=np.array(pv_wh),
+        load_wh=np.array(load_wh),
+        import_price_per_wh=np.full(len(pv_wh), 30e-5),
+        feed_in_tariff_per_wh=np.array(tariff_ct) * 1e-5,
+        batteries=tuple(
+            StorageParams(
+                capacity_wh=4000.0,
+                initial_soc_pct=soc,
+                charging_efficiency=1.0,
+                discharging_efficiency=1.0,
+                max_charge_power_w=2000.0,
+                max_discharge_power_w=2000.0,
+                charge_rates=(0.0, 1.0),
+                **options,
+            )
+            for soc in soc_pct
+        ),
+        inverters=tuple(
+            InverterParams(
+                max_power_w=5000.0,
+                battery_index=index,
+                dc_to_ac_efficiency=1.0,
+                ac_to_dc_efficiency=1.0,
+            )
+            for index in range(len(soc_pct))
+        ),
+    )
+
+
+class TestStartsForSeveralBatteries:
+    """Two more starts, because batteries that are planned one at a time block each other."""
+
+    SETTINGS = SearchSettings(discharge_levels=(1.0,), export_levels=(1.0,))
+
+    def best(self, problem: PlanningProblem) -> float:
+        """Return the objective of the plan found from scratch; stored energy has no value."""
+        objective = Objective(problem, ObjectiveSettings())
+        result = DeviceSearch(problem, objective, settings=self.SETTINGS).solve()
+        assert result.violations == []
+        return result.objective.total_eur
+
+    def test_batteries_leave_the_surplus_to_the_feed_in(self) -> None:
+        """2 kWh of PV are worth 10 ct/kWh, the next 2 kWh 2 ct. They are enough for the evening.
+
+        A battery that waits gains nothing while the other one takes the surplus.
+        """
+        problem = two_battery_house(
+            [2000.0, 2000.0, 0.0], [0.0, 0.0, 2000.0], [10.0, 2.0, 2.0], (0.0, 0.0)
+        )
+        empty = empty_plan(problem)
+        for waiting in ([0], [0, 1]):
+            alone = replace(empty, battery_pv_charge=empty.battery_pv_charge.copy())
+            alone.battery_pv_charge[0, waiting] = 0.0
+            assert simulate(problem, alone).grid_export_wh.sum() == 0.0
+
+        assert self.best(problem) == pytest.approx(-0.20)
+
+    def test_all_controls_reach_what_always_charging_reaches(self) -> None:
+        """The full battery makes room before the PV, both are full again before the evening.
+
+        4 kWh at 20 ct in slot 1, 8 kWh at 20 ct in the last two slots and the 2 kWh of slot 0
+        that do not fit at 2 ct: no plan can earn more.
+        """
+        problem = replace(
+            two_battery_house(
+                [4000.0, 0.0, 4000.0, 2000.0, 0.0, 0.0],
+                [0.0] * 6,
+                [2.0, 20.0, 10.0, 10.0, 20.0, 20.0],
+                (100.0, 0.0),
+            ),
+            direct_marketing=True,
+        )
+
+        assert self.best(problem) == pytest.approx(-2.44)
+        # The configuration sets the switch for each battery, the result is the same.
+        own = replace(self.SETTINGS, battery_pv_switchable=(True, True))
+        found = DeviceSearch(problem, Objective(problem, ObjectiveSettings()), settings=own).solve()
+        assert found.objective.total_eur == pytest.approx(-2.44)
+        # The start and the trace of the winner cover both of its searches, from the empty plan on.
+        objective = Objective(problem, ObjectiveSettings())
+        found = DeviceSearch(problem, objective, settings=self.SETTINGS).solve()
+        empty = empty_plan(problem)
+        start = objective.evaluate(empty, simulate(problem, empty)).total_eur
+        assert found.start_objective.total_eur == pytest.approx(start)
+        assert found.trace[0] == pytest.approx(start)
+        assert all(later < earlier for earlier, later in zip(found.trace, found.trace[1:]))
+
+    @pytest.mark.parametrize("modes", [{"IDLE"}, {"IDLE", "GRID_SUPPORT_EXPORT"}])
+    def test_a_battery_that_can_not_keep_charging_from_pv_is_planned(self, modes: set[str]) -> None:
+        """Without NON_EXPORT and SELF_CONSUMPTION it has to be off when it does nothing else."""
+        problem = two_battery_house([0.0, 2000.0], [1000.0, 0.0], [0.0, 0.0], (100.0, 50.0))
+        first, second = problem.batteries
+        problem = replace(problem, batteries=(first, replace(second, charge_rates=(0.0,))))
+        settings = replace(
+            self.SETTINGS, pv_charge_switchable=True, battery_modes=(None, frozenset(modes))
+        )
+
+        found = DeviceSearch(problem, Objective(problem, ObjectiveSettings()), settings=settings)
+
+        assert not found.solve().violations
+
+    def test_a_rounding_error_does_not_hold_the_batteries(self) -> None:
+        """At a flat price plain self-consumption is the best plan, and none is cheaper.
+
+        A plan of a further start that holds the batteries costs the same up to a rounding error,
+        but covers no unplanned consumption.
+        """
+        pv_wh = [2400, 3000, 3400, 3500, 3200, 2800, 2000, 1200, 500, 100] + [0] * 11
+        load_wh = [500, 500, 900, 1300, 600, 500, 500, 600, 1000, 1700, 1900, 1500, 900, 500, 400]
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.array(pv_wh + [200, 800, 1600], dtype=float),
+            load_wh=np.array(load_wh + [300] * 5 + [400, 700, 1100, 600], dtype=float),
+            import_price_per_wh=np.full(24, 30e-5),
+            feed_in_tariff_per_wh=np.full(24, 8e-5),
+            batteries=tuple(
+                StorageParams(
+                    capacity_wh=10000.0,
+                    initial_soc_pct=soc,
+                    min_soc_pct=10.0,
+                    charging_efficiency=0.95,
+                    discharging_efficiency=0.95,
+                    max_charge_power_w=3000.0,
+                    max_discharge_power_w=3000.0,
+                )
+                for soc in (20.0, 30.0)
+            ),
+            inverters=tuple(
+                InverterParams(
+                    max_power_w=6000.0,
+                    battery_index=index,
+                    dc_to_ac_efficiency=0.96,
+                    ac_to_dc_efficiency=0.96,
+                )
+                for index in range(2)
+            ),
+        )
+        value = TerminalValueSettings(mode="FIXED", fixed_price_per_wh=15e-5)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=value))
+
+        plan = DeviceSearch(problem, objective).solve().plan
+
+        assert (plan.battery_discharge_limit > 0.0).all()
+
+    @pytest.mark.parametrize(
+        ("tariff_ct", "gain_eur"),
+        [(0.9, 0.0), (1.0, 0.0), (1.2, 0.012)],
+        ids=["below 1 ct", "exactly 1 ct", "above 1 ct"],
+    )
+    def test_a_further_start_needs_a_real_gain(
+        self, tariff_ct: float, gain_eur: float, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Selling another 1 kWh of PV instead of storing it has to bring more than 1 ct."""
+        problem = two_battery_house([0.0, 2000.0], [1000.0, 0.0], [0.0, tariff_ct], (100.0, 100.0))
+        found = self.best(problem)
+        monkeypatch.setattr(search_module, "resting_plan", lambda *_: None)
+
+        assert self.best(problem) - found == pytest.approx(gain_eur, abs=TOLERANCE_EUR)
+
+    @pytest.mark.parametrize(
+        ("further_eur", "valid", "winner"),
+        [
+            (-3000 * 1e-5, {"usual", "further"}, "usual"),  # with 1 ct added: below -2000 * 1e-5
+            (-0.0301, {"usual", "further"}, "further"),
+            (-0.0301, {"usual"}, "usual"),
+            (0.0, {"further"}, "further"),
+            (-3000 * 1e-5, set(), "usual"),
+            (-0.0301, set(), "further"),
+        ],
+    )
+    def test_the_order_of_the_starts_does_not_decide(
+        self,
+        further_eur: float,
+        valid: set[str],
+        winner: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The usual start costs -2 ct. Exactly 1 ct less is not enough for the further one."""
+        problem = two_battery_house([0.0], [0.0], [0.0], (50.0, 50.0))
+        search = DeviceSearch(problem, Objective(problem, ObjectiveSettings()))
+        usual = Mock(further=False, breakdown=Mock(total_eur=-2000 * 1e-5))
+        further = Mock(further=True, breakdown=Mock(total_eur=further_eur))
+        names = {id(usual): "usual", id(further): "further"}
+        monkeypatch.setattr(search, "_passes_check", lambda outcome: names[id(outcome)] in valid)
+
+        for candidates in ([usual, further], [further, usual]):
+            best, passes = search._cheapest_valid(candidates, search_module.FURTHER_MARGIN_EUR)
+
+            assert names[id(best)] == winner
+            assert passes is bool(valid)
+
+    def test_batteries_are_only_held_where_that_gains_something(self) -> None:
+        """Battery 1 keeps its energy for the high price, nothing is gained by the other holds."""
+        problem = replace(
+            two_battery_house([0.0] * 4, [0.0, 2000.0, 2000.0, 0.0], [0.0] * 4, (50.0, 0.0)),
+            import_price_per_wh=np.array([20, 20, 40, 20]) * 1e-5,
+        )
+        objective = Objective(problem, ObjectiveSettings())
+        plan = empty_plan(problem)
+        plan.battery_discharge_limit[:] = 0.0
+        plan.battery_discharge_limit[0, 2] = 1.0
+        plan.battery_pv_charge[:] = 0.0
+
+        released = release_free_holds(problem, objective, plan, self.SETTINGS)
+
+        np.testing.assert_array_equal(released.battery_discharge_limit, [[1, 0, 1, 1], [1] * 4])
+        np.testing.assert_array_equal(released.battery_pv_charge[0, [0, 1, 3]], [1, 0, 1])
+        late = release_free_holds(problem, objective, plan, self.SETTINGS, deadline=0.0)
+        np.testing.assert_array_equal(late.battery_discharge_limit, plan.battery_discharge_limit)
+        # A grid charge and the hold of a full charge are no holds to release.
+        plan.battery_grid_charge[1, 0] = 1.0
+        kept = replace(problem.batteries[1], full_charge_hold_slots=2)
+        held = replace(problem, batteries=(problem.batteries[0], kept))
+        released = release_free_holds(
+            problem, Objective(problem, ObjectiveSettings()), plan, self.SETTINGS
+        )
+        assert released.battery_discharge_limit[1].tolist() == [0, 1, 1, 1]
+        plan.battery_grid_charge[1, 0] = 0.0
+        released = release_free_holds(
+            held, Objective(held, ObjectiveSettings()), plan, self.SETTINGS
+        )
+        assert released.battery_discharge_limit[1].tolist() == [0, 0, 1, 1]
+
+    def test_a_release_keeps_a_pv_ceiling_that_feeds_in(self) -> None:
+        """Storing only the PV above the export limit in slot 0 leaves room for the cheap PV.
+
+        Without that ceiling 1.5 kWh would be sold at 2 ct instead of 10 ct. Covering the house
+        costs nothing beside it. Slot 2 has no PV, so nothing keeps the ceiling there.
+        """
+        problem = replace(
+            two_battery_house([2000.0, 1500.0, 0.0], [0.0] * 3, [10.0, 2.0, 2.0], (50.0,)),
+            grid=GridConnection(export_limit_w=1500.0),
+        )
+        settings = replace(self.SETTINGS, battery_pv_limitable=(True,), pv_charge_switchable=True)
+        objective = Objective(problem, ObjectiveSettings())
+        plan = empty_plan(problem)
+        plan.battery_discharge_limit[:] = 0.0
+        plan.battery_pv_charge[0] = [0.25, 1.0, 0.0]
+        held = simulate(problem, plan)
+        assert held.grid_export_wh.tolist() == pytest.approx([1500.0, 0.0, 0.0])
+
+        released = release_free_holds(problem, objective, plan, settings)
+
+        assert released.battery_discharge_limit.tolist() == [[1.0, 1.0, 1.0]]
+        assert released.battery_pv_charge.tolist() == [[0.25, 1.0, 1.0]]
+        assert check_plan(problem, released, settings=settings) == []
+        before = objective.evaluate(plan, held).total_eur
+        after = objective.evaluate(released, simulate(problem, released)).total_eur
+        assert before == pytest.approx(-0.15)
+        assert after <= before + TOLERANCE_EUR
+
+    def test_a_battery_that_can_not_discharge_keeps_its_hold(self) -> None:
+        """It is too cold, for example, or its mode forbids it. It can still charge from PV."""
+        soc_pct = (100.0, 50.0, 50.0, 50.0)
+        problem = two_battery_house([0.0, 500.0], [500.0, 0.0], [0.0, 0.0], soc_pct)
+        first, cold, *others = problem.batteries
+        cold = replace(cold, max_discharge_power_w=0.0)
+        problem = replace(problem, batteries=(first, cold, *others))
+        modes = (None, None, frozenset({"IDLE", "NON_EXPORT"}), frozenset({"IDLE"}))
+        settings = replace(
+            self.SETTINGS,
+            discharge_levels=(0.5, 1.0),
+            pv_charge_switchable=True,
+            battery_modes=modes,
+        )
+        plan = empty_plan(problem)
+        plan.battery_discharge_limit[:] = plan.battery_pv_charge[:] = 0.0
+
+        released = release_free_holds(
+            problem, Objective(problem, ObjectiveSettings()), plan, settings
+        )
+
+        assert released.battery_discharge_limit.tolist() == [[1.0, 1.0]] + [[0.0, 0.0]] * 3
+        assert released.battery_pv_charge[:, 1].tolist() == [1.0, 1.0, 1.0, 0.0]
+        assert check_plan(problem, released, settings=settings) == []
+
+    def test_a_release_can_free_another_hold(self) -> None:
+        """Battery 1 covers the house once battery 2 does not take the PV of the first slot."""
+        problem = two_battery_house([2000.0, 2000.0], [1000.0, 2000.0], [0.0, 40.0], (100.0, 0.0))
+        objective = Objective(problem, ObjectiveSettings())
+        plan = empty_plan(problem)
+        plan.battery_discharge_limit[:] = plan.battery_pv_charge[:] = 0.0
+
+        released = release_free_holds(problem, objective, plan, self.SETTINGS)
+
+        assert released.battery_discharge_limit.tolist() == [[1.0, 0.0], [1.0, 0.0]]
+
+    def test_a_release_that_is_not_allowed_is_not_used(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        problem = two_battery_house([0.0], [1000.0], [0.0], (100.0, 100.0))
+        search = DeviceSearch(
+            problem, Objective(problem, ObjectiveSettings()), settings=self.SETTINGS
+        )
+        outcome = search._search_from(empty_plan(problem), "batteries_first", (), None)
+        wrong = outcome.plan.copy()
+        wrong.battery_discharge_limit[:] = 0.7
+        release = Mock(return_value=wrong)
+        monkeypatch.setattr(search_module, "release_free_holds", release)
+
+        assert search._without_free_holds(outcome, 5.0) is outcome
+        assert release.call_args.args[-1] == 5.0
+
+    def test_many_releases_do_not_add_up_to_a_loss(self) -> None:
+        problem = two_battery_house([0.0], [1000.0], [0.0], (100.0, 100.0))
+        plan = empty_plan(problem)
+        plan.battery_discharge_limit[:] = 0.0
+        objective = Mock()
+        objective.evaluate = lambda trial, sim: Mock(
+            total_eur=0.9e-9 * float(trial.battery_discharge_limit.sum())
+        )
+
+        released = release_free_holds(problem, objective, plan, self.SETTINGS)
+
+        assert released.battery_discharge_limit.sum() == 1.0
+
+    @pytest.mark.parametrize(
+        ("modes", "discharge_w", "idle"),
+        [
+            (None, 2000.0, False),
+            (None, 0.0, False),
+            ({"IDLE", "NON_EXPORT"}, 2000.0, False),
+            ({"IDLE", "SELF_CONSUMPTION"}, 2000.0, False),
+            ({"IDLE", "SELF_CONSUMPTION"}, 0.0, True),
+            ({"IDLE", "GRID_SUPPORT_EXPORT"}, 2000.0, True),
+        ],
+    )
+    def test_when_a_battery_can_only_be_off(
+        self, modes: set[str] | None, discharge_w: float, idle: bool
+    ) -> None:
+        problem = two_battery_house([0.0], [0.0], [0.0], (50.0,))
+        battery = replace(problem.batteries[0], max_discharge_power_w=discharge_w)
+        own = None if modes is None else frozenset(modes)
+        settings = replace(self.SETTINGS, battery_modes=(own,))
+
+        assert has_to_idle(replace(problem, batteries=(battery,)), settings, 0) is idle
+
+    def test_one_order_of_the_devices_has_the_further_starts_too(self) -> None:
+        problem = two_battery_house([2000.0], [0.0], [10.0], (0.0, 0.0))
+        settings = replace(self.SETTINGS, start_orders=("batteries_first",), refine_factor=1)
+        objective = Objective(problem, ObjectiveSettings())
+
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.objective.total_eur == pytest.approx(-0.20)
+
+    def test_the_effort_of_all_searches_is_added(self) -> None:
+        first = SearchStats(passes=1, clipped_slots=1, failed_heat_sources={0})
+        first.excess_max_eur.update({"pair": 0.3, "battery": 0.1})
+        second = SearchStats(passes=2, clipped_slots=3, failed_heat_sources={1})
+        second.excess_max_eur.update({"pair": 0.2, "battery": 0.4})
+
+        first.add(second)
+
+        assert (first.passes, first.clipped_slots, first.failed_heat_sources) == (3, 4, {0, 1})
+        assert first.excess_max_eur == {"pair": 0.3, "battery": 0.4}
+
+    def test_the_plan_of_a_further_start_has_no_needless_hold(self) -> None:
+        """Selling the PV of slot 1 needs a hold there, the slots without PV and load need none."""
+        problem = two_battery_house(
+            [0.0, 2000.0, 0.0, 0.0], [1000.0, 0.0, 0.0, 0.0], [2.0, 10.0, 2.0, 2.0], (100.0, 100.0)
+        )
+        objective = Objective(problem, ObjectiveSettings())
+
+        found = DeviceSearch(problem, objective, settings=self.SETTINGS).solve()
+
+        assert found.objective.total_eur == pytest.approx(-0.20)
+        assert (found.plan.battery_discharge_limit[:, 2:] > 0.0).all()
+
+    def test_a_further_start_is_compared_after_its_release(self) -> None:
+        """Held, the batteries sell PV but do not cover the house: a gain of 0.5 ct, released 15.5."""
+        problem = two_battery_house([0.0, 2000.0], [500.0, 0.0], [0.0, 7.75], (50.0, 50.0))
+        objective = Objective(problem, ObjectiveSettings())
+        settings = replace(self.SETTINGS, max_passes=0, refine_factor=1)
+
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.objective.total_eur == pytest.approx(-0.155)
+        assert found.trace[-1] == pytest.approx(found.objective.total_eur)
+
+    def test_a_release_that_lowers_the_objective_is_in_the_trace(self) -> None:
+        """Out of time the held batteries do not cover the house, the release still does."""
+        problem = two_battery_house([0.0], [1000.0], [0.0], (100.0, 100.0))
+        objective = Objective(problem, ObjectiveSettings())
+        resting = resting_plan(problem, empty_plan(problem), self.SETTINGS)
+        assert resting is not None
+        search = DeviceSearch(problem, objective, settings=self.SETTINGS)
+        outcome = search._search_from(resting, "batteries_first", (), 0.0)
+        assert outcome.breakdown.total_eur == pytest.approx(0.30)
+
+        released = search._without_free_holds(outcome, None)
+
+        assert released.breakdown.total_eur == pytest.approx(0.0)
+        assert released.trace == [*outcome.trace, released.breakdown.total_eur]
+
+    def test_a_warm_start_covers_unplanned_consumption_from_the_reserve(self) -> None:
+        """A battery that is only held at its reserve is released in a plan of the last run too."""
+        problem = two_battery_house(
+            [0.0, 0.0], [500.0, 500.0], [2.0, 2.0], (50.0, 50.0), discharge_floor_pct=(50.0, 50.0)
+        )
+        start = empty_plan(problem)
+        start.battery_discharge_limit[:] = 0.0
+        settings = replace(self.SETTINGS, time_budget_s=1e-9)
+        search = DeviceSearch(problem, Objective(problem, ObjectiveSettings()), settings=settings)
+
+        found = search.solve(start)
+
+        assert found.stats.winner == "warm"
+        assert (found.plan.battery_discharge_limit == 1.0).all()
+
+    def test_the_further_starts_keep_the_time_budget_and_the_changed_devices(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every search of a start ends at the same deadline, and its effort is counted."""
+        problem = two_battery_house([0.0, 2000.0], [1000.0, 0.0], [2.0, 10.0], (100.0, 100.0))
+        calls: list[tuple[Any, Any]] = []
+        passes: list[int] = []
+        original = DeviceSearch._search_from
+
+        def spy(search: DeviceSearch, plan: Plan, order: str, affected: Any, deadline: Any) -> Any:
+            outcome = original(search, plan, order, affected, deadline)
+            calls.append((tuple(affected), deadline))
+            passes.append(outcome.stats.passes)
+            return outcome
+
+        monkeypatch.setattr(DeviceSearch, "_search_from", spy)
+        settings = replace(self.SETTINGS, time_budget_s=60.0, refine_factor=1)
+        changed = (DeviceRef("battery", 1),)
+        search = DeviceSearch(problem, Objective(problem, ObjectiveSettings()), settings=settings)
+        found = search.solve(affected=changed)
+
+        assert len({deadline for _, deadline in calls}) == 1
+        assert None not in {deadline for _, deadline in calls}
+        # Only the second search of the start that charges first goes on from a finished plan.
+        assert [affected for affected, _ in calls].count(()) == 1
+        assert found.stats.passes == sum(passes)
+
+    def test_plans_are_compared_as_they_are_emitted(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Dropping the charging an import limit cuts lowers an objective after the search.
+
+        A further start that was cheaper only before that step must not win.
+        """
+        house = two_battery_house(
+            [4000, 0, 0, 0, 500, 0, 0, 0, 2500, 1500, 1000],
+            [0, 1500, 2000, 3000, 2500, 2500, 0, 2000, 3000, 2000, 2500],
+            [7, 2, 21, 0, 18, 23, 2, 0, 7, 1, 18],
+            (50.0, 100.0, 50.0),
+            peak_shaving=True,
+        )
+        sizes = ((2000.0, 2000.0), (6000.0, 2000.0), (6000.0, 1000.0))
+        price_ct = [30, 25, 28, 30, 35, 16, 28, 23, 19, 25, 41]
+        problem = replace(
+            house,
+            import_price_per_wh=np.array(price_ct) * 1e-5,
+            batteries=tuple(
+                replace(
+                    battery,
+                    capacity_wh=capacity_wh,
+                    max_charge_power_w=charge_w,
+                    charge_rates=(0.0, 0.5, 1.0),
+                    charging_efficiency=0.95,
+                    discharging_efficiency=0.95,
+                )
+                for battery, (capacity_wh, charge_w) in zip(house.batteries, sizes)
+            ),
+            direct_marketing=True,
+            grid=GridConnection(import_limit_w=500.0),
+        )
+        objective = Objective(
+            problem,
+            ObjectiveSettings(
+                terminal_value=TerminalValueSettings(mode="FIXED", fixed_price_per_wh=1e-4),
+                full_charge_targets=(FullChargeTarget(100.0, 5), None, None),
+            ),
+        )
+        settings = replace(self.SETTINGS, dp_transitions=2000)
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+        monkeypatch.setattr(search_module, "resting_plan", lambda *_: None)
+        usual = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.objective.total_eur <= usual.objective.total_eur + TOLERANCE_EUR
+
+    def test_a_secured_full_charge_stays_in_the_further_start(self) -> None:
+        """The battery that charges from the grid for its full charge keeps its actions."""
+        problem = two_battery_house([0.0, 2000.0], [1000.0, 0.0], [2.0, 10.0], (50.0, 50.0))
+        plan = empty_plan(problem)
+        plan.battery_grid_charge[1, 0] = 1.0
+
+        resting = resting_plan(problem, plan, self.SETTINGS)
+
+        assert resting is not None
+        assert not resting.battery_pv_charge[0].any()
+        assert not resting.battery_discharge_limit[0].any()
+        np.testing.assert_array_equal(resting.battery_grid_charge, plan.battery_grid_charge)
+        np.testing.assert_array_equal(resting.battery_pv_charge[1], plan.battery_pv_charge[1])
+
+    def test_a_short_hold_of_a_full_charge_keeps_the_further_starts(self) -> None:
+        """The battery is free after its hold, and both would recharge at the high tariff."""
+        problem = two_battery_house(
+            [0.0, 0.0, 0.0, 2000.0], [0.0, 0.0, 1000.0, 0.0], [2.0, 2.0, 2.0, 10.0], (100.0, 100.0)
+        )
+        held = replace(problem.batteries[1], full_charge_hold_slots=1)
+        problem = replace(problem, batteries=(problem.batteries[0], held))
+        plan = empty_plan(problem)
+
+        resting = resting_plan(problem, plan, self.SETTINGS)
+        found = DeviceSearch(
+            problem, Objective(problem, ObjectiveSettings()), settings=self.SETTINGS
+        ).solve()
+
+        assert resting is not None
+        assert resting.battery_pv_charge.tolist() == [[0, 0, 0, 0], [1, 0, 0, 0]]
+        assert resting.battery_discharge_limit[1].tolist() == [0, 0, 0, 0]
+        assert found.violations == []
+        assert found.objective.total_eur == pytest.approx(0.40)  # 0.50 without them
+
+    def test_the_further_starts_never_make_the_plan_worse(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A further start leads on the coarse grid, a usual one is cheaper on the fine grid."""
+        problem, objective = sc.build(
+            sc.make_series("negative_prices"),
+            "A",
+            offset=16,
+            slots=32,
+            battery_rates=(0.0, 1.0),
+            batteries=((5000.0, 40.0, 10.0, 2500.0), (10000.0, 30.0, 10.0, 5000.0)),
+            vehicles=(),
+        )
+        settings = replace(self.SETTINGS, dp_transitions=2000)
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+        monkeypatch.setattr(
+            "akkudoktoreos.optimization.search.search.resting_plan", lambda *_: None
+        )
+        usual = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.stats.starts > usual.stats.starts
+        assert found.objective.total_eur <= usual.objective.total_eur + TOLERANCE_EUR
+
+    @pytest.mark.parametrize(
+        ("batteries", "switchable", "hold_slots"),
+        [(1, (), 0), (2, (True, False), 0), (2, (), 2)],
+        ids=["one battery", "one switchable battery", "full charge held"],
+    )
+    def test_no_further_start(
+        self, batteries: int, switchable: tuple[bool, ...], hold_slots: int
+    ) -> None:
+        """Fewer than two batteries that can be switched off get no further start."""
+        problem = two_battery_house(
+            [0.0, 2000.0],
+            [1000.0, 0.0],
+            [2.0, 10.0],
+            (100.0,) * batteries,
+            full_charge_hold_slots=hold_slots,
+        )
+        settings = replace(self.SETTINGS, battery_pv_switchable=switchable)
+
+        assert resting_plan(problem, empty_plan(problem), settings) is None
 
 
 class TestSecureFullCharge:
