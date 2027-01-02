@@ -776,7 +776,7 @@
   "Review pending changes": "Vorgemerkte Änderungen prüfen",
   "Applying makes these settings active immediately. Changes are verified one by one; a failure can leave a partial update.": "Mit der Übernahme werden diese Werte sofort aktiv. Sie werden einzeln geprüft; bei einem Fehler können einzelne Änderungen bereits übernommen sein.",
   "Apply reviewed changes": "Geprüfte Änderungen übernehmen",
-  "Plane {number} matches the earlier save. Discard this draft and edit that plane to avoid adding it twice.": "Fläche {number} entspricht dem früheren Speicherversuch. Verwirf diesen Entwurf und bearbeite diese Fläche, damit sie nicht doppelt angelegt wird.",
+  "Plane {number} has the values of your earlier save. Your newer entries are kept; saving them changes this plane.": "Fläche {number} hat die Werte deines früheren Speicherns. Deine neueren Eingaben sind erhalten; mit dem Speichern änderst du diese Fläche.",
   "Discard draft": "Entwurf verwerfen",
   "Let us check your home energy setup, one step at a time.": "Wir prüfen deine Energieanlage Schritt für Schritt.",
   "Where is your home? This sets local weather and time.": "Wo steht dein Haus? Daraus ergeben sich Wetter und Ortszeit.",

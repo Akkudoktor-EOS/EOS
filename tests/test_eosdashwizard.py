@@ -1126,10 +1126,12 @@ class TestWizardPVOutage:
         data: dict[str, Any] = dict(_plane_form_data(edited))
         data.update(plane_index="new", unconfirmed=json.dumps({"form": _plane_form_data(stored)}))
         message, draft = pvplanes.check_planes([stored], data)
-        assert "matches the earlier save" in to_xml(message)
+        assert "Plane 1 has the values of your earlier save" in to_xml(message)
         assert draft is not None
         assert draft["name"] == "Edited"
-        assert draft["unconfirmed"] == data["unconfirmed"]
+        # The draft now changes the stored plane and does not add another one
+        assert (draft["plane_index"], json.loads(draft["shown"])) == ("0", stored)
+        assert draft["unconfirmed"] == ""
 
     @pytest.mark.parametrize("index", ["new", "1"])
     @pytest.mark.parametrize("stored", [False, True])
@@ -1147,8 +1149,8 @@ class TestWizardPVOutage:
             plane_index=index, shown=json.dumps(old), unconfirmed=json.dumps({"form": original})
         )
         message, draft = pvplanes.check_planes(planes, data)
-        assert ("matches the earlier save" in to_xml(message)) == stored
-        assert draft is not None and bool(draft["unconfirmed"]) == stored
+        assert ("the values of your earlier save" in to_xml(message)) == stored
+        assert draft is not None and draft["plane_index"] == ("2" if stored else index)
 
     @pytest.mark.parametrize(
         ("change", "empty"),
@@ -1251,14 +1253,14 @@ class TestWizardPVOutage:
         ("index", "current", "title", "text", "saved"),
         [
             ("new", ["old"], "Add PV plane", "No additional matching plane", ["old", "draft"]),
-            ("new", ["old", "sent"], "Add PV plane", "Plane 2 matches the earlier save", None),
+            ("new", ["old", "sent"], "2: sent", "Plane 2 has the values of your", ["old", "draft"]),
             ("0", ["old"], "1: old", "Your entries are kept", ["draft"]),
             ("0", ["sent"], "1: sent", "Your entries are kept", ["draft"]),
             ("0", ["draft"], None, "already has these values", None),
             ("0", ["other"], "Recover unsaved plane as new", "was changed", ["other", "draft"]),
             ("0", [], "Recover unsaved plane as new", "was changed", ["draft"]),
             # Another plane was deleted meanwhile: the changed plane has another number
-            ("1", ["sent"], "Recover unsaved plane as new", "Plane 1 matches the earlier save", None),
+            ("1", ["sent"], "1: sent", "Plane 1 has the values of your", ["draft"]),
         ],
     )
     def test_checking_the_planes_keeps_the_draft_of_an_uncertain_save(
@@ -1312,13 +1314,6 @@ class TestWizardPVOutage:
         page = BeautifulSoup(to_xml(Wizard("localhost", 8503, dict(data))), "html.parser")
         assert text in page.get_text()
         form = page.select_one("details[open] > form")
-        if "matches the earlier save" in text:
-            assert page.select_one("input[name=unconfirmed]") is not None
-            assert form is not None and form.select_one("button[type=submit][disabled]") is not None
-            attempted = to_xml(Wizard("localhost", 8503, {**data, "action": "save_pv_plane"}))
-            assert "The save result is unknown." in attempted
-            assert [entry["name"] for entry in planes] == current
-            return
         assert page.select_one("input[name=unconfirmed]") is None
         assert "check_pv_planes" not in str(page)
         if saved is None:

@@ -572,12 +572,14 @@ def check_planes(
             or int(index) >= len(planes)
             or planes[int(index)] != sent
         ):
+            # The entries change the stored plane and do not add another one
+            draft.update(plane_index=str(number - 1), shown=json.dumps(sent))
             return P(
                 tr(
-                    "Plane {number} matches the earlier save. Discard this draft and edit that plane to avoid adding it twice.",
+                    "Plane {number} has the values of your earlier save. Your newer entries are kept; saving them changes this plane.",
                     number=number,
                 )
-            ), data
+            ), draft
     if index == "new":
         if stored:
             return P(
