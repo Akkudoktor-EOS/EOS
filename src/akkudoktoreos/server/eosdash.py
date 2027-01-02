@@ -50,12 +50,7 @@ from akkudoktoreos.server.dash.bokeh import (
     RELEASE_CHARTS_JS,
     BokehJS,
 )
-from akkudoktoreos.server.dash.components import (
-    ORDER_ANSWERS_JS,
-    AssetScript,
-    Page,
-    TabLoader,
-)
+from akkudoktoreos.server.dash.components import AssetScript, Page, TabLoader
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
@@ -253,7 +248,7 @@ hdrs = (
     BokehJS(),
     Script(RELEASE_CHARTS_JS),
     AssetScript("menu.js"),
-    Script(ORDER_ANSWERS_JS),
+    AssetScript("requests.js"),
     # The script locks the page content with `inert`. Only a longer wait shows.
     Style("#page-content[inert] { opacity: 0.6; transition: opacity 0.2s 0.3s; }"),
     Theme.green.headers(highlightjs=True),

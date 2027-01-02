@@ -391,7 +391,10 @@ class TestAssets:
         page = client.get("/", headers={"X-Ingress-Path": ingress} if ingress else {})
         scripts = BeautifulSoup(page.text, "html.parser").select('script[src*="/assets/js/"]')
         urls = [str(script["src"]) for script in scripts]
-        assert [url.partition("?v=")[0] for url in urls] == [f"{ingress}/eosdash/assets/js/menu.js"]
+        assert [url.partition("?v=")[0] for url in urls] == [
+            f"{ingress}/eosdash/assets/js/menu.js",
+            f"{ingress}/eosdash/assets/js/requests.js",
+        ]
         for url in urls:
             response = client.get(url.removeprefix(ingress))
             assert response.status_code == 200
