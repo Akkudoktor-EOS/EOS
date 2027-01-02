@@ -318,13 +318,13 @@ class TestEOSdashInBrowser:
         htmx. A click on a tab puts the path of the tab into the address and adds no entry to
         the history of the browser.
 
-        The case needs about 6 seconds. It loads each of the 7 tabs twice, by a click and by
+        The case needs about 6 seconds. It loads each of the 8 tabs twice, by a click and by
         its path. It loads the Config page 2 more times.
         """
 
         def assert_whole_page() -> None:
-            """The page has the 7 menu tabs, the footer and the content area."""
-            assert len(dash.tab_paths()) == 7
+            """The page has the 8 menu tabs, the footer and the content area."""
+            assert len(dash.tab_paths()) == 8
             assert dash.page.locator("#footer-content").count() == 1
             assert dash.page.locator(PAGE_CONTENT_SELECTOR).count() == 1
 
@@ -757,7 +757,7 @@ class TestEOSdashInBrowser:
         assert dash.go_back()
 
         assert dash.address() == address
-        assert len(dash.tab_paths()) == 7
+        assert len(dash.tab_paths()) == 8
         assert dash.page.locator("#footer-content").count() == 1
         assert dash.page.locator(SEARCH_BOX).input_value() == "general"
         assert dash.page.locator("#page-content summary").count() == general_cards

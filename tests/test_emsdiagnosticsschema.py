@@ -44,9 +44,9 @@ _REPORTED_CONFIG_FIELDS = {
     ),
     "CacheCommonSettings": "cleanup_interval",
     "ConfigEOS": (
-        "adapter cache database devices elecfee elecprice ems eosdash feedintariff general load "
-        "logging measurement optimization prediction presence pvforecast server thermal utils "
-        "weather"
+        "adapter cache database devices elecfee elecprice ems eosdash feedintariff general "
+        "gridload load logging measurement optimization prediction presence pvforecast server "
+        "thermal utils weather"
     ),
     "CycleTimeWindowSequence": "windows",
     "DatabaseCommonSettings": (
@@ -80,6 +80,13 @@ _REPORTED_CONFIG_FIELDS = {
     ),
     "FeedInTariffFixedCommonSettings": "feed_in_tariff_amt_kwh",
     "GeneralSettings": "config_save_interval_sec config_save_mode version",
+    "GridLoadCommonSettings": (
+        "enabled history_days interval_sec max_gap_seconds planning transformer"
+    ),
+    "GridLoadPlanningSettings": (
+        "enabled export_surcharge_eur_per_kwh feedback_threshold_pct import_surcharge_eur_per_kwh "
+        "load_threshold_pct"
+    ),
     "GridConnectionSettings": "export_limit_w import_limit_penalty_eur_per_kwh import_limit_w",
     "HeatPumpCOPPoint": "cop delivery_temperature_c outdoor_temperature_c",
     "HeatPumpCapacityPoint": "delivery_temperature_c outdoor_temperature_c thermal_power_w",
@@ -131,6 +138,11 @@ _REPORTED_CONFIG_FIELDS = {
     ),
     "LoadAkkudoktorCommonSettings": "loadakkudoktor_year_energy_kwh",
     "LoadCommonSettings": "loadakkudoktor loadimport provider vrm",
+    "LocalTransformerSettings": (
+        "copper_loss_pct feedback_power_keys household_peak_kw households impedance_voltage_pct "
+        "load_power_keys other_load_kw pv_kwp rated_power_kva supply_tolerance_pct "
+        "supply_voltage_pct"
+    ),
     "LoggingCommonSettings": "api_level console_level file_level",
     "MQTTAdapterCommonSettings": "device_ids homeassistant_discovery solution_keys",
     "MeasurementChannelSettings": (

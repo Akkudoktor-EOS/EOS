@@ -408,7 +408,7 @@ def _model_inputs(
     place: Place, quarter: np.ndarray, sun: np.ndarray, houses: Optional[np.ndarray] = None
 ) -> np.ndarray:
     local = place.local(quarter)
-    return features(local.hour.to_numpy(), local.dayofweek.to_numpy() >= 5, sun, houses)
+    return features(local.hour.to_numpy(), local.day_of_week.to_numpy() >= 5, sun, houses)
 
 
 def _house_columns(archive: GridLoadArchive, houses: tuple[str, ...]) -> Optional[np.ndarray]:
@@ -430,13 +430,13 @@ def _learn_from(
         ),
         measured,
         place.day(archive.quarter),
-        place.local(archive.quarter).dayofyear.to_numpy(),
+        place.local(archive.quarter).day_of_year.to_numpy(),
     )
     return None if model is None else LoadModel(model, houses)
 
 
 def _in_season(model: LearnedModel, place: Place, quarter: np.ndarray) -> np.ndarray:
-    days = place.local(quarter).dayofyear.to_numpy()
+    days = place.local(quarter).day_of_year.to_numpy()
     known = {int(day): model.season_gap_days(int(day)) for day in np.unique(days)}
     return np.array([known[int(day)] <= MAX_SEASON_GAP_DAYS for day in days], dtype=bool)
 
