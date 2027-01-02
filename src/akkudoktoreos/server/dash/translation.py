@@ -128,6 +128,7 @@ class LanguageMiddleware:
 
 # Readiness is an existing API that returns formatted messages. Keep its response
 # unchanged and match the known dynamic messages only at the dashboard boundary.
+_PV_PLANE_MESSAGE = "Plane {index} of pvforecast.planes has no {fields}."
 _READINESS_TEMPLATES = (
     "Latitude and longitude are still the default values ({latitude}, {longitude}). "
     "Set the location of your home.",
@@ -137,7 +138,6 @@ _READINESS_TEMPLATES = (
     "{name} is still the example value.",
     "{provider} needs at least one plane with a peakpower in pvforecast.planes.",
     "{provider} needs at least one plane in pvforecast.planes.",
-    "Plane {index} of pvforecast.planes has no {fields}.",
     "{device_id} has no {setting}: its profile does not give one. Set profile_adjustment.{setting}, or select a profile that has it.",
     "{inverter_id} refers to battery {battery_id}, which is not configured in devices.batteries.",
     "{battery_id} has no inverter: set battery_id of an inverter to it.",
@@ -161,6 +161,7 @@ def _readiness_pattern(template: str) -> re.Pattern[str]:
 _READINESS_PATTERNS = tuple(
     (message, _readiness_pattern(message)) for message in _READINESS_TEMPLATES
 )
+_PV_PLANE_PATTERN = _readiness_pattern(_PV_PLANE_MESSAGE)
 
 
 _ADAPTER_MESSAGE = (
@@ -175,6 +176,8 @@ _ADAPTER_PATTERN = re.compile(
 
 def translate_readiness(message: str) -> str:
     """Translate a readiness message while preserving its setting names and values."""
+    if (match := _PV_PLANE_PATTERN.fullmatch(message)) and match["index"].isdecimal():
+        return translate(_PV_PLANE_MESSAGE, index=int(match["index"]) + 1, fields=match["fields"])
     if LANGUAGE.get() != "en":
         for template, pattern in _READINESS_PATTERNS:
             if match := pattern.fullmatch(message):

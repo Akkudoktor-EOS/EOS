@@ -13,6 +13,7 @@ What only needs a form and htmx intercepts the requests and starts no server.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -57,6 +58,10 @@ PAGE_CONTENT_SELECTOR = "#page-content"
 OPEN_TAB_SELECTOR = "#dashboard-menu [aria-current=page]"
 # The search box of the Config page.
 SEARCH_BOX = "input[name='search']"
+# The forms of the PV planes in the setup wizard: an unconfirmed draft, the first and a new plane.
+DRAFT_FORM = "form[data-pv-draft-form=true]"
+FIRST_PLANE_FORM = "form[data-pv-plane-form]:has([name=plane_index][value='0'])"
+NEW_PLANE_FORM = "form[data-pv-plane-form]:has([name=plane_index][value=new])"
 # The name of the element that has the focus.
 FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
 # htmx triggers ``htmx:afterSwap`` when the new content is in the page. It triggers
@@ -294,6 +299,463 @@ class TestEOSdashInBrowser:
     """EOSdash pages rendered in headless Chromium."""
 
     eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
+
+    def test_pv_draft_survives_reload_after_an_interrupted_edit(
+        self, dash: DashPage, servers: dict[str, Any]
+    ) -> None:
+        """The browser keeps an uncertain edit and its original index through reloads.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        planes_url = f"{servers['server']}/v1/config/pvforecast/planes"
+        provider_url = f"{servers['server']}/v1/config/pvforecast/provider"
+        original = requests.get(planes_url, timeout=10).json()
+        original_provider = requests.get(provider_url, timeout=10).json()
+        try:
+            requests.put(provider_url, json="PVForecastAkkudoktor", timeout=10).raise_for_status()
+            requests.put(
+                planes_url, json=[{"name": "Original", "peakpower": 1}], timeout=10
+            ).raise_for_status()
+            page = dash.page
+            page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")
+            page.locator("summary").filter(has_text="1: Original").first.click()
+            page.locator("#pv-plane-0-name").fill("Draft")
+
+            def disconnect(route: Route) -> None:
+                fields = (
+                    parse_qs(route.request.post_data or "")
+                    if route.request.method == "POST"
+                    else {}
+                )
+                if fields.get("action") == ["save_pv_plane"]:
+                    route.abort("failed")
+                else:
+                    route.continue_()
+
+            page.route("**/eosdash/wizard", disconnect)
+            page.locator(
+                'form:has(input[name="plane_index"][value="0"]) button[type="submit"]'
+            ).click()
+            page.wait_for_selector('input[name="unconfirmed"]', state="attached")
+            page.unroute("**/eosdash/wizard", disconnect)
+            page.reload(wait_until="networkidle")
+            form = page.locator('form[data-pv-draft-form="true"]')
+            form.wait_for(state="visible")
+            assert form.locator('input[name="plane_index"]').input_value() == "0"
+            assert form.locator('input[name="name"]').input_value() == "Draft"
+            page.get_by_text("Add PV plane", exact=True).click()
+            page.locator("#pv-plane-new-name").fill("Another plane")
+            page.locator("#pv-plane-new-peakpower").fill("0.2")
+            page.locator(
+                'form:has(input[name="plane_index"][value="new"]) button[type="submit"]'
+            ).click()
+            page.get_by_text(
+                "Finish or discard the current PV draft before saving another plane."
+            ).wait_for()
+            form.get_by_role("button", name="Check the current planes").click()
+            page.wait_for_selector(
+                'form[data-pv-draft-form="true"]:not(:has(input[name="unconfirmed"]))'
+            )
+            form.locator('input[name="name"]').fill("Edited draft")
+            page.locator("#wizard-next").click()
+            page.wait_for_function(
+                "JSON.parse(document.querySelector('#wizard').getAttribute('hx-vals')).wizard_step === 'weather'"
+            )
+            page.locator("#wizard-back").click()
+            form.wait_for(state="visible")
+            page.reload(wait_until="networkidle")
+            form.wait_for(state="visible")
+            assert form.locator('input[name="plane_index"]').input_value() == "0"
+            assert form.locator('input[name="name"]').input_value() == "Edited draft"
+            form.get_by_role("button", name="Discard draft").click()
+            form.wait_for(state="detached")
+            assert requests.get(planes_url, timeout=10).json()[0]["name"] == "Original"
+        finally:
+            requests.put(planes_url, json=original, timeout=10).raise_for_status()
+            requests.put(provider_url, json=original_provider, timeout=10).raise_for_status()
+
+    @pytest.fixture
+    def pv_planes(self, servers: dict[str, Any]) -> Iterator[Callable[..., list[Any]]]:
+        """Return a function that sets the planes, if given, and returns the names of the planes."""
+        url = f"{servers['server']}/v1/config/pvforecast"
+        original = {
+            key: requests.get(f"{url}/{key}", timeout=10).json() for key in ("planes", "provider")
+        }
+        requests.put(
+            f"{url}/provider", json="PVForecastAkkudoktor", timeout=10
+        ).raise_for_status()
+
+        def planes(*names: str) -> list[Any]:
+            if names:
+                entries = [{"name": name, "peakpower": 1} for name in names]
+                requests.put(f"{url}/planes", json=entries, timeout=10).raise_for_status()
+            return [plane["name"] for plane in requests.get(f"{url}/planes", timeout=10).json()]
+
+        yield planes
+        for key, value in original.items():
+            requests.put(f"{url}/{key}", json=value, timeout=10).raise_for_status()
+
+    def _lose_answers(self, page: Page, form: str, actions: tuple[str, ...]) -> None:
+        """Save the form of a plane while the browser loses the requests of the actions."""
+
+        def disconnect(route: Route) -> None:
+            fields = parse_qs(route.request.post_data or "")
+            if fields.get("action", [""])[0] in actions:
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        page.route("**/eosdash/wizard", disconnect)
+        page.locator(f"{form} button[type=submit]").click()
+        if "restore_pv_plane" in actions:
+            page.locator("[data-pv-no-answer-warning]").wait_for()
+        else:
+            page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        page.unroute("**/eosdash/wizard", disconnect)
+
+    def test_pv_draft_leaves_the_rest_of_the_page(
+        self, dash: DashPage, servers: dict[str, Any], pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A restored draft keeps the language and the message of a deleted plane.
+
+        A provider without planes has no editor for the draft. The browser must not ask for it
+        again and again. This takes over one second because it waits for browser requests.
+        """
+        pv_planes("First", "Second")
+        page = dash.page
+        page.goto(
+            f"{dash.base_url}/eosdash/wizard?wizard_step=pv&wizard_language=de",
+            wait_until="networkidle",
+        )
+        page.get_by_text("1: First").first.click()
+        self._lose_answers(page, FIRST_PLANE_FORM, ("save_pv_plane",))
+        assert "Entwurf verwerfen" in page.inner_text(DRAFT_FORM)
+
+        page.get_by_text("2: Second").first.click()
+        page.get_by_text("Fläche löschen").last.click()
+        page.get_by_role("button", name="Löschen bestätigen").last.click()
+        page.get_by_text("2: Second").first.wait_for(state="detached")
+        page.locator(DRAFT_FORM).wait_for()
+        assert pv_planes() == ["First"]
+        assert page.get_by_text("PV-Fläche gelöscht.").is_visible()
+
+        url = f"{servers['server']}/v1/config/pvforecast/provider"
+        requests.put(url, json="PVForecastImport", timeout=10).raise_for_status()
+        posts: list[str] = []
+        page.on("request", lambda request: posts.append(request.method))
+        dash.swap(lambda: page.click("#wizard-step-pv"))
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(500)
+        assert posts.count("POST") <= 1
+
+    def test_pv_draft_after_an_outage_of_eosdash(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A save works again after EOSdash was away, or if the browser keeps an unreadable draft.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = dash.page
+        page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")
+        page.get_by_text("Add PV plane", exact=True).click()
+        page.fill("#pv-plane-new-name", "Second")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane", "restore_pv_plane"))
+        page.fill("#pv-plane-new-name", "Edited")
+        page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        page.locator(DRAFT_FORM).wait_for()
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        original = json.loads(page.locator(f'{DRAFT_FORM} input[name="unconfirmed"]').input_value())
+        assert original["form"]["name"] == "Second"
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        dash.swap(lambda: page.locator(f"{DRAFT_FORM} button[type=submit]").click())
+        assert pv_planes() == ["First", "Edited"]
+
+        for draft in ("{", "null"):
+            page.evaluate(
+                "draft => sessionStorage.setItem('eos-pv-draft:/eosdash/wizard', draft)", draft
+            )
+            page.reload(wait_until="networkidle")
+            page.get_by_text("1: First").first.click()
+            page.fill("#pv-plane-0-name", draft)
+            dash.swap(lambda: page.locator(f"{FIRST_PLANE_FORM} button[type=submit]").click())
+            assert pv_planes() == [draft, "Edited"]
+            pv_planes("First", "Edited")
+
+    def test_pv_draft_keeps_an_edit_during_its_restore(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """An answer with the draft from before the last edit does not replace the newer entry.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "Second")
+        held: list[Route] = []
+
+        def disconnect(route: Route) -> None:
+            data = route.request.post_data or ""
+            if "action=save_pv_plane" in data:
+                route.abort("failed")
+            elif "action=restore_pv_plane" in data and not held:
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/eosdash/wizard", disconnect)
+        with page.expect_request(
+            lambda request: "action=restore_pv_plane" in (request.post_data or "")
+        ):
+            page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        page.fill("#pv-plane-new-name", "Edited")
+        held[0].continue_()
+        page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        stored = "JSON.parse(sessionStorage.getItem('eos-pv-draft:/eosdash/wizard'))"
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        assert page.evaluate(stored)["name"] == "Edited"
+        assert json.loads(page.evaluate(stored)["unconfirmed"])["form"]["name"] == "Second"
+        assert not page.locator("[data-pv-no-answer-warning]").is_visible()
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        assert page.evaluate(stored)["name"] == "Edited"
+
+    def _open_new_plane(self, dash: DashPage, name: str) -> Page:
+        """Open the PV step and name a new plane there."""
+        dash.page.goto(f"{dash.base_url}/eosdash/wizard?wizard_step=pv", wait_until="networkidle")
+        dash.page.get_by_text("Add PV plane", exact=True).click()
+        dash.page.fill("#pv-plane-new-name", name)
+        return dash.page
+
+    def _save_without_answer(self, page: Page, form: str) -> None:
+        """Save a plane. EOSdash stores it, but its answer does not reach the browser."""
+
+        def disconnect(route: Route) -> None:
+            if "action=save_pv_plane" in (route.request.post_data or ""):
+                route.fetch()
+            route.abort("failed")
+
+        page.route("**/eosdash/wizard", disconnect)
+        page.locator(f"{form} button[type=submit]").click()
+        page.locator("[data-pv-no-answer-warning]").wait_for()
+        page.unroute("**/eosdash/wizard", disconnect)
+
+    def test_pv_draft_is_not_saved_again_without_an_answer(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A checked draft needs a new check if EOSdash does not answer its next save either.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "Second")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane",))
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        self._save_without_answer(page, DRAFT_FORM)
+        page.fill("#pv-plane-new-name", "Edited")
+        page.locator(f"{DRAFT_FORM} button[type=submit]").click()
+        page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        assert page.locator(f"{DRAFT_FORM} button[type=submit]").is_disabled()
+        assert page.input_value("#pv-plane-new-name") == "Edited"
+        unconfirmed = page.locator(f"{DRAFT_FORM} [name=unconfirmed]").input_value()
+        assert json.loads(unconfirmed)["form"]["name"] == "Second"
+        assert pv_planes() == ["First", "Second"]
+
+    def test_pv_plane_is_stored_once_without_storage_in_the_browser(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """Without the storage of the browser, a save without an answer needs the check, too.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        dash.page.add_init_script(
+            "for (const name of ['getItem', 'setItem', 'removeItem'])"
+            " Storage.prototype[name] = () => { throw new Error('no storage') }"
+        )
+        page = self._open_new_plane(dash, "Second")
+        self._save_without_answer(page, NEW_PLANE_FORM)
+        assert page.locator("[data-pv-storage-warning]").is_visible()
+        page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+        assert pv_planes() == ["First", "Second"]
+        page.get_by_role("button", name="Discard draft").click()
+        page.locator(DRAFT_FORM).wait_for(state="detached")
+
+    def test_pv_draft_equal_to_another_plane_is_not_taken_for_it(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """An equal plane from before does not stand for a save that did not reach EOSdash.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "First")
+        page.fill("#pv-plane-new-peakpower", "1")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane",))
+        page.fill("#pv-plane-new-name", "Second")
+        dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+        dash.swap(lambda: page.locator(f"{DRAFT_FORM} button[type=submit]").click())
+        assert pv_planes() == ["First", "Second"]
+
+    def test_pv_draft_is_compared_with_the_same_planes_after_a_reload(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """A second check does not take an equal plane from before for the lost save either.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = self._open_new_plane(dash, "First")
+        page.fill("#pv-plane-new-peakpower", "1")
+        self._lose_answers(page, NEW_PLANE_FORM, ("save_pv_plane",))
+        for check in range(2):
+            if check:
+                page.reload(wait_until="networkidle")
+                page.locator(f"{DRAFT_FORM} [name=unconfirmed]").wait_for(state="attached")
+            dash.swap(lambda: page.get_by_role("button", name="Check the current planes").click())
+            assert page.locator(f"{DRAFT_FORM} [name=plane_index]").input_value() == "new"
+            assert "has the values you sent" not in page.inner_text(DRAFT_FORM)
+        assert pv_planes() == ["First"]
+
+    def test_pv_draft_and_the_entries_of_another_plane(
+        self, dash: DashPage, pv_planes: Callable[..., list[Any]]
+    ) -> None:
+        """The draft has the calculated peak power. Another plane keeps its entries without it.
+
+        This takes over one second because it waits for browser requests and page updates.
+        """
+        pv_planes("First")
+        page = dash.page
+        page.goto(f"{dash.base_url}/eosdash/wizard", wait_until="networkidle")
+        dash.swap(lambda: page.click("#wizard-step-pv"))
+        page.get_by_text("1: First").first.click()
+        self._lose_answers(page, FIRST_PLANE_FORM, ("save_pv_plane",))
+        form = page.locator(DRAFT_FORM)
+        form.get_by_text("Calculate peak power from modules").click()
+        page.fill("#pv-plane-0-module-count", "10")
+        page.fill("#pv-plane-0-module-power", "400")
+        form.get_by_role("button", name="Calculate", exact=True).click()
+        page.reload(wait_until="networkidle")
+        dash.swap(lambda: page.click("#wizard-step-pv"))
+        form.wait_for()
+        assert page.input_value("#pv-plane-0-peakpower") == "4"
+
+        page.get_by_text("Add PV plane", exact=True).click()
+        page.fill("#pv-plane-new-name", "Second")
+        page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click()
+        box = page.locator("[data-pv-existing-draft-warning]").bounding_box()
+        assert box is not None and 0 < box["y"] < 1000
+        form.get_by_role("button", name="Discard draft").click()
+        form.wait_for(state="detached")
+        assert page.locator("[data-pv-existing-draft-warning]").is_hidden()
+        assert page.input_value("#pv-plane-0-peakpower") == "1.0"
+        dash.swap(lambda: page.locator(f"{NEW_PLANE_FORM} button[type=submit]").click())
+        assert pv_planes() == ["First", "Second"]
+
+    def test_pv_plane_editor(self, dash: DashPage, servers: dict[str, Any]) -> None:
+        """Create, recover, edit and delete a plane in the browser and the real EOS API.
+
+        This takes over one second because it waits for each browser request and page update.
+        """
+        api = str(servers["server"])
+        provider_url = f"{api}/v1/config/pvforecast/provider"
+        planes_url = f"{api}/v1/config/pvforecast/planes"
+        original_provider = requests.get(provider_url, timeout=10).json()
+        original_planes = requests.get(planes_url, timeout=10).json()
+        try:
+            requests.put(
+                provider_url, json="PVForecastAdaptiveAkkudoktor", timeout=10
+            ).raise_for_status()
+            requests.put(planes_url, json=[], timeout=10).raise_for_status()
+            assert dash.open_tab("/eosdash/wizard") == 200
+            dash.swap(lambda: dash.page.click("#wizard-step-pv"))
+            dash.page.get_by_text("Add PV plane", exact=True).click()
+            dash.page.fill("#pv-plane-new-name", "West")
+            dash.page.locator("#pv-plane-new-surface_azimuth").locator("..").locator(
+                "select"
+            ).select_option("270")
+            assert dash.page.input_value("#pv-plane-new-surface_azimuth") == "270"
+            dash.page.fill("#pv-plane-new-surface_tilt", "25")
+            calculator = dash.page.locator("summary:text-is('Calculate peak power from modules')")
+            calculator.click()
+            form = dash.page.locator("form:has(input[name=plane_index][value=new])")
+            form.get_by_role("button", name="Calculate", exact=True).click()
+            assert "positive whole number" in dash.page.inner_text("#pv-plane-new-module-error")
+            dash.page.fill("#pv-plane-new-module-count", "7")
+            dash.page.fill("#pv-plane-new-module-power", "500")
+            form.get_by_role("button", name="Calculate", exact=True).click()
+            assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
+            # Enter calculates, too, and does not save the plane without the result
+            dash.page.fill("#pv-plane-new-peakpower", "")
+            dash.page.press("#pv-plane-new-module-power", "Enter")
+            assert dash.page.input_value("#pv-plane-new-peakpower") == "3.5"
+            assert requests.get(planes_url, timeout=10).json() == []
+            # A closed section with an invalid value opens, so the browser can show its message
+            dash.page.fill("#pv-plane-new-module-count", "1.5")
+            calculator.click()
+            form.locator("button[type=submit]").click()
+            assert dash.page.locator("#pv-plane-new-module-count").is_visible()
+            dash.page.fill("#pv-plane-new-module-count", "7")
+            dash.page.fill("#pv-plane-new-inverter_paco", "3000")
+            dash.page.get_by_text("Advanced settings", exact=True).click()
+            dash.page.fill("#pv-plane-new-measurement_key", "pv-west-w")
+            dash.page.fill("#pv-plane-new-userhorizon", "1; 2; 3")
+            dash.page.fill("#pv-plane-new-surface_azimuth", "400")
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value=new]) button[type=submit]"
+                ).click()
+            )
+            # The error of a refused save shows at the button, and the open section stays open
+            assert requests.get(planes_url, timeout=10).json() == []
+            box = dash.page.get_by_text("Could not save the plane").bounding_box()
+            assert box is not None and 200 < box["y"] < 1000
+            assert dash.page.locator("#pv-plane-new-measurement_key").is_visible()
+            dash.page.fill("#pv-plane-new-surface_azimuth", "270")
+            dash.swap(lambda: form.locator("button[type=submit]").click())
+            plane = requests.get(planes_url, timeout=10).json()[0]
+            assert (plane["name"], plane["surface_azimuth"], plane["peakpower"]) == (
+                "West",
+                270,
+                3.5,
+            )
+            assert plane["measurement_key"] == "pv-west-w"
+            assert plane["userhorizon"] == [1, 2, 3]
+            dash.page.get_by_text("1: West", exact=True).first.click()
+            dash.page.fill("#pv-plane-0-peakpower", "3.7")
+            requests.put(planes_url, json=[], timeout=10).raise_for_status()
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value='0']) button[type=submit]"
+                ).click()
+            )
+            assert dash.page.input_value("#pv-plane-new-peakpower") == "3.7"
+            assert "Recover unsaved plane as new" in dash.page_text()
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value=new]) button[type=submit]"
+                ).click()
+            )
+            assert requests.get(planes_url, timeout=10).json()[0]["peakpower"] == 3.7
+            dash.page.get_by_text("1: West", exact=True).first.click()
+            dash.page.fill("#pv-plane-0-peakpower", "4.2")
+            dash.swap(
+                lambda: dash.page.locator(
+                    "form:has(input[name=plane_index][value='0']) button[type=submit]"
+                ).click()
+            )
+            assert requests.get(planes_url, timeout=10).json()[0]["peakpower"] == 4.2
+            assert requests.get(planes_url, timeout=10).json()[0]["measurement_key"] == "pv-west-w"
+            dash.page.get_by_text("1: West", exact=True).first.click()
+            dash.page.get_by_text("Delete plane", exact=True).click()
+            dash.swap(
+                lambda: dash.page.get_by_role("button", name="Confirm delete", exact=True).click()
+            )
+            assert requests.get(planes_url, timeout=10).json() == []
+            assert dash.errors == []
+        finally:
+            requests.put(planes_url, json=original_planes, timeout=10).raise_for_status()
+            requests.put(provider_url, json=original_provider, timeout=10).raise_for_status()
 
     @pytest.fixture
     def dash(
@@ -554,8 +1016,10 @@ class TestEOSdashInBrowser:
 
         select.select_option("None")
         with dash.page.expect_response(
-            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
-            and response.request.method == "PUT"
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
         ) as response_info:
             set_button.click()
         response = response_info.value
@@ -669,6 +1133,7 @@ class TestEOSdashInBrowser:
         dash.page.select_option(provider_select, "PVForecastAkkudoktor")
         dash.page.click("#pvforecast-provider-update-value-form button")
         planes = "#wizard summary:has-text('pvforecast.planes')"
+        dash.page.get_by_text("Expert configuration", exact=True).click()
         dash.page.wait_for_selector(planes)
         assert dash.page.locator(provider_select).input_value() == "PVForecastAkkudoktor"
 
@@ -695,8 +1160,10 @@ class TestEOSdashInBrowser:
         dropdown.evaluate("field => field.closest('details').open = true")
         previous_dropdown = dropdown.element_handle()
         with dash.page.expect_response(
-            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
-            and response.request.method == "PUT"
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
         ) as response_info:
             dash.page.click("#pvforecast-provider-update-value-form button")
         assert response_info.value.ok
